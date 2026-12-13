@@ -2549,14 +2549,18 @@ netsnmp_add_varbind_to_cache(netsnmp_agent_session *asp, int vbcount,
                  * WWW: non-linear expansion needed (with cap) 
                  */
 #define CACHE_GROW_SIZE 16
-                asp->treecache_len =
-                    (asp->treecache_len + CACHE_GROW_SIZE);
-                asp->treecache =
-                    (netsnmp_tree_cache *)realloc(asp->treecache,
-                            sizeof(netsnmp_tree_cache) *
-                            asp->treecache_len);
-                if (asp->treecache == NULL)
+                int new_len = asp->treecache_len + CACHE_GROW_SIZE;
+                netsnmp_tree_cache *new_cache;
+
+                new_cache = realloc(asp->treecache,
+                                    sizeof(netsnmp_tree_cache) * new_len);
+                if (new_cache == NULL) {
+                    --(asp->treecache_num);
+                    asp->status = SNMP_ERR_GENERR;
                     return NULL;
+                }
+                asp->treecache = new_cache;
+                asp->treecache_len = new_len;
                 memset(asp->treecache + cacheid, 0,
                        sizeof(netsnmp_tree_cache) * (CACHE_GROW_SIZE));
             }
@@ -3028,8 +3032,13 @@ netsnmp_create_subtree_cache(netsnmp_agent_session *asp)
         }
         if (view == VACM_SUCCESS) {
             request = netsnmp_add_varbind_to_cache(asp, vbcount, varbind_ptr,
-						   tp);
-            if (request && asp->pdu->command == SNMP_MSG_GETBULK) {
+                                                   tp);
+            if (NULL == request) {
+                if (asp->status != SNMP_ERR_NOERROR) {
+                    SNMP_FREE(asp->bulkcache);
+                    return asp->status;
+                }
+            } else if (asp->pdu->command == SNMP_MSG_GETBULK) {
                 request->repeat = request->orig_repeat = bulkrep;
                 request->requestvb_start = varbind_ptr;
             }
@@ -3065,8 +3074,12 @@ netsnmp_reassign_requests(netsnmp_agent_session *asp)
      */
     asp->treecache = calloc(asp->treecache_len, sizeof(netsnmp_tree_cache));
 
-    if (asp->treecache == NULL)
+    if (asp->treecache == NULL) {
+        free(old_treecache);
+        asp->treecache_num = -1;
+        asp->treecache_len = 0;
         return SNMP_ERR_GENERR;
+    }
 
     asp->treecache_num = -1;
     if (asp->cache_store) {
@@ -3087,6 +3100,8 @@ netsnmp_reassign_requests(netsnmp_agent_session *asp)
                                               asp->requests[i].requestvb,
                                               asp->requests[i].subtree->next)) {
                 SNMP_FREE(old_treecache);
+                if (asp->status != SNMP_ERR_NOERROR)
+                    return asp->status;
             }
         } else if (asp->requests[i].requestvb->type == ASN_PRIV_RETRY) {
             /*
@@ -3097,6 +3112,8 @@ netsnmp_reassign_requests(netsnmp_agent_session *asp)
                                               asp->requests[i].requestvb,
                                               asp->requests[i].subtree)) {
                 SNMP_FREE(old_treecache);
+                if (asp->status != SNMP_ERR_NOERROR)
+                    return asp->status;
             }
         }
     }
@@ -3773,7 +3790,9 @@ handle_getnext_loop(netsnmp_agent_session *asp)
         if (rough_size > asp->pdu->msgMaxSize)
             break;
 
-        netsnmp_reassign_requests(asp);
+        status = netsnmp_reassign_requests(asp);
+        if (status != SNMP_ERR_NOERROR)
+            return status;
         status = handle_var_requests(asp);
         if (status != SNMP_ERR_NOERROR) {
             return status;      /* should never really happen */
