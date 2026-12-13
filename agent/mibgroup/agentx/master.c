@@ -317,14 +317,32 @@ netsnmp_create_delegated_box(void *val_ptr)
 }
 
 static void
-netsnmp_delete_delegated_box(netsnmp_refcnt_void * box)
+netsnmp_release_delegated_box(netsnmp_refcnt_void *box)
 {
     if (box) {
         box->refcnt--;
-        box->val = 0;
         if (box->refcnt <= 0)
-	    SNMP_FREE(box);
+            SNMP_FREE(box);
     }
+}
+
+static void
+netsnmp_delete_delegated_box(netsnmp_refcnt_void * box)
+{
+    if (box) {
+        box->val = 0;
+        netsnmp_release_delegated_box(box);
+    }
+}
+
+static int
+_agentx_error_for_mode(int mode)
+{
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    if (mode == MODE_SET_UNDO)
+        return SNMP_ERR_UNDOFAILED;
+#endif
+    return SNMP_ERR_GENERR;
 }
 
 
@@ -427,6 +445,11 @@ agentx_got_response(int operation,
     default:
         snmp_log(LOG_ERR, "Unknown operation %d in agentx_got_response\n",
                  operation);
+        netsnmp_handler_mark_requests_as_delegated(requests,
+                                                   REQUEST_IS_NOT_DELEGATED);
+        netsnmp_request_set_error_all(requests,
+                                      _agentx_error_for_mode(
+                                          cache->reqinfo->mode));
         netsnmp_free_delegated_cache(cache);
         netsnmp_delete_delegated_box(cache_box);
         return 0;
@@ -610,8 +633,8 @@ agentx_master_handler(netsnmp_mib_handler *handler,
     netsnmp_request_info *request = requests;
     netsnmp_pdu    *pdu;
     void           *cb_data;
-    void           *cb_data_box;
-    snmp_callback  callback;
+    netsnmp_refcnt_void *cb_data_box;
+    snmp_callback   callback;
     int            result;
 
     DEBUGMSGTL(("agentx/master",
@@ -770,8 +793,22 @@ agentx_master_handler(netsnmp_mib_handler *handler,
                                                  reqinfo, requests,
                                                  (void *) ax_session);
         cb_data_box = netsnmp_create_delegated_box(cb_data);
+        if (!cb_data || !cb_data_box) {
+            netsnmp_free_delegated_cache(cb_data);
+            netsnmp_release_delegated_box(cb_data_box);
+            snmp_free_pdu(pdu);
+            netsnmp_handler_mark_requests_as_delegated(
+                requests, REQUEST_IS_NOT_DELEGATED);
+            netsnmp_request_set_error_all(requests,
+                                          _agentx_error_for_mode(
+                                              reqinfo->mode));
+            return SNMP_ERR_NOERROR;
+        }
+        /* Hold one reference across snmp_async_send_cp() for send errors. */
+        cb_data_box->refcnt++;
         callback = agentx_got_response;
     } else {
+        cb_data = NULL;
         cb_data_box = NULL;
         callback = NULL;
     }
@@ -781,9 +818,25 @@ agentx_master_handler(netsnmp_mib_handler *handler,
      */
     DEBUGMSGTL(("agentx/master", "sending pdu (req=0x%x,trans=0x%x,sess=0x%x)\n",
                 (unsigned)pdu->reqid, (unsigned)pdu->transid, (unsigned)pdu->sessid));
-    result = snmp_async_send_cp(ax_session, pdu, callback, cb_data_box, 1);
+    result = snmp_async_send_cp(ax_session, pdu, callback, cb_data_box,
+                                cb_data_box ? 1 : 0);
     if (result == 0) {
         snmp_free_pdu(pdu);
+        if (cb_data_box) {
+            netsnmp_handler_mark_requests_as_delegated(
+                requests, REQUEST_IS_NOT_DELEGATED);
+            netsnmp_request_set_error_all(requests,
+                                          _agentx_error_for_mode(
+                                              reqinfo->mode));
+            if (cb_data_box->val != NULL) {
+                netsnmp_free_delegated_cache(cb_data);
+                cb_data_box->val = NULL;
+                netsnmp_release_delegated_box(cb_data_box);
+            }
+            netsnmp_release_delegated_box(cb_data_box);
+        }
+    } else if (cb_data_box) {
+        netsnmp_release_delegated_box(cb_data_box);
     }
 
     return SNMP_ERR_NOERROR;
