@@ -520,10 +520,24 @@ agentx_got_response(int operation,
              * update the oid in the original request 
              */
             if (var->type != SNMP_ENDOFMIBVIEW) {
-                snmp_set_var_typed_value(request->requestvb, var->type,
-                                         var->val.string, var->val_len);
-                snmp_set_var_objid(request->requestvb, var->name,
-                                   var->name_length);
+                if (snmp_set_var_typed_value(request->requestvb, var->type,
+                                             var->val.string,
+                                             var->val_len) ||
+                    snmp_set_var_objid(request->requestvb, var->name,
+                                       var->name_length)) {
+                    if (NULL == request->requestvb->name) {
+                        request->requestvb->name = request->requestvb->name_loc;
+                        request->requestvb->name_length = 0;
+                    }
+                    snmp_set_var_typed_value(request->requestvb, ASN_NULL,
+                                             NULL, 0);
+                    netsnmp_handler_mark_requests_as_delegated(
+                        requests, REQUEST_IS_NOT_DELEGATED);
+                    netsnmp_request_set_error_all(requests, SNMP_ERR_GENERR);
+                    netsnmp_free_delegated_cache(cache);
+                    netsnmp_delete_delegated_box(cache_box);
+                    return 1;
+                }
             }
             request->delegated = REQUEST_IS_NOT_DELEGATED;
         }
