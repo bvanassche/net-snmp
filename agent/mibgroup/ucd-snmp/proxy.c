@@ -1104,35 +1104,48 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                     res_oid = myname;
                     res_oid_len = myname_len;
                 }
-                if (cache->reqinfo->mode == MODE_GETNEXT ||
-                    cache->reqinfo->mode == MODE_GETBULK) {
-                    int cmp = snmp_oid_compare(
-                        res_oid, res_oid_len, request->requestvb->name,
-                        request->requestvb->name_length);
-
-                    if ((request->subtree && request->subtree->start_a &&
-                         snmp_oid_compare(
-                             res_oid, res_oid_len,
-                             request->subtree->start_a,
-                             request->subtree->start_len) < 0) ||
-                        cmp < 0 || (cmp == 0 && !request->inclusive)) {
+                if (cache->reqinfo->mode == MODE_GET) {
+                    if (snmp_oid_compare(
+                            res_oid, res_oid_len, request->requestvb->name,
+                            request->requestvb->name_length) != 0) {
                         DEBUGMSGTL(("proxy",
-                                    "GETNEXT/GETBULK response OID invalid\n"));
+                                    "MODE_GET response OID mismatch\n"));
                         snmp_set_var_typed_value(request->requestvb, ASN_NULL,
                                                  NULL, 0);
                         goto fail_response;
                     }
+                } else {
+                    if (cache->reqinfo->mode == MODE_GETNEXT ||
+                        cache->reqinfo->mode == MODE_GETBULK) {
+                        int cmp = snmp_oid_compare(
+                            res_oid, res_oid_len, request->requestvb->name,
+                            request->requestvb->name_length);
+
+                        if ((request->subtree && request->subtree->start_a &&
+                             snmp_oid_compare(
+                                 res_oid, res_oid_len,
+                                 request->subtree->start_a,
+                                 request->subtree->start_len) < 0) ||
+                            cmp < 0 || (cmp == 0 && !request->inclusive)) {
+                            DEBUGMSGTL(("proxy",
+                                        "GETNEXT/GETBULK response OID "
+                                        "invalid\n"));
+                            snmp_set_var_typed_value(request->requestvb,
+                                                     ASN_NULL, NULL, 0);
+                            goto fail_response;
+                        }
+                    }
+                    if (snmp_set_var_objid(request->requestvb, res_oid,
+                                           res_oid_len)) {
+                        request->requestvb->name = request->requestvb->name_loc;
+                        request->requestvb->name_length = 0;
+                        snmp_set_var_typed_value(request->requestvb, ASN_NULL,
+                                                 NULL, 0);
+                        goto fail_response;
+                    }
+                    if (!_proxy_is_inclusive_pass1(cache->reqinfo))
+                        request->inclusive = 0;
                 }
-                if (snmp_set_var_objid(request->requestvb, res_oid,
-                                       res_oid_len)) {
-                    request->requestvb->name = request->requestvb->name_loc;
-                    request->requestvb->name_length = 0;
-                    snmp_set_var_typed_value(request->requestvb, ASN_NULL,
-                                             NULL, 0);
-                    goto fail_response;
-                }
-                if (!_proxy_is_inclusive_pass1(cache->reqinfo))
-                    request->inclusive = 0;
             }
         }
 
