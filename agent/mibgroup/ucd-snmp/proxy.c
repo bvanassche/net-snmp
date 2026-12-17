@@ -836,6 +836,14 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
         } else for (var = vars, request = requests;
              request && var;
              request = request->next, var = var->next_variable) {
+            if ((cache->reqinfo->mode == MODE_GETNEXT ||
+                 cache->reqinfo->mode == MODE_GETBULK) &&
+                var->type == SNMP_ENDOFMIBVIEW) {
+                snmp_set_var_typed_value(request->requestvb, SNMP_ENDOFMIBVIEW,
+                                         NULL, 0);
+                request->delegated = 0;
+                continue;
+            }
             if (snmp_set_var_typed_value(request->requestvb, var->type,
                                          var->val.string, var->val_len)) {
                 snmp_set_var_typed_value(request->requestvb, ASN_NULL, NULL, 0);
@@ -906,6 +914,24 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                                               sp->base_len));
                     res_oid = myname;
                     res_oid_len = myname_len;
+                }
+                if (cache->reqinfo->mode == MODE_GETNEXT ||
+                    cache->reqinfo->mode == MODE_GETBULK) {
+                    if ((request->subtree && request->subtree->start_a &&
+                         snmp_oid_compare(
+                             res_oid, res_oid_len,
+                             request->subtree->start_a,
+                             request->subtree->start_len) < 0) ||
+                        snmp_oid_compare(
+                            res_oid, res_oid_len,
+                            request->requestvb->name,
+                            request->requestvb->name_length) <= 0) {
+                        DEBUGMSGTL(("proxy",
+                                    "GETNEXT/GETBULK response OID invalid\n"));
+                        snmp_set_var_typed_value(request->requestvb, ASN_NULL,
+                                                 NULL, 0);
+                        goto fail_response;
+                    }
                 }
                 if (snmp_set_var_objid(request->requestvb, res_oid,
                                        res_oid_len)) {
