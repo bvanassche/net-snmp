@@ -915,6 +915,8 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
     netsnmp_variable_list *vars,     *var     = NULL;
 
     struct simple_proxy *sp;
+    const oid      *prefix;
+    size_t          prefix_len;
     oid             myname[MAX_OID_LEN];
     size_t          myname_len = MAX_OID_LEN;
 
@@ -935,9 +937,7 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
 
     requests = cache->requests;
 
-
     sp = (struct simple_proxy *) cache->localinfo;
-
     if (!sp) {
         DEBUGMSGTL(("proxy", "a proxy request was no longer valid.\n"));
         goto fail_response;
@@ -961,6 +961,9 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
         netsnmp_free_delegated_cache(cache);
         return 0;
     case NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE:
+        prefix = sp->base_len ? sp->base : sp->name;
+        prefix_len = sp->base_len ? sp->base_len : sp->name_len;
+
         vars = pdu->variables;
 
         if (pdu->errstat != SNMP_ERR_NOERROR) {
@@ -1043,35 +1046,37 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
             /*
              * Check the response oid is legitimate,
              *   and discard the value if not.
-             *
-             * XXX - what's the difference between these cases?
              */
-            if (sp->base_len &&
-                (var->name_length < sp->base_len ||
-                 snmp_oid_compare(var->name, sp->base_len, sp->base,
-                                  sp->base_len) != 0)) {
-                DEBUGMSGTL(( "proxy", "out of registered range... "));
-                DEBUGMSGOID(("proxy", var->name, sp->base_len));
-                DEBUGMSG((   "proxy", " (%d) != ", (int)sp->base_len));
-                DEBUGMSGOID(("proxy", sp->base, sp->base_len));
+            if (prefix_len > 0 &&
+                (var->name_length < prefix_len ||
+                 snmp_oid_compare(var->name, prefix_len, prefix,
+                                  prefix_len) != 0)) {
+                DEBUGMSGTL(("proxy",
+                            sp->base_len ? "out of registered range... " :
+                                           "out of registered base range... "));
+                DEBUGMSGOID(("proxy", var->name, var->name_length));
+                DEBUGMSG((   "proxy", " (%d) != ", (int)prefix_len));
+                DEBUGMSGOID(("proxy", prefix, prefix_len));
                 DEBUGMSG((   "proxy", "\n"));
                 snmp_set_var_typed_value(request->requestvb, ASN_NULL, NULL, 0);
                 if (!_proxy_is_inclusive_pass1(cache->reqinfo))
                     request->inclusive = 0;
+                if (cache->reqinfo->mode == MODE_GET)
+                    goto fail_response;
+                if (snmp_oid_compare(var->name, var->name_length, prefix,
+                                     prefix_len) < 0) {
+                    oid pred[MAX_OID_LEN];
+                    size_t pred_len = prefix_len;
 
-                continue;
-            } else if (!sp->base_len &&
-                       (var->name_length < sp->name_len ||
-                        snmp_oid_compare(var->name, sp->name_len, sp->name,
-                                         sp->name_len) != 0)) {
-                DEBUGMSGTL(( "proxy", "out of registered base range... "));
-                DEBUGMSGOID(("proxy", var->name, sp->name_len));
-                DEBUGMSG((   "proxy", " (%d) != ", (int)sp->name_len));
-                DEBUGMSGOID(("proxy", sp->name, sp->name_len));
-                DEBUGMSG((   "proxy", "\n"));
-                snmp_set_var_typed_value(request->requestvb, ASN_NULL, NULL, 0);
-                if (!_proxy_is_inclusive_pass1(cache->reqinfo))
-                    request->inclusive = 0;
+                    if (pred_len <= MAX_OID_LEN) {
+                        memcpy(pred, prefix, pred_len * sizeof(oid));
+                        _proxy_predecessor_oid(pred, &pred_len);
+                        if (snmp_oid_compare(var->name, var->name_length,
+                                             pred, pred_len) > 0)
+                            continue;
+                    }
+                    goto fail_response;
+                }
                 continue;
             } else {
                 const oid *res_oid = var->name;
