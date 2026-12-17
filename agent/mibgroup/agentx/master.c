@@ -455,7 +455,8 @@ agentx_got_response(int operation,
                                        REQUEST_IS_NOT_DELEGATED);
             netsnmp_set_request_error(cache->reqinfo, requests,
                                       /* XXXWWW: should be index=0 */
-                                      SNMP_ERR_GENERR);
+                                      _agentx_error_for_mode(
+                                          cache->reqinfo->mode));
 
             /*
              * This is a bit sledgehammer because the other sessions on this
@@ -495,7 +496,8 @@ agentx_got_response(int operation,
         netsnmp_handler_mark_requests_as_delegated(requests,
                                                    REQUEST_IS_NOT_DELEGATED);
         netsnmp_set_request_error(cache->reqinfo, requests,     /* XXXWWW: should be index=0 */
-                                  SNMP_ERR_GENERR);
+                                  _agentx_error_for_mode(
+                                      cache->reqinfo->mode));
         close_agentx_session(session, -1);
         netsnmp_free_delegated_cache(cache);
         netsnmp_delete_delegated_box(cache_box);
@@ -548,6 +550,11 @@ agentx_got_response(int operation,
         DEBUGMSGTL(("agentx/master",
                     "agentx_got_response() error branch\n"));
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        if (cache->reqinfo->mode == MODE_SET_UNDO)
+            err = SNMP_ERR_UNDOFAILED;
+        else
+#endif
         if (pdu->errstat < 0 || pdu->errstat > MAX_SNMP_ERR)
             err = SNMP_ERR_GENERR;
         else
@@ -575,7 +582,8 @@ agentx_got_response(int operation,
              * ack, unknown, mark the first one
              */
             netsnmp_set_request_error(cache->reqinfo, requests,
-                                      SNMP_ERR_GENERR);
+                                      _agentx_error_for_mode(
+                                          cache->reqinfo->mode));
         }
         netsnmp_free_delegated_cache(cache);
         netsnmp_delete_delegated_box(cache_box);
@@ -721,7 +729,8 @@ agentx_master_handler(netsnmp_mib_handler *handler,
                 reqinfo->mode));
 
     if (!ax_session) {
-        netsnmp_set_request_error(reqinfo, requests, SNMP_ERR_GENERR);
+        netsnmp_set_request_error(reqinfo, requests,
+                                  _agentx_error_for_mode(reqinfo->mode));
         return SNMP_ERR_NOERROR;
     }        
 
@@ -774,7 +783,8 @@ agentx_master_handler(netsnmp_mib_handler *handler,
     }
 
     if (!pdu) {
-        netsnmp_set_request_error(reqinfo, requests, SNMP_ERR_GENERR);
+        netsnmp_set_request_error(reqinfo, requests,
+                                  _agentx_error_for_mode(reqinfo->mode));
         return SNMP_ERR_NOERROR;
     }
 
