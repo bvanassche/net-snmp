@@ -905,6 +905,16 @@ _proxy_valid_response_varbind(int mode, const netsnmp_variable_list *var)
     }
 }
 
+static int
+_proxy_mode_expects_exact_oid(int mode)
+{
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    if (mode == MODE_SET_ACTION)
+        return 1;
+#endif
+    return mode == MODE_GET;
+}
+
 int
 proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                    netsnmp_pdu *pdu, void *cb_data)
@@ -1061,7 +1071,7 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                 snmp_set_var_typed_value(request->requestvb, ASN_NULL, NULL, 0);
                 if (!_proxy_is_inclusive_pass1(cache->reqinfo))
                     request->inclusive = 0;
-                if (cache->reqinfo->mode == MODE_GET)
+                if (_proxy_mode_expects_exact_oid(cache->reqinfo->mode))
                     goto fail_response;
                 if (snmp_oid_compare(var->name, var->name_length, prefix,
                                      prefix_len) < 0) {
@@ -1109,12 +1119,13 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                     res_oid = myname;
                     res_oid_len = myname_len;
                 }
-                if (cache->reqinfo->mode == MODE_GET) {
+                if (_proxy_mode_expects_exact_oid(cache->reqinfo->mode)) {
                     if (snmp_oid_compare(
                             res_oid, res_oid_len, request->requestvb->name,
                             request->requestvb->name_length) != 0) {
                         DEBUGMSGTL(("proxy",
-                                    "MODE_GET response OID mismatch\n"));
+                                    "response OID mismatch (mode %d)\n",
+                                    cache->reqinfo->mode));
                         snmp_set_var_typed_value(request->requestvb, ASN_NULL,
                                                  NULL, 0);
                         goto fail_response;
