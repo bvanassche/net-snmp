@@ -342,6 +342,8 @@ _agentx_error_for_mode(int mode)
 #ifndef NETSNMP_NO_WRITE_SUPPORT
     if (mode == MODE_SET_UNDO)
         return SNMP_ERR_UNDOFAILED;
+    if (mode == MODE_SET_COMMIT)
+        return SNMP_ERR_COMMITFAILED;
 #endif
     return SNMP_ERR_GENERR;
 }
@@ -585,6 +587,8 @@ agentx_got_response(int operation,
 #ifndef NETSNMP_NO_WRITE_SUPPORT
         if (cache->reqinfo->mode == MODE_SET_UNDO)
             err = SNMP_ERR_UNDOFAILED;
+        else if (cache->reqinfo->mode == MODE_SET_COMMIT)
+            err = SNMP_ERR_COMMITFAILED;
         else
 #endif
         if (pdu->errstat < 0 || pdu->errstat > MAX_SNMP_ERR)
@@ -973,6 +977,8 @@ agentx_master_handler(netsnmp_mib_handler *handler,
                 netsnmp_release_delegated_box(cb_data_box);
             }
             netsnmp_release_delegated_box(cb_data_box);
+        } else {
+            _agentx_set_mode_error(reqinfo, requests, 1);
         }
     } else if (cb_data_box) {
         netsnmp_release_delegated_box(cb_data_box);
