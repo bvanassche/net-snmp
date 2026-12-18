@@ -506,6 +506,16 @@ _proxy_async_got_response(int operation, netsnmp_session *sess, int reqid,
     return rc;
 }
 
+static void
+_proxy_mark_error_all(netsnmp_agent_request_info *reqinfo,
+                      netsnmp_request_info *requests, int err)
+{
+    netsnmp_request_info *request;
+
+    for (request = requests; request; request = request->next)
+        netsnmp_set_request_error(reqinfo, request, err);
+}
+
 int
 proxy_handler(netsnmp_mib_handler *handler,
               netsnmp_handler_registration *reginfo,
@@ -572,7 +582,7 @@ proxy_handler(netsnmp_mib_handler *handler,
     sp = (struct simple_proxy *) handler->myvoid;
 
     if (!pdu || !sp || !sp->sess) {
-        netsnmp_set_request_error(reqinfo, requests, SNMP_ERR_GENERR);
+        _proxy_mark_error_all(reqinfo, requests, SNMP_ERR_GENERR);
         if (pdu)
             snmp_free_pdu(pdu);
         return SNMP_ERR_NOERROR;
@@ -810,8 +820,7 @@ proxy_got_response(int operation, netsnmp_session * sess, int reqid,
                                                    REQUEST_IS_NOT_DELEGATED);
         if (!_proxy_is_getnext_or_getbulk(cache->reqinfo)) {
             DEBUGMSGTL(("proxy", "  ignoring timeout\n"));
-            netsnmp_set_request_error(cache->reqinfo, requests, /* XXXWWW: should be index = 0 */
-                                      SNMP_ERR_GENERR);
+            _proxy_mark_error_all(cache->reqinfo, requests, SNMP_ERR_GENERR);
         }
         netsnmp_free_delegated_cache(cache);
         return 0;
