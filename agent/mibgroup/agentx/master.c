@@ -345,6 +345,26 @@ _agentx_error_for_mode(int mode)
     return SNMP_ERR_GENERR;
 }
 
+static void
+_agentx_set_mode_error(netsnmp_agent_request_info *reqinfo,
+                       netsnmp_request_info *requests, int all)
+{
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    /*
+     * MODE_SET_FREE only cleans up after an earlier RESERVE1/RESERVE2 error;
+     * do not overwrite request->status with SNMP_ERR_GENERR.
+     */
+    if (reqinfo->mode == MODE_SET_FREE)
+        return;
+#endif
+    if (all)
+        netsnmp_request_set_error_all(requests,
+                                      _agentx_error_for_mode(reqinfo->mode));
+    else
+        netsnmp_set_request_error(reqinfo, requests,
+                                  _agentx_error_for_mode(reqinfo->mode));
+}
+
 
 static int
 _agentx_is_inclusive_pass1(const netsnmp_agent_request_info *reqinfo)
@@ -729,8 +749,7 @@ agentx_master_handler(netsnmp_mib_handler *handler,
                 reqinfo->mode));
 
     if (!ax_session) {
-        netsnmp_set_request_error(reqinfo, requests,
-                                  _agentx_error_for_mode(reqinfo->mode));
+        _agentx_set_mode_error(reqinfo, requests, 0);
         return SNMP_ERR_NOERROR;
     }        
 
@@ -783,8 +802,7 @@ agentx_master_handler(netsnmp_mib_handler *handler,
     }
 
     if (!pdu) {
-        netsnmp_set_request_error(reqinfo, requests,
-                                  _agentx_error_for_mode(reqinfo->mode));
+        _agentx_set_mode_error(reqinfo, requests, 0);
         return SNMP_ERR_NOERROR;
     }
 
@@ -890,9 +908,7 @@ agentx_master_handler(netsnmp_mib_handler *handler,
             _agentx_clear_inclusive(reqinfo, requests);
             netsnmp_handler_mark_requests_as_delegated(
                 requests, REQUEST_IS_NOT_DELEGATED);
-            netsnmp_request_set_error_all(requests,
-                                          _agentx_error_for_mode(
-                                              reqinfo->mode));
+            _agentx_set_mode_error(reqinfo, requests, 1);
             return SNMP_ERR_NOERROR;
         }
         /* Hold one reference across snmp_async_send_cp() for send errors. */
@@ -917,9 +933,7 @@ agentx_master_handler(netsnmp_mib_handler *handler,
             _agentx_clear_inclusive(reqinfo, requests);
             netsnmp_handler_mark_requests_as_delegated(
                 requests, REQUEST_IS_NOT_DELEGATED);
-            netsnmp_request_set_error_all(requests,
-                                          _agentx_error_for_mode(
-                                              reqinfo->mode));
+            _agentx_set_mode_error(reqinfo, requests, 1);
             if (cb_data_box->val != NULL) {
                 netsnmp_free_delegated_cache(cb_data);
                 cb_data_box->val = NULL;
