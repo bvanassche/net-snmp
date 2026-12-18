@@ -31,6 +31,7 @@ cat >>"$2.c" <<EOF
 
 int
 main(int argc, char *argv[]) {
+   netsnmp_set_line_buffering(stdout);
 
 EOF
 echo >>"$2.c" "#line 1 \"$1\""
