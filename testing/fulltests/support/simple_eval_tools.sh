@@ -279,7 +279,7 @@ EXPECTRESULT() {
 }
 
 CHECKCOUNT() {
-   CHECKFILECOUNT "$junkoutputfile" $@
+   CHECKFILECOUNT "$junkoutputfile" "$@"
 }
 
 CHECKVALUEIS() {
