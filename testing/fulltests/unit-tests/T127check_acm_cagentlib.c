@@ -31,6 +31,20 @@ int test_main(void);
 extern int      snmpv3_engineID_probe(struct session_list *slp,
                                       netsnmp_session *in_session);
 #endif
+#if defined(USING_NOTIFICATION_SNMPNOTIFYTABLE_DATA_MODULE) && \
+    defined(USING_NOTIFICATION_SNMPNOTIFYFILTERPROFILETABLE_DATA_MODULE) && \
+    defined(USING_TARGET_SNMPTARGETADDRENTRY_DATA_MODULE) && \
+    defined(USING_TARGET_SNMPTARGETPARAMSENTRY_DATA_MODULE) && \
+    !defined(NETSNMP_DISABLE_SNMPV2C) && \
+    defined(NETSNMP_TRANSPORT_TCP_DOMAIN) && !defined(WIN32)
+#include "notification/snmpNotifyTable_data.h"
+#include "target/snmpTargetAddrEntry_data.h"
+#include "target/snmpTargetParamsEntry_data.h"
+#endif
+extern int      handle_disconnect_packet(int operation,
+                                         netsnmp_session *session,
+                                         int reqid, netsnmp_pdu *pdu,
+                                         void *magic);
 #ifdef USING_UCD_SNMP_PROXY_MODULE
 #include "ucd-snmp/proxy.h"
 extern void     proxy_free_config(void);
@@ -96,6 +110,40 @@ _t127_ser_handler(netsnmp_mib_handler *handler,
     return SNMP_ERR_NOERROR;
 }
 #endif
+#if !defined(NETSNMP_DISABLE_SNMPV2C) || defined(NETSNMP_SECMOD_USM)
+static int _t127_trap_sink1_sends = 0;
+static int _t127_trap_sink2_sends = 0;
+static netsnmp_session *_t127_trap_self_sess = NULL;
+
+static int
+_t127_trap_self_disconnect_send(netsnmp_transport *t, const void *buf,
+                                int size, void **opaque, int *olength)
+{
+    (void)t;
+    (void)buf;
+    (void)opaque;
+    (void)olength;
+    _t127_trap_sink1_sends++;
+    if (_t127_trap_self_sess) {
+        handle_disconnect_packet(NETSNMP_CALLBACK_OP_DISCONNECT,
+                                 _t127_trap_self_sess, 0, NULL, NULL);
+        _t127_trap_self_sess = NULL;
+    }
+    return size;
+}
+
+static int
+_t127_trap_sink2_send(netsnmp_transport *t, const void *buf, int size,
+                      void **opaque, int *olength)
+{
+    (void)t;
+    (void)buf;
+    (void)opaque;
+    (void)olength;
+    _t127_trap_sink2_sends++;
+    return size;
+}
+#endif /* !NETSNMP_DISABLE_SNMPV2C || NETSNMP_SECMOD_USM */
 extern void     netsnmp_subtree_join(netsnmp_subtree *root);
 extern void     netsnmp_subtree_free(netsnmp_subtree *a);
 
@@ -11625,6 +11673,173 @@ test_main(void)
                                NETSNMP_DS_LIB_REVERSE_ENCODE, orig_rev);
 #endif
     }
+
+#if !defined(NETSNMP_DISABLE_SNMPV2C) || defined(NETSNMP_SECMOD_USM)
+    /*
+     * 4m. handle_disconnect_packet() guards NULL paramName, unlinks sinks,
+     *     netsnmp_send_traps() advances safely via next_sink, and
+     *     notifyTable_register_notifications() populates ss->paramName early.
+     */
+    {
+        netsnmp_transport *t1_tr, *t2_tr;
+        netsnmp_session t_tmpl, *t1_ss, *t2_ss;
+#ifdef NETSNMP_DISABLE_SNMPV2C
+        static u_char t_eng[] = { 0x80, 0x00, 0x1f, 0x88, 0x80, 0x0b };
+        static char t_user[] = "t127trap";
+#else
+        static u_char t_comm[] = "public";
+#endif
+        int t_ver =
+#ifndef NETSNMP_DISABLE_SNMPV2C
+            SNMP_VERSION_2c;
+#else
+            SNMP_VERSION_3;
+#endif
+        int add1 = 0, add2 = 0;
+
+        snmpd_free_trapsinks();
+        snmp_sess_init(&t_tmpl);
+        t_tmpl.version = t_ver;
+        t_tmpl.callback = handle_disconnect_packet;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+        t_tmpl.community = t_comm;
+        t_tmpl.community_len = sizeof(t_comm) - 1;
+#else
+        t_tmpl.securityModel = SNMP_SEC_MODEL_USM;
+        t_tmpl.securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+        t_tmpl.securityName = t_user;
+        t_tmpl.securityNameLen = strlen(t_user);
+        t_tmpl.securityEngineID = t_eng;
+        t_tmpl.securityEngineIDLen = sizeof(t_eng);
+#endif
+        t2_tr = SNMP_MALLOC_TYPEDEF(netsnmp_transport);
+        t1_tr = SNMP_MALLOC_TYPEDEF(netsnmp_transport);
+        if (t2_tr) {
+            t2_tr->sock = NETSNMP_INVALID_SOCKET;
+            t2_tr->msgMaxSize = 65507;
+            t2_tr->f_send = _t127_trap_sink2_send;
+            t2_tr->f_close = _t127_cap_close;
+        }
+        if (t1_tr) {
+            t1_tr->sock = NETSNMP_INVALID_SOCKET;
+            t1_tr->msgMaxSize = 65507;
+            t1_tr->f_send = _t127_trap_self_disconnect_send;
+            t1_tr->f_close = _t127_cap_close;
+        }
+        t2_ss = t2_tr ? snmp_add(&t_tmpl, t2_tr, NULL, NULL) : NULL;
+        t1_ss = t1_tr ? snmp_add(&t_tmpl, t1_tr, NULL, NULL) : NULL;
+        if (t2_ss && t1_ss) {
+            add2 = add_trap_session(t2_ss, SNMP_MSG_TRAP2, 0, t_ver);
+            add1 = add_trap_session(t1_ss, SNMP_MSG_TRAP2, 0, t_ver);
+            _t127_trap_sink1_sends = 0;
+            _t127_trap_sink2_sends = 0;
+            _t127_trap_self_sess = t1_ss;
+            if (add1 && add2)
+                send_easy_trap(SNMP_TRAP_COLDSTART, 0);
+            OKF(add1 && add2 && _t127_trap_sink1_sends == 1 &&
+                _t127_trap_sink2_sends == 1 && _t127_trap_self_sess == NULL &&
+                remove_trap_session(t1_ss) == 0,
+                ("netsnmp_send_traps survives mid-loop sink unlink with NULL "
+                 "paramName (s1=%d s2=%d)",
+                 _t127_trap_sink1_sends, _t127_trap_sink2_sends));
+            snmpd_free_trapsinks();
+            if (snmp_sess_pointer(t1_ss) != NULL)
+                snmp_close(t1_ss);
+        } else {
+            if (t1_ss)
+                snmp_close(t1_ss);
+            if (t2_ss)
+                snmp_close(t2_ss);
+            OK(0, "setup trap sink mid-loop disconnect test");
+        }
+    }
+#endif /* !NETSNMP_DISABLE_SNMPV2C || NETSNMP_SECMOD_USM */
+
+#if defined(USING_NOTIFICATION_SNMPNOTIFYTABLE_DATA_MODULE) && \
+    defined(USING_NOTIFICATION_SNMPNOTIFYFILTERPROFILETABLE_DATA_MODULE) && \
+    defined(USING_TARGET_SNMPTARGETADDRENTRY_DATA_MODULE) && \
+    defined(USING_TARGET_SNMPTARGETPARAMSENTRY_DATA_MODULE) && \
+    !defined(NETSNMP_DISABLE_SNMPV2C) && \
+    defined(NETSNMP_TRANSPORT_TCP_DOMAIN) && !defined(WIN32)
+    {
+        netsnmp_transport *t_listener;
+        struct sockaddr_in t_sin;
+        socklen_t t_sinlen = sizeof(t_sin);
+
+        snmpd_free_trapsinks();
+        init_snmpTargetAddrEntry_data();
+        init_snmpTargetParamsEntry_data();
+        init_snmpNotifyTable_data();
+
+        memset(&t_sin, 0, sizeof(t_sin));
+        t_listener = netsnmp_tdomain_transport("tcp:127.0.0.1:0", 1, "tcp");
+        if (t_listener &&
+            getsockname(t_listener->sock, (struct sockaddr *)&t_sin,
+                        &t_sinlen) == 0) {
+            char port_s[16];
+            netsnmp_session *early_ss;
+            int t_cfd;
+
+            snprintf(port_s, sizeof(port_s), "%u",
+                     (unsigned)ntohs(t_sin.sin_port));
+            early_ss = netsnmp_create_v1v2_notification_session(
+                "tcp:127.0.0.1", port_s, "public", NULL, SNMP_VERSION_2c,
+                SNMP_MSG_TRAP2, "t127early", "t127tag", NULL);
+            t_cfd = t_listener->f_accept(t_listener);
+            if (early_ss && t_cfd >= 0) {
+                int early_populated = (early_ss->paramName != NULL &&
+                                       strcmp(early_ss->paramName,
+                                              "t127early") == 0);
+                int addr_before = (get_addrForName2("t127early", 9) != NULL &&
+                                   get_notifyTable2("t127early", 9) != NULL);
+                int step;
+
+                close(t_cfd);
+                t_cfd = -1;
+                for (step = 0; step < 6 && snmp_sess_pointer(early_ss) != NULL;
+                     step++) {
+                    fd_set fdset;
+                    struct timeval tv;
+                    int numfds = 0, block = 1;
+
+                    FD_ZERO(&fdset);
+                    snmp_select_info(&numfds, &fdset, &tv, &block);
+                    if (snmp_sess_pointer(early_ss) == NULL)
+                        break;
+                    tv.tv_sec = 0;
+                    tv.tv_usec = 50000;
+                    if (numfds > 0 &&
+                        select(numfds, &fdset, NULL, NULL, &tv) > 0)
+                        snmp_read(&fdset);
+                }
+                send_easy_trap(SNMP_TRAP_COLDSTART, 0);
+                OKF(early_populated && addr_before &&
+                    get_addrForName2("t127early", 9) == NULL &&
+                    get_notifyTable2("t127early", 9) == NULL &&
+                    snmp_sess_pointer(early_ss) == NULL,
+                    ("early TCP trap disconnect cleans notify tables and "
+                     "prevents UAF (pop=%d addr=%d)",
+                     early_populated, addr_before));
+            } else {
+                OK(0, "setup early TCP trap disconnect notify test");
+                if (t_cfd >= 0)
+                    close(t_cfd);
+                if (early_ss && snmp_sess_pointer(early_ss) != NULL)
+                    snmp_close(early_ss);
+            }
+        } else {
+            OK(0, "opened TCP listener for early trap disconnect test");
+        }
+        if (t_listener) {
+            t_listener->f_close(t_listener);
+            netsnmp_transport_free(t_listener);
+        }
+        shutdown_snmpNotifyTable_data();
+        shutdown_snmpTargetAddrEntry_data();
+        shutdown_snmpTargetParamsEntry_data();
+        snmpd_free_trapsinks();
+    }
+#endif
 
     snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
                              SNMPD_CALLBACK_ACM_CHECK,
