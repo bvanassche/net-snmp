@@ -367,6 +367,12 @@ notifyTable_register_notifications(int major, int minor,
     ptr->paramsData = netsnmp_memdup_nt(name, nameLen, &ptr->paramsLen);
     if (!ptr->paramsData || !ptr->tagListData || !ptr->nameData)
         goto bail;
+    if (!ss->paramName) {
+        ss->paramName = netsnmp_memdup_nt(ptr->paramsData, ptr->paramsLen,
+                                          NULL);
+        if (!ss->paramName)
+            goto bail;
+    }
     ptr->storageType = ST_READONLY;
     ptr->rowStatus = RS_ACTIVE;
     ptr->sess = ss;

@@ -293,7 +293,28 @@ handle_disconnect_packet(int operation, netsnmp_session *session, int reqid,
         snmp_log(LOG_WARNING,
                     "send_trap: re-opening of TCP connection is not supported.\n");
 
-        netsnmp_unregister_notification(session->paramName, strlen(session->paramName));
+        if (session->paramName)
+            netsnmp_unregister_notification(session->paramName,
+                                            strlen(session->paramName));
+        {
+            struct trap_sink *sp = sinks, *prev = NULL;
+
+            while (sp) {
+                if (sp->sesp == session) {
+                    struct trap_sink *next = sp->next;
+
+                    if (prev)
+                        prev->next = next;
+                    else
+                        sinks = next;
+                    free(sp);
+                    sp = next;
+                    continue;
+                }
+                prev = sp;
+                sp = sp->next;
+            }
+        }
     }
     return 1;
 }
@@ -849,7 +870,7 @@ netsnmp_send_traps(int trap, int specific,
     netsnmp_variable_list *var;
     in_addr_t             *pdu_in_addr_t;
     u_long                 uptime;
-    struct trap_sink *sink;
+    struct trap_sink *sink, *next_sink;
     const char            *v1trapaddress;
     int                    res = 0;
 
@@ -1038,7 +1059,8 @@ netsnmp_send_traps(int trap, int specific,
      *   and call the trap callback routines,
      *   providing an appropriately formatted PDU in each case
      */
-    for (sink = sinks; sink; sink = sink->next) {
+    for (sink = sinks; sink; sink = next_sink) {
+        next_sink = sink->next;
 #ifndef NETSNMP_DISABLE_SNMPV1
         if (sink->version == SNMP_VERSION_1) {
             if (template_v1pdu &&
