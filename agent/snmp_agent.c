@@ -3822,8 +3822,6 @@ handle_getnext_loop(netsnmp_agent_session *asp)
             if (rough_size > asp->pdu->msgMaxSize) {
                 DEBUGMSGTL(("results",
                             "estimating packet too big; stop gathering\n"));
-                asp->pdu->flags |= UCD_MSG_FLAG_BULK_TOOBIG |
-                    UCD_MSG_FLAG_FORWARD_ENCODE;
                 var_ptr->type = ASN_PRIV_STOP;
                 break;
             }
