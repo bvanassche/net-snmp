@@ -177,6 +177,7 @@ _t127_gc_handler(netsnmp_mib_handler *handler,
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 static int _t127_watch_status = -1;
+static int _t127_watch_index = -1;
 
 static int
 _t127_free_sess_cb(int majorID, int minorID, void *serverarg, void *clientarg)
@@ -187,9 +188,27 @@ _t127_free_sess_cb(int majorID, int minorID, void *serverarg, void *clientarg)
     (void)minorID;
     (void)clientarg;
 
-    if (asp && asp == _t127_watch_asp)
+    if (asp && asp == _t127_watch_asp) {
         _t127_watch_status = asp->status;
+        _t127_watch_index = asp->index;
+    }
     return 0;
+}
+
+static int
+_t127_fail_free_handler(netsnmp_mib_handler *handler,
+                        netsnmp_handler_registration *reginfo,
+                        netsnmp_agent_request_info *reqinfo,
+                        netsnmp_request_info *requests)
+{
+    (void)handler;
+    (void)reginfo;
+
+    if (reqinfo->mode == MODE_SET_FREE && requests) {
+        netsnmp_request_set_error(requests, SNMP_ERR_GENERR);
+        return SNMP_ERR_GENERR;
+    }
+    return SNMP_ERR_NOERROR;
 }
 
 #ifndef NETSNMP_DISABLE_SET_SUPPORT
@@ -9734,7 +9753,404 @@ test_main(void)
                 }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                /*
+                 * 4j. MODE_SET_FREE handler errors, delegated completion, and
+                 *     subagent session close preserve prior RESERVE1/RESERVE2
+                 *     asp->status and asp->index.
+                 */
+                {
+                    netsnmp_handler_registration *reg98fa, *reg98fb;
+                    netsnmp_subtree *tp98fa, *tp98fb;
+                    netsnmp_agent_session *asp_f;
+                    netsnmp_session sess_f;
 
+                    reg98fa = netsnmp_create_handler_registration(
+                        "t127_98fa", _t127_fail_free_handler, r98g,
+                        OID_LENGTH(r98g), HANDLER_CAN_RWRITE);
+                    reg98fb = netsnmp_create_handler_registration(
+                        "t127_98fb", _t127_gc_handler, r98h, OID_LENGTH(r98h),
+                        HANDLER_CAN_RWRITE);
+                    netsnmp_register_handler(reg98fa);
+                    netsnmp_register_handler(reg98fb);
+                    tp98fa = netsnmp_subtree_find(r98g, OID_LENGTH(r98g),
+                                                  NULL, "");
+                    tp98fb = netsnmp_subtree_find(r98h, OID_LENGTH(r98h),
+                                                  NULL, "");
+                    asp_f = _t127_init_delegated_batch(
+                        r98g_v, OID_LENGTH(r98g_v), r98h_v, OID_LENGTH(r98h_v),
+                        MODE_SET_FREE, 9250);
+                    if (asp_f && tp98fa && tp98fb) {
+                        asp_f->treecache =
+                            calloc(2, sizeof(netsnmp_tree_cache));
+                        if (asp_f->treecache) {
+                            int hv_rc;
+
+                            asp_f->treecache_len = 2;
+                            asp_f->treecache_num = 1;
+                            asp_f->treecache[0].subtree = tp98fa;
+                            asp_f->treecache[0].requests_begin =
+                                &asp_f->requests[0];
+                            asp_f->treecache[1].subtree = tp98fb;
+                            asp_f->treecache[1].requests_begin =
+                                &asp_f->requests[1];
+                            asp_f->requests[0].next = NULL;
+                            asp_f->requests[1].prev = NULL;
+                            asp_f->requests[0].subtree = tp98fa;
+                            asp_f->requests[1].subtree = tp98fb;
+                            asp_f->requests[0].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].status = SNMP_ERR_WRONGVALUE;
+                            asp_f->mode = MODE_SET_FREE;
+                            asp_f->reqinfo->mode = MODE_SET_FREE;
+                            asp_f->status = SNMP_ERR_WRONGVALUE;
+                            asp_f->index = 2;
+                            _t127_gc_calls = 0;
+                            hv_rc = handle_var_requests(asp_f);
+                            OK(hv_rc == SNMP_ERR_WRONGVALUE &&
+                               asp_f->status == SNMP_ERR_WRONGVALUE &&
+                               asp_f->index == 2 &&
+                               _t127_gc_calls == 1,
+                               "MODE_SET_FREE handler error preserves prior "
+                               "RESERVE error and index");
+                        }
+                    }
+                    free_agent_snmp_session(asp_f);
+
+                    /* Delegated MODE_SET_FREE completion + session close. */
+                    memset(&sess_f, 0, sizeof(sess_f));
+                    if (tp98fa)
+                        tp98fa->session = &sess_f;
+                    asp_f = _t127_init_delegated_batch(
+                        r98g_v, OID_LENGTH(r98g_v), r98h_v, OID_LENGTH(r98h_v),
+                        MODE_SET_FREE, 9251);
+                    if (asp_f && tp98fa && tp98fb) {
+                        asp_f->treecache =
+                            calloc(2, sizeof(netsnmp_tree_cache));
+                        if (asp_f->treecache) {
+                            int rem_rc;
+
+                            asp_f->treecache_len = 2;
+                            asp_f->treecache_num = 1;
+                            asp_f->treecache[0].subtree = tp98fa;
+                            asp_f->treecache[0].requests_begin =
+                                &asp_f->requests[0];
+                            asp_f->treecache[1].subtree = tp98fb;
+                            asp_f->treecache[1].requests_begin =
+                                &asp_f->requests[1];
+                            asp_f->requests[0].next = NULL;
+                            asp_f->requests[1].prev = NULL;
+                            asp_f->requests[0].subtree = tp98fa;
+                            asp_f->requests[1].subtree = tp98fb;
+                            asp_f->requests[0].delegated = REQUEST_IS_DELEGATED;
+                            asp_f->requests[0].status = SNMP_ERR_NOERROR;
+                            asp_f->requests[1].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].status = SNMP_ERR_WRONGVALUE;
+                            asp_f->mode = MODE_SET_FREE;
+                            asp_f->reqinfo->mode = MODE_SET_FREE;
+                            asp_f->status = SNMP_ERR_WRONGVALUE;
+                            asp_f->index = 2;
+
+                            _t127_watch_status = -1;
+                            _t127_watch_index = -1;
+                            _t127_watch_asp = asp_f;
+                            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                                   SNMP_CALLBACK_FREE_SESSION,
+                                                   _t127_free_sess_cb, NULL);
+                            rem_rc =
+                                netsnmp_remove_delegated_requests_for_session(
+                                    &sess_f);
+                            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                                     SNMP_CALLBACK_FREE_SESSION,
+                                                     _t127_free_sess_cb, NULL,
+                                                     0);
+                            _t127_watch_asp = NULL;
+                            OK(rem_rc == 1 &&
+                               _t127_watch_status == SNMP_ERR_WRONGVALUE &&
+                               _t127_watch_index == 2,
+                               "MODE_SET_FREE session close and delegated "
+                               "completion preserve prior RESERVE error");
+                            asp_f = NULL;
+                        }
+                    }
+                    free_agent_snmp_session(asp_f);
+
+                    /*
+                     * Closing a delegated request whose own request->status
+                     * is already WRONGVALUE preserves WRONGVALUE on
+                     * MODE_SET_FREE, while superseding it with UNDOFAILED on
+                     * MODE_SET_UNDO; MODE_SET_FREE with no prior error still
+                     * reports handler failure.
+                     */
+                    asp_f = _t127_init_delegated_batch(
+                        r98g_v, OID_LENGTH(r98g_v), r98h_v, OID_LENGTH(r98h_v),
+                        MODE_SET_FREE, 9252);
+                    if (asp_f && tp98fa && tp98fb) {
+                        asp_f->treecache =
+                            calloc(2, sizeof(netsnmp_tree_cache));
+                        if (asp_f->treecache) {
+                            int rem_rc;
+
+                            asp_f->treecache_len = 2;
+                            asp_f->treecache_num = 1;
+                            asp_f->treecache[0].subtree = tp98fa;
+                            asp_f->treecache[0].requests_begin =
+                                &asp_f->requests[0];
+                            asp_f->treecache[1].subtree = tp98fb;
+                            asp_f->treecache[1].requests_begin =
+                                &asp_f->requests[1];
+                            asp_f->requests[0].next = NULL;
+                            asp_f->requests[1].prev = NULL;
+                            asp_f->requests[0].subtree = tp98fa;
+                            asp_f->requests[1].subtree = tp98fb;
+                            asp_f->requests[0].delegated = REQUEST_IS_DELEGATED;
+                            asp_f->requests[0].status = SNMP_ERR_WRONGVALUE;
+                            asp_f->requests[1].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].status = SNMP_ERR_NOERROR;
+                            asp_f->mode = MODE_SET_FREE;
+                            asp_f->reqinfo->mode = MODE_SET_FREE;
+                            asp_f->status = SNMP_ERR_WRONGVALUE;
+                            asp_f->index = 1;
+
+                            _t127_watch_status = -1;
+                            _t127_watch_index = -1;
+                            _t127_watch_asp = asp_f;
+                            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                                   SNMP_CALLBACK_FREE_SESSION,
+                                                   _t127_free_sess_cb, NULL);
+                            rem_rc =
+                                netsnmp_remove_delegated_requests_for_session(
+                                    &sess_f);
+                            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                                     SNMP_CALLBACK_FREE_SESSION,
+                                                     _t127_free_sess_cb, NULL,
+                                                     0);
+                            _t127_watch_asp = NULL;
+                            OK(rem_rc == 1 &&
+                               _t127_watch_status == SNMP_ERR_WRONGVALUE &&
+                               _t127_watch_index == 1,
+                               "MODE_SET_FREE session close preserves closing "
+                               "request's own WRONGVALUE");
+                            asp_f = NULL;
+                        }
+                    }
+                    free_agent_snmp_session(asp_f);
+
+                    asp_f = _t127_init_delegated_batch(
+                        r98g_v, OID_LENGTH(r98g_v), r98h_v, OID_LENGTH(r98h_v),
+                        MODE_SET_UNDO, 9253);
+                    if (asp_f && tp98fa && tp98fb) {
+                        asp_f->treecache =
+                            calloc(2, sizeof(netsnmp_tree_cache));
+                        if (asp_f->treecache) {
+                            int rem_rc;
+
+                            asp_f->treecache_len = 2;
+                            asp_f->treecache_num = 1;
+                            asp_f->treecache[0].subtree = tp98fa;
+                            asp_f->treecache[0].requests_begin =
+                                &asp_f->requests[0];
+                            asp_f->treecache[1].subtree = tp98fb;
+                            asp_f->treecache[1].requests_begin =
+                                &asp_f->requests[1];
+                            asp_f->requests[0].next = NULL;
+                            asp_f->requests[1].prev = NULL;
+                            asp_f->requests[0].subtree = tp98fa;
+                            asp_f->requests[1].subtree = tp98fb;
+                            asp_f->requests[0].delegated = REQUEST_IS_DELEGATED;
+                            asp_f->requests[0].status = SNMP_ERR_WRONGVALUE;
+                            asp_f->requests[1].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].status = SNMP_ERR_NOERROR;
+                            asp_f->mode = MODE_SET_UNDO;
+                            asp_f->reqinfo->mode = MODE_SET_UNDO;
+                            asp_f->status = SNMP_ERR_WRONGVALUE;
+                            asp_f->index = 1;
+
+                            _t127_watch_status = -1;
+                            _t127_watch_index = -1;
+                            _t127_watch_asp = asp_f;
+                            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                                   SNMP_CALLBACK_FREE_SESSION,
+                                                   _t127_free_sess_cb, NULL);
+                            rem_rc =
+                                netsnmp_remove_delegated_requests_for_session(
+                                    &sess_f);
+                            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                                     SNMP_CALLBACK_FREE_SESSION,
+                                                     _t127_free_sess_cb, NULL,
+                                                     0);
+                            _t127_watch_asp = NULL;
+                            OK(rem_rc == 1 &&
+                               _t127_watch_status == SNMP_ERR_UNDOFAILED &&
+                               _t127_watch_index == 1,
+                               "MODE_SET_UNDO session close supersedes "
+                               "closing request's WRONGVALUE with UNDOFAILED");
+                            asp_f = NULL;
+                        }
+                    }
+                    free_agent_snmp_session(asp_f);
+
+                    asp_f = _t127_init_delegated_batch(
+                        r98g_v, OID_LENGTH(r98g_v), r98h_v, OID_LENGTH(r98h_v),
+                        MODE_SET_FREE, 9254);
+                    if (asp_f && tp98fa && tp98fb) {
+                        netsnmp_remove_from_delegated(asp_f);
+                        asp_f->next = NULL;
+                        asp_f->treecache =
+                            calloc(2, sizeof(netsnmp_tree_cache));
+                        if (asp_f->treecache) {
+                            int hv_rc;
+
+                            asp_f->treecache_len = 2;
+                            asp_f->treecache_num = 1;
+                            asp_f->treecache[0].subtree = tp98fa;
+                            asp_f->treecache[0].requests_begin =
+                                &asp_f->requests[0];
+                            asp_f->treecache[1].subtree = tp98fb;
+                            asp_f->treecache[1].requests_begin =
+                                &asp_f->requests[1];
+                            asp_f->requests[0].next = NULL;
+                            asp_f->requests[1].prev = NULL;
+                            asp_f->requests[0].subtree = tp98fa;
+                            asp_f->requests[1].subtree = tp98fb;
+                            asp_f->requests[0].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->requests[1].delegated =
+                                REQUEST_IS_NOT_DELEGATED;
+                            asp_f->mode = MODE_SET_FREE;
+                            asp_f->reqinfo->mode = MODE_SET_FREE;
+                            asp_f->status = SNMP_ERR_NOERROR;
+                            asp_f->index = 0;
+                            hv_rc = handle_var_requests(asp_f);
+                            OK(hv_rc == SNMP_ERR_GENERR &&
+                               asp_f->status == SNMP_ERR_GENERR &&
+                               asp_f->index == 1,
+                               "MODE_SET_FREE without prior error still "
+                               "reports handler failure");
+                        }
+                    }
+                    free_agent_snmp_session(asp_f);
+                    unregister_mib(NETSNMP_REMOVE_CONST(oid *, r98g),
+                                   OID_LENGTH(r98g));
+                    unregister_mib(NETSNMP_REMOVE_CONST(oid *, r98h),
+                                   OID_LENGTH(r98h));
+                }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+                /*
+                 * 4k. netsnmp_callback_hook_build() frees pre-allocated empty
+                 *     securityName / community buffers before populating
+                 *     session defaults.
+                 */
+                {
+                    static char cb_user[] = "cbuser";
+#ifndef NETSNMP_DISABLE_SNMPV2C
+                    static u_char cb_comm[] = "cbcomm";
+#endif
+                    netsnmp_session cb_sess;
+                    netsnmp_pdu *cb_pdu;
+                    u_char ptk[4];
+                    size_t ptk_len;
+                    int hook_rc;
+
+                    memset(&cb_sess, 0, sizeof(cb_sess));
+                    cb_sess.version = SNMP_VERSION_3;
+                    cb_sess.securityName = cb_user;
+                    cb_sess.securityNameLen = 6;
+                    cb_sess.securityModel = SNMP_SEC_MODEL_USM;
+                    cb_sess.securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                    cb_pdu = snmp_pdu_create(SNMP_MSG_GET);
+                    if (cb_pdu) {
+                        cb_pdu->version = SNMP_VERSION_3;
+                        cb_pdu->securityName = strdup("");
+                        cb_pdu->securityNameLen = 0;
+                        ptk_len = sizeof(ptk);
+                        hook_rc = netsnmp_callback_hook_build(&cb_sess, cb_pdu,
+                                                              ptk, &ptk_len);
+                        OK(hook_rc == 1 && cb_pdu->securityName != NULL &&
+                           cb_pdu->securityNameLen == 6 &&
+                           memcmp(cb_pdu->securityName, "cbuser", 6) == 0,
+                           "callback_hook_build replaces empty securityName "
+                           "without leak");
+                        snmp_free_pdu(cb_pdu);
+                    } else {
+                        OK(0, "allocated SNMPv3 callback_hook_build PDU");
+                    }
+
+#ifndef NETSNMP_DISABLE_SNMPV2C
+                    memset(&cb_sess, 0, sizeof(cb_sess));
+                    cb_sess.version = SNMP_VERSION_2c;
+                    cb_sess.community = cb_comm;
+                    cb_sess.community_len = 6;
+                    cb_pdu = snmp_pdu_create(SNMP_MSG_GET);
+                    if (cb_pdu) {
+                        cb_pdu->version = SNMP_VERSION_2c;
+                        cb_pdu->community = (u_char *)strdup("");
+                        cb_pdu->community_len = 0;
+                        ptk_len = sizeof(ptk);
+                        hook_rc = netsnmp_callback_hook_build(&cb_sess, cb_pdu,
+                                                              ptk, &ptk_len);
+                        OK(hook_rc == 1 && cb_pdu->community != NULL &&
+                           cb_pdu->community_len == 6 &&
+                           memcmp(cb_pdu->community, "cbcomm", 6) == 0,
+                           "callback_hook_build replaces empty community "
+                           "without leak");
+                        snmp_free_pdu(cb_pdu);
+                    } else {
+                        OK(0, "allocated SNMPv2c callback_hook_build PDU");
+                    }
+
+                    memset(&cb_sess, 0, sizeof(cb_sess));
+                    cb_sess.version = SNMP_VERSION_2c;
+                    cb_pdu = snmp_pdu_create(SNMP_MSG_GET);
+                    if (cb_pdu) {
+                        cb_pdu->version = SNMP_VERSION_2c;
+                        cb_pdu->community = (u_char *)strdup("");
+                        cb_pdu->community_len = 0;
+                        ptk_len = sizeof(ptk);
+                        hook_rc = netsnmp_callback_hook_build(&cb_sess, cb_pdu,
+                                                              ptk, &ptk_len);
+                        OK(hook_rc == -1 &&
+                           cb_sess.s_snmp_errno == SNMPERR_BAD_COMMUNITY &&
+                           cb_pdu->community != NULL &&
+                           cb_pdu->community_len == 0,
+                           "callback_hook_build rejects empty session "
+                           "community cleanly");
+                        snmp_free_pdu(cb_pdu);
+                    } else {
+                        OK(0, "allocated SNMPv2c bad-community PDU");
+                    }
+#endif /* !NETSNMP_DISABLE_SNMPV2C */
+
+                    /*
+                     * Calling netsnmp_callback_close() twice must be
+                     * idempotent and leave descriptors/sock invalidated.
+                     */
+                    {
+                        netsnmp_transport *cb_tr =
+                            netsnmp_callback_transport(0);
+                        int rc1, rc2;
+
+                        if (cb_tr) {
+                            rc1 = cb_tr->f_close(cb_tr);
+                            rc2 = cb_tr->f_close(cb_tr);
+                            OKF(rc1 == 0 && rc2 == 0 &&
+                                cb_tr->sock == NETSNMP_INVALID_SOCKET,
+                                ("netsnmp_callback_close is idempotent "
+                                 "(rc1=%d rc2=%d)", rc1, rc2));
+                            netsnmp_transport_free(cb_tr);
+                        } else {
+                            OK(0, "created callback transport for close test");
+                        }
+                    }
+                }
+#endif /* NETSNMP_TRANSPORT_CALLBACK_DOMAIN */
             }
         }
     }
