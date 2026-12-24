@@ -309,6 +309,12 @@ _t131_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     return 1;
 }
 
+#if (defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) && \
+     defined(USING_DISMAN_EXPR_EXPOBJECT_MODULE)) || \
+    (defined(USING_DISMAN_EVENT_MTETRIGGER_MODULE) && \
+     defined(USING_DISMAN_EVENT_MTEEVENT_MODULE) && \
+     !defined(NETSNMP_FEATURE_REMOVE_MTETRIGGER_REMOVEENTRY) && \
+     !defined(NETSNMP_FEATURE_REMOVE_MTEEVENT_REMOVEENTRY))
 static void
 _t131_wait_and_run_alarms(void)
 {
@@ -336,6 +342,7 @@ _t131_wait_and_run_alarms(void)
              (now.tv_sec == target.tv_sec && now.tv_usec < target.tv_usec));
     run_alarms();
 }
+#endif
 
 static void
 _t131_delete_table(netsnmp_tdata **tbl)
