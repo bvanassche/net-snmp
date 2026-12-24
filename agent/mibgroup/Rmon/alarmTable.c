@@ -922,15 +922,19 @@ alarmTable_handler(netsnmp_mib_handler *handler,
                     table_entry->session = (netsnmp_session *)
                         netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
 #else
-                    secName = netsnmp_ds_get_string(NETSNMP_DS_APPLICATION_ID,
-                                                    NETSNMP_DS_AGENT_INTERNAL_SECNAME);
-                    if (secName) {
-                        sess   = netsnmp_iquery_user_session(secName);
-                        netsnmp_query_set_default_session(sess);
-                        DEBUGMSGTL(("rmon:alarmTable", "user name %s\n", secName));
-                    } else { 
-                        snmp_log(LOG_ERR, "user name not found\n");
-                        config_perror("Unknown user name\n");
+                    sess = netsnmp_query_get_default_session_unchecked();
+                    if (!sess) {
+                        secName = netsnmp_ds_get_string(NETSNMP_DS_APPLICATION_ID,
+                                                        NETSNMP_DS_AGENT_INTERNAL_SECNAME);
+                        if (secName) {
+                            sess = netsnmp_iquery_user_session(secName);
+                            if (sess)
+                                netsnmp_query_set_default_session(sess);
+                            DEBUGMSGTL(("rmon:alarmTable", "user name %s\n", secName));
+                        } else {
+                            snmp_log(LOG_ERR, "user name not found\n");
+                            config_perror("Unknown user name\n");
+                        }
                     }
 
                     if (NULL == sess) {

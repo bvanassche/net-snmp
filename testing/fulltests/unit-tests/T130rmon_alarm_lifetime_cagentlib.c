@@ -356,6 +356,39 @@ test_main(void)
            "cleaned up alarmTable row 5");
     }
 
+    /*
+     * 6. RMON1_ENTRY_UNDER_CREATION must reuse an existing default iquery
+     *    session instead of leaking a new user session or resetting it to NULL.
+     */
+    {
+        static const oid st6[] = { 1, 3, 6, 1, 2, 1, 16, 3, 1, 1, 12, 6 };
+        long v_uc = 3; /* RMON1_ENTRY_UNDER_CREATION */
+        char *prev_sec;
+
+        prev_sec = netsnmp_ds_get_string(NETSNMP_DS_APPLICATION_ID,
+                                         NETSNMP_DS_AGENT_INTERNAL_SECNAME);
+        prev_sec = prev_sec ? strdup(prev_sec) : NULL;
+        netsnmp_ds_set_string(NETSNMP_DS_APPLICATION_ID,
+                              NETSNMP_DS_AGENT_INTERNAL_SECNAME,
+                              "t130_nonexistent");
+        rc = _t130_send_set2(st6, OID_LENGTH(st6), ASN_INTEGER,
+                             &v_uc, sizeof(v_uc),
+                             NULL, 0, 0, NULL, 0,
+                             NULL, 0, 0, NULL, 0, &st);
+        OK(rc == SNMP_ERR_NOERROR && st == SNMP_ERR_NOERROR &&
+           netsnmp_query_get_default_session_unchecked() == cli_ss,
+           "RMON1_ENTRY_UNDER_CREATION preserves existing default query session");
+        rc = _t130_send_set2(st6, OID_LENGTH(st6), ASN_INTEGER,
+                             &v_invalid, sizeof(v_invalid),
+                             NULL, 0, 0, NULL, 0,
+                             NULL, 0, 0, NULL, 0, &st);
+        OK(rc == SNMP_ERR_NOERROR && st == SNMP_ERR_NOERROR,
+           "cleaned up alarmTable row 6");
+        netsnmp_ds_set_string(NETSNMP_DS_APPLICATION_ID,
+                              NETSNMP_DS_AGENT_INTERNAL_SECNAME, prev_sec);
+        free(prev_sec);
+    }
+
     netsnmp_query_set_default_session(NULL);
     if (cli_ss)
         snmp_close(cli_ss);
