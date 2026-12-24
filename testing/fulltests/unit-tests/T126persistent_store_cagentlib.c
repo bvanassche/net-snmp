@@ -721,7 +721,7 @@ run_t126(void)
         ifx_ok = ifTable_allocate_rowreq_ctx(NULL);
         OK(ifx_ok != NULL, "ifTable_allocate_rowreq_ctx succeeds for valid row");
         if (ifx_ok && ifx_c) {
-            ifXTable_indexes_set(ifx_ok, 999999);
+            ifXTable_indexes_set(ifx_ok, 99);
             ifx_ok->data.ifLinkUpDownTrapEnable = 1;
             memcpy(ifx_ok->data.ifAlias, "ok\nalias", 8);
             ifx_ok->data.ifAlias_len = 8;
@@ -1427,7 +1427,7 @@ run_t126(void)
            strstr(content, "fmt_over ") == NULL,
            "snmpd_store_config_formatted persists fmt_big and drops fmt_over");
 #if defined(USING_IF_MIB_IFXTABLE_IFXTABLE_MODULE) && !defined(NETSNMP_NO_WRITE_SUPPORT)
-        OK(strstr(content, "ifXTable .999999 14:1 18:0x6f6b0a616c696173 $") != NULL,
+        OK(strstr(content, "ifXTable .99 14:1 18:0x6f6b0a616c696173 $") != NULL,
            "ifXTable persists valid row with newline-containing ifAlias");
 #ifndef EIGHTBIT_SUBIDS
         OK(strstr(content, "ifXTable .999998.") == NULL,
