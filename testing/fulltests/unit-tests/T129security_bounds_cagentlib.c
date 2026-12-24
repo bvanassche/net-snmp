@@ -227,6 +227,33 @@ test_main(void)
             OK(res == &exact_val && search_len == MAX_OID_LEN,
                "header_complex skips overflowing index and matches exact MAX_OID_LEN prefix");
         }
+#ifndef EIGHTBIT_SUBIDS
+        {
+            static const oid oid_idx[] = { 7, 1, 3, 6, 1, 4, 1, 8072 };
+            netsnmp_variable_list var;
+
+            memset(&var, 0, sizeof(var));
+            var.type = ASN_OBJECT_ID;
+            OK(header_complex_parse_oid(oid_idx, OID_LENGTH(oid_idx),
+                                        &var) == SNMPERR_SUCCESS &&
+               var.val.objid != NULL &&
+               var.val_len == 7 * sizeof(oid) &&
+               var.val.objid[6] == 8072,
+               "header_complex_parse_oid preserves >255 subids for ASN_OBJECT_ID");
+            snmp_reset_var_buffers(&var);
+
+            memset(&var, 0, sizeof(var));
+            var.type = ASN_PRIV_IMPLIED_OBJECT_ID;
+            OK(header_complex_parse_oid(oid_idx + 1,
+                                        OID_LENGTH(oid_idx) - 1, &var) ==
+                   SNMPERR_SUCCESS &&
+               var.val.objid != NULL &&
+               var.val_len == 7 * sizeof(oid) &&
+               var.val.objid[6] == 8072,
+               "header_complex_parse_oid preserves >255 subids for implied OID");
+            snmp_reset_var_buffers(&var);
+        }
+#endif
 #ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
         {
             extern void send_traceRoute_trap(struct traceRouteCtlTable_data *,

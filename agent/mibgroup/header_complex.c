@@ -190,7 +190,7 @@ header_complex_parse_oid(const oid *oidIndex, size_t oidLen,
                 return SNMPERR_GENERR;
 
             for (i = 0; i < itmp; i++)
-                var->val.objid[i] = (u_char) * oidIndex++;
+                var->val.objid[i] = *oidIndex++;
             oidLen -= itmp;
 
             DEBUGMSGTL(("header_complex_parse_oid", "Parsed oid: "));
