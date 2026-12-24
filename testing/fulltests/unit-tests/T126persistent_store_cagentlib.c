@@ -168,6 +168,24 @@ extern struct header_complex_index *traceRouteCtlTableStorage;
 #include "disman/traceroute/traceRouteHopsTable.h"
 #endif
 
+#if (defined(USING_DISMAN_EVENT_MTEEVENT_MODULE) && \
+     defined(USING_DISMAN_EVENT_MTEEVENTCONF_MODULE)) || \
+    (defined(USING_DISMAN_EVENT_MTETRIGGER_MODULE) && \
+     defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE)) || \
+    (defined(USING_DISMAN_SCHEDULE_SCHEDCORE_MODULE) && \
+     defined(USING_DISMAN_SCHEDULE_SCHEDCONF_MODULE)) || \
+    (defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) && \
+     defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE)) || \
+    (defined(USING_DISMAN_EXPR_EXPOBJECT_MODULE) && \
+     defined(USING_DISMAN_EXPR_EXPOBJECTCONF_MODULE)) || \
+    defined(USING_DISMAN_NSLOOKUP_LOOKUPRESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_PING_PINGCTLTABLE_MODULE) || \
+    defined(USING_DISMAN_PING_PINGRESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_PING_PINGPROBEHISTORYTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTERESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTEPROBEHISTORYTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTEHOPSTABLE_MODULE)
 static char *
 t126_find_line_payload(const char *content, const char *prefix,
                        const char *must_contain, size_t *line_len_out)
@@ -201,7 +219,14 @@ t126_find_line_payload(const char *content, const char *prefix,
     }
     return NULL;
 }
+#endif
 
+#if defined(USING_DISMAN_NSLOOKUP_LOOKUPRESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_PING_PINGRESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_PING_PINGPROBEHISTORYTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTERESULTSTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTEPROBEHISTORYTABLE_MODULE) || \
+    defined(USING_DISMAN_TRACEROUTE_TRACEROUTEHOPSTABLE_MODULE)
 static char *
 t126_fmt_with_hex(const char *prefix, size_t nbytes, const char *suffix)
 {
@@ -223,6 +248,7 @@ t126_fmt_with_hex(const char *prefix, size_t nbytes, const char *suffix)
     memcpy(buf + plen + 2 + nbytes * 2, suffix, slen + 1);
     return buf;
 }
+#endif
 
 #ifdef USING_DISMAN_NSLOOKUP_LOOKUPRESULTSTABLE_MODULE
 static void
