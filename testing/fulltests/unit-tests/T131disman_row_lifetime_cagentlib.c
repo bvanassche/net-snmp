@@ -802,14 +802,19 @@ test_main(void)
                        expr->oneshot_reg == saved_oneshot,
                        "expExpression_getData preserves pending retry oneshot");
 
+                    snmp_alarm_unregister(saved_oneshot);
                     expExpression_getData(saved_oneshot, expr);
                     OK(_t131_srv_calls == 0 && expr->oneshot_reg != 0 &&
-                       expr->oneshot_reg != saved_oneshot,
+                       expr->oneshot_reg != saved_oneshot &&
+                       snmp_alarm_reset(saved_oneshot) != 0,
                        "expExpression_getData re-arms oneshot while SET stays active");
 
                     netsnmp_processing_set = NULL;
-                    expExpression_getData(expr->oneshot_reg, expr);
-                    OK(_t131_srv_calls >= 1 && expr->oneshot_reg == 0,
+                    saved_oneshot = expr->oneshot_reg;
+                    snmp_alarm_unregister(saved_oneshot);
+                    expExpression_getData(saved_oneshot, expr);
+                    OK(_t131_srv_calls >= 1 && expr->oneshot_reg == 0 &&
+                       snmp_alarm_reset(saved_oneshot) != 0,
                        "expExpression_getData runs retry oneshot once SET clears");
 
                     netsnmp_processing_set = &fake_set;
