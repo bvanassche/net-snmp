@@ -227,6 +227,40 @@ test_main(void)
             OK(res == &exact_val && search_len == MAX_OID_LEN,
                "header_complex skips overflowing index and matches exact MAX_OID_LEN prefix");
         }
+        {
+            extern struct header_complex_index *
+            _header_complex_add_between(struct header_complex_index **thedata,
+                                        struct header_complex_index *hciptrp,
+                                        struct header_complex_index *hciptrn,
+                                        oid *newoid, size_t newoid_len,
+                                        void *data);
+            struct header_complex_index n1;
+            struct header_complex_index *head = &n1;
+            struct header_complex_index *added;
+            oid n1_oid = 1;
+            oid n2_oid = 2;
+            int d1 = 10, d2 = 20;
+
+            memset(&n1, 0, sizeof(n1));
+            n1.name = &n1_oid;
+            n1.namelen = 1;
+            n1.data = &d1;
+
+            added = _header_complex_add_between(&head, &n1, NULL, NULL, 1, &d2);
+            OK(added == NULL && head == &n1 && n1.next == NULL,
+               "_header_complex_add_between fails without linking node on OID dup failure");
+
+            added = _header_complex_add_between(&head, &n1, NULL, &n2_oid, 1,
+                                                &d2);
+            OK(added == &n1 && n1.next != NULL && n1.next->name != NULL &&
+               n1.next->namelen == 1 && n1.next->name[0] == 2,
+               "_header_complex_add_between links node after duplicating OID");
+            if (n1.next) {
+                free(n1.next->name);
+                free(n1.next);
+                n1.next = NULL;
+            }
+        }
 #ifndef EIGHTBIT_SUBIDS
         {
             static const oid oid_idx[] = { 7, 1, 3, 6, 1, 4, 1, 8072 };

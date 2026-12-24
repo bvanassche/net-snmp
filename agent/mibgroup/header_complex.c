@@ -456,6 +456,9 @@ _header_complex_add_between(struct header_complex_index **thedata,
      * in front of, and pptr should be our new 'prev'. 
      */
 
+    if (thedata == NULL)
+        return NULL;
+
     /*
      * create ourselves 
      */
@@ -463,6 +466,16 @@ _header_complex_add_between(struct header_complex_index **thedata,
         SNMP_MALLOC_STRUCT(header_complex_index);
     if (ourself == NULL)
         return NULL;
+
+    if (newoid_len != 0) {
+        ourself->name = snmp_duplicate_objid(newoid, newoid_len);
+        if (ourself->name == NULL) {
+            SNMP_FREE(ourself);
+            return NULL;
+        }
+    }
+    ourself->namelen = newoid_len;
+    ourself->data = data;
 
     /*
      * change our pointers 
@@ -475,10 +488,6 @@ _header_complex_add_between(struct header_complex_index **thedata,
 
     if (ourself->prev)
         ourself->prev->next = ourself;
-
-    ourself->data = data;
-    ourself->name = snmp_duplicate_objid(newoid, newoid_len);
-    ourself->namelen = newoid_len;
 
     /*
      * rewind to the head of the list and return it (since the new head
