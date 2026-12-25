@@ -897,6 +897,74 @@ init_snmp("snmpd");
 }
 #endif
 
+#if defined(USING_UTILITIES_IQUERY_MODULE) && \
+    !defined(NETSNMP_NO_WRITE_SUPPORT) && \
+    !defined(NETSNMP_FEATURE_REMOVE_IQUERY) && \
+    !defined(NETSNMP_FEATURE_REMOVE_IQUERY_PDU_SESSION) && \
+    !defined(NETSNMP_DISABLE_SNMPV2C) && \
+    defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN)
+/* All variables of a row share a single session */
+{
+    static const char *const rows[] = { "a", "a", "b", "a" };
+    netsnmp_agent_request_info *reqinfo;
+    netsnmp_agent_session *asp;
+    netsnmp_request_info *req[4];
+    netsnmp_session *sess = NULL, *first;
+    long flags = 0;
+    int i, n = 0, rc;
+
+    reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+    asp = SNMP_MALLOC_TYPEDEF(netsnmp_agent_session);
+    asp->pdu = snmp_pdu_create(SNMP_MSG_SET);
+    asp->pdu->version = SNMP_VERSION_2c;
+    asp->pdu->community = (u_char *)strdup("public");
+    asp->pdu->community_len = 6;
+    reqinfo->asp = asp;
+    reqinfo->mode = MODE_SET_ACTION;
+    for (i = 0; i < 4; i++) {
+        netsnmp_table_request_info *ti =
+            SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+
+        req[i] = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        ti->colnum = 2;
+        snmp_varlist_add_variable(&ti->indexes, NULL, 0, ASN_OCTET_STR,
+                                  "owner", 5);
+        snmp_varlist_add_variable(&ti->indexes, NULL, 0, ASN_OCTET_STR,
+                                  rows[i], 1);
+        netsnmp_request_add_list_data(
+            req[i], netsnmp_create_data_list(TABLE_HANDLER_NAME, ti, NULL));
+        if (i)
+            req[i - 1]->next = req[i];
+    }
+    rc = netsnmp_iquery_stage_pdu_sessions(reqinfo, req[0], 0, 0);
+    for (i = 0; i < 4; i++) {
+        netsnmp_session **h =
+            netsnmp_request_get_list_data(req[i], "iquery_staged_session");
+
+        if (h && *h)
+            n |= 1 << i;
+    }
+    OKF(rc == 1 && n == 5, ("one session per row, mask %#x", n));
+    netsnmp_iquery_update_pdu_session(req[0], &sess, asp->pdu, &flags, 1, 2);
+    first = sess;
+    netsnmp_iquery_update_pdu_session(req[1], &sess, asp->pdu, &flags, 1, 2);
+    OK(first && sess == first && flags == 1,
+       "the second variable of a row keeps the session");
+    netsnmp_iquery_close_session(&sess);
+    for (i = 0; i < 4; i++) {
+        netsnmp_table_request_info *ti = netsnmp_extract_table_info(req[i]);
+
+        snmp_free_varbind(ti->indexes);
+        free(ti);
+        netsnmp_free_request_data_sets(req[i]);
+        free(req[i]);
+    }
+    snmp_free_pdu(asp->pdu);
+    free(asp);
+    free(reqinfo);
+}
+#endif
+
 snmp_shutdown("snmpd");
 shutdown_agent();
 

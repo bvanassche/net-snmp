@@ -14,6 +14,10 @@
 #include <net-snmp/library/vacm.h>
 #include <net-snmp/library/cert_util.h>
 
+#ifdef USING_UTILITIES_IQUERY_MODULE
+#include "utilities/iquery.h"
+#endif
+
 #ifdef USING_DISMAN_EXPR_EXPEXPRESSION_MODULE
 #include "disman/expr/expExpression.h"
 #endif
@@ -2956,6 +2960,121 @@ run_t126(void)
         if (ifx_c)
             CONTAINER_REMOVE(ifx_c, ifx_ok);
         ifTable_release_rowreq_ctx(ifx_ok);
+    }
+#endif
+
+#if defined(USING_UTILITIES_IQUERY_MODULE) && !defined(NETSNMP_NO_LISTEN_SUPPORT) && defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN)
+    {
+#if !defined(NETSNMP_DISABLE_SNMPV3) || !defined(NETSNMP_DISABLE_SNMPV2C)
+        char             buf[512];
+        char            *cp = NULL;
+        char            *end = buf + sizeof(buf);
+#endif
+        netsnmp_session *orig = NULL, *restored = NULL;
+        long             flags = 0;
+
+#ifndef NETSNMP_DISABLE_SNMPV3
+        {
+            u_char           eid[5] = { 0x80, 0x00, 0x1f, 0x88, 0x04 };
+            char             v3_user[] = "low_u3";
+
+            orig = netsnmp_iquery_session(v3_user, SNMP_VERSION_3,
+                                          SNMP_SEC_MODEL_USM,
+                                          SNMP_SEC_LEVEL_AUTHNOPRIV, eid,
+                                          sizeof(eid));
+            buf[0] = '\0';
+            cp = netsnmp_iquery_store_session(buf, end, orig);
+            OK(orig != NULL && cp != NULL,
+               "netsnmp_iquery_store_session serializes v3 session");
+            netsnmp_iquery_parse_session(buf, &restored, &flags, 0x100, 0x200);
+            OK(restored != NULL &&
+               (flags & 0x100) != 0 && (flags & 0x200) == 0 &&
+               restored->version == SNMP_VERSION_3 &&
+               restored->securityModel == SNMP_SEC_MODEL_USM &&
+               restored->securityLevel == SNMP_SEC_LEVEL_AUTHNOPRIV &&
+               restored->securityNameLen == strlen(v3_user) &&
+               memcmp(restored->securityName, v3_user, strlen(v3_user)) == 0 &&
+               restored->securityEngineIDLen == sizeof(eid) &&
+               memcmp(restored->securityEngineID, eid, sizeof(eid)) == 0,
+               "netsnmp_iquery_parse_session restores v3 owner session");
+            if (orig) {
+                char small[4];
+
+                small[0] = 'X';
+                cp = netsnmp_iquery_store_session(small + 2, small, orig);
+                OK(cp == small + 2 && small[0] == 'X',
+                   "netsnmp_iquery_store_session handles cptr > end safely");
+                snmp_close(orig);
+                orig = NULL;
+            }
+            if (restored) {
+                snmp_close(restored);
+                restored = NULL;
+            }
+        }
+#endif
+
+#ifndef NETSNMP_DISABLE_SNMPV2C
+        {
+            netsnmp_pdu pdu;
+            u_char      bin_comm[5] = { 'c', '\0', 's', ' ', 'p' };
+            char        sec_name[] = "limited_sec";
+            char        ctx_name[] = "ctx1";
+
+            memset(&pdu, 0, sizeof(pdu));
+            pdu.version = SNMP_VERSION_2c;
+            pdu.community = bin_comm;
+            pdu.community_len = sizeof(bin_comm);
+            pdu.securityName = sec_name;
+            pdu.securityNameLen = strlen(sec_name);
+            pdu.contextName = ctx_name;
+            pdu.contextNameLen = strlen(ctx_name);
+            orig = netsnmp_iquery_pdu_session(&pdu);
+            buf[0] = '\0';
+            cp = netsnmp_iquery_store_session(buf, end, orig);
+            flags = 0;
+            netsnmp_iquery_parse_session(buf, &restored, &flags, 0x100, 0x200);
+            OK(orig != NULL && cp != NULL && restored != NULL &&
+               (flags & 0x100) != 0 && (flags & 0x200) == 0 &&
+               restored->version == SNMP_VERSION_2c &&
+               restored->securityModel == SNMP_SEC_MODEL_SNMPv2c &&
+               restored->securityLevel == SNMP_SEC_LEVEL_NOAUTH &&
+               restored->community_len == sizeof(bin_comm) &&
+               memcmp(restored->community, bin_comm, sizeof(bin_comm)) == 0 &&
+               restored->securityName != NULL &&
+               strcmp(restored->securityName, sec_name) == 0 &&
+               restored->contextName != NULL &&
+               strcmp(restored->contextName, ctx_name) == 0,
+               "netsnmp_iquery_parse_session restores binary v2c community session");
+            if (orig) {
+                snmp_close(orig);
+                orig = NULL;
+            }
+            if (restored) {
+                snmp_close(restored);
+                restored = NULL;
+            }
+        }
+#endif
+
+        flags = 0;
+        {
+            char truncated[] = "3 3";
+            char empty_v1[] = "0 1 0 0x 0x";
+
+            netsnmp_iquery_parse_session(truncated, &restored, &flags,
+                                         0x100, 0x200);
+            OK(restored == NULL && (flags & 0x100) == 0 &&
+               (flags & 0x200) != 0,
+               "netsnmp_iquery_parse_session marks truncated owner as NO_OWNER");
+
+            flags = 0;
+            netsnmp_iquery_parse_session(empty_v1, &restored, &flags,
+                                         0x100, 0x200);
+            OK(restored == NULL && (flags & 0x100) == 0 &&
+               (flags & 0x200) != 0,
+               "netsnmp_iquery_parse_session marks empty v1 credentials as NO_OWNER");
+        }
     }
 #endif
 
