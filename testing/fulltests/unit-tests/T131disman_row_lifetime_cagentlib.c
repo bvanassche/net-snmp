@@ -2014,11 +2014,10 @@ test_main(void)
                         netsnmp_processing_set = NULL;
                     free_agent_snmp_session(masp);
                     /*
-                     * Preexisting clear_mteETable/clear_mteOTable unlink and
-                     * delete rows without freeing row->data.
+                     * Preexisting clear_mteOTable unlinks and deletes rows
+                     * without freeing row->data (clear_mteETable now uses
+                     * mteEvent_removeEntry()).
                      */
-                    free(ev_u);
-                    free(ev_d);
                     free(ob_u);
                     free(ob_d);
                 } else {

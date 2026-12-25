@@ -13,6 +13,7 @@
 #include "disman/event/mteEventConf.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(mteevent_removeentry);
 
 /** Initializes the mteEventsConf module */
 void
@@ -625,11 +626,11 @@ clear_mteETable(int majorID, int minorID, void *serverarg, void *clientarg)
                              "snmpd.conf", strlen("snmpd.conf"));
     while (( row = netsnmp_tdata_row_next_byidx( event_table_data,
                                                 &owner_var ))) {
-        /*
-         * XXX - check for owner of "snmpd.conf"
-         *       and break at the end of these
-         */
-        netsnmp_tdata_remove_and_delete_row( event_table_data, row );
+        struct mteEvent *entry = (struct mteEvent *)row->data;
+
+        if (!entry || strcmp(entry->mteOwner, "snmpd.conf") != 0)
+            break;
+        mteEvent_removeEntry(row);
     }
     return SNMPERR_SUCCESS;
 }
