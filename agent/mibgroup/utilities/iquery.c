@@ -161,45 +161,127 @@ void init_iquery(void){
      *
      **************************/
 
+static netsnmp_session *
+_iquery_session(const char *secName, size_t secNameLen,
+                const char *community, size_t communityLen,
+                const char *contextName, size_t contextNameLen,
+                int version, int secModel, int secLevel,
+                const u_char *engineID, size_t engIDLen)
+{
+    /*
+     * This routine creates a completely new session every time.
+     * It might be worth keeping track of which 'secNames' already
+     * have iquery sessions created, and re-using the appropriate one.
+     */
+    netsnmp_session *ss = NULL;
+
+    NETSNMP_RUNTIME_PROTOCOL_CHECK(version, unsupported_version);
+
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+    ss = netsnmp_callback_open(callback_master_num, NULL, NULL, NULL);
+    if (ss) {
+        ss->version       = version;
+        ss->securityModel = secModel;
+        ss->securityLevel = secLevel;
+        ss->timeout       = 5000000;
+        SNMP_FREE(ss->securityEngineID);
+        if (engineID && engIDLen > 0) {
+            ss->securityEngineID = netsnmp_memdup(engineID, engIDLen);
+            if (!ss->securityEngineID)
+                goto fail;
+            ss->securityEngineIDLen = engIDLen;
+        } else {
+            ss->securityEngineIDLen = 0;
+        }
+        SNMP_FREE(ss->securityName);
+        if (secName) {
+            ss->securityName = netsnmp_memdup_nt(secName, secNameLen,
+                                                 &ss->securityNameLen);
+            if (!ss->securityName)
+                goto fail;
+        } else {
+            ss->securityNameLen = 0;
+        }
+        SNMP_FREE(ss->contextName);
+        if (contextName) {
+            ss->contextName = netsnmp_memdup_nt(contextName, contextNameLen,
+                                                &ss->contextNameLen);
+            if (!ss->contextName)
+                goto fail;
+        } else {
+            ss->contextNameLen = 0;
+        }
+        if (version != SNMP_VERSION_3) {
+            SNMP_FREE(ss->community);
+            if (community && communityLen > 0) {
+                ss->community = netsnmp_memdup(community, communityLen);
+                if (!ss->community)
+                    goto fail;
+                ss->community_len = communityLen;
+            } else {
+                ss->community_len = 0;
+            }
+        }
+        ss->myvoid = (void *)netsnmp_check_outstanding_agent_requests;
+        ss->flags |= SNMP_FLAGS_RESP_CALLBACK | SNMP_FLAGS_DONT_PROBE;
+    }
+#endif
+
+#ifndef NETSNMP_FEATURE_REMOVE_RUNTIME_DISABLE_VERSION
+  unsupported_version:
+#endif
+    return ss;
+
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+fail:
+    snmp_close(ss);
+    return NULL;
+#endif
+}
+
 #ifndef NETSNMP_FEATURE_REMOVE_IQUERY_PDU_SESSION
 netsnmp_session *netsnmp_iquery_pdu_session(netsnmp_pdu* pdu) {
-    netsnmp_session *ss;
-    const char *src;
-    size_t src_len;
-    int sec_model, sec_level;
-    char *sec_name;
+    size_t sec_name_len;
 
     if (!pdu || NETSNMP_RUNTIME_PROTOCOL_SKIP(pdu->version))
        return NULL;
-
     if (pdu->version == SNMP_VERSION_3) {
-        src = pdu->securityName;
-        src_len = pdu->securityNameLen;
-        sec_model = pdu->securityModel;
-        sec_level = pdu->securityLevel;
-    } else if (pdu->securityName && pdu->securityName[0] != '\0') {
-        src = pdu->securityName;
-        src_len = pdu->securityNameLen;
-        sec_model = pdu->version + 1;
-        sec_level = SNMP_SEC_LEVEL_NOAUTH;
+        if (!pdu->securityName && pdu->securityNameLen > 0)
+            return NULL;
+        sec_name_len = pdu->securityNameLen;
+        if (sec_name_len == 0 && pdu->securityName &&
+            pdu->securityName[0] != '\0')
+            sec_name_len = strlen(pdu->securityName);
+        return _iquery_session(pdu->securityName,
+                               sec_name_len,
+                               NULL, 0,
+                               pdu->contextName,
+                               pdu->contextNameLen,
+                               pdu->version,
+                               pdu->securityModel,
+                               pdu->securityLevel,
+                               pdu->securityEngineID,
+                               pdu->securityEngineIDLen);
     } else {
-        src = (const char *) pdu->community;
-        src_len = pdu->community_len;
-        sec_model = pdu->version + 1;
-        sec_level = SNMP_SEC_LEVEL_NOAUTH;
+        if (!pdu->community && pdu->community_len > 0)
+            return NULL;
+        sec_name_len = pdu->securityNameLen;
+        if (sec_name_len == 0 && pdu->securityName &&
+            pdu->securityName[0] != '\0')
+            sec_name_len = strlen(pdu->securityName);
+        return _iquery_session(pdu->securityName,
+                               sec_name_len,
+                               (const char *) pdu->community,
+                               pdu->community_len,
+                               pdu->contextName,
+                               pdu->contextNameLen,
+                               pdu->version,
+                               pdu->securityModel > 0 ? pdu->securityModel
+                                                      : pdu->version + 1,
+                               SNMP_SEC_LEVEL_NOAUTH,
+                               pdu->securityEngineID,
+                               pdu->securityEngineIDLen);
     }
-
-    if (!src)
-        return NULL;
-    if (src_len == 0 && src[0] != '\0' &&
-        (pdu->version == SNMP_VERSION_3 ||
-         (pdu->securityName && pdu->securityName[0] != '\0')))
-        src_len = strlen(src);
-    sec_name = netsnmp_memdup_nt(src, src_len, NULL);
-    ss = netsnmp_iquery_session(sec_name, pdu->version, sec_model, sec_level,
-                                pdu->securityEngineID, pdu->securityEngineIDLen);
-    free(sec_name);
-    return ss;
 }
 #endif /* NETSNMP_FEATURE_REMOVE_IQUERY_PDU_SESSION */
 
@@ -226,43 +308,17 @@ netsnmp_session *netsnmp_iquery_community_session( char* community, int version 
 netsnmp_session *netsnmp_iquery_session(char* secName,   int   version,
                                         int   secModel,  int   secLevel,
                                        u_char* engineID, size_t engIDLen) {
-
-    /*
-     * This routine creates a completely new session every time.
-     * It might be worth keeping track of which 'secNames' already
-     * have iquery sessions created, and re-using the appropriate one.  
-     */
-    netsnmp_session *ss = NULL;
+    size_t len;
 
     if (!secName)
         return NULL;
 
-    NETSNMP_RUNTIME_PROTOCOL_CHECK(version, unsupported_version);
-
-#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
-    ss = netsnmp_callback_open( callback_master_num, NULL, NULL, NULL);
-    if (ss) {
-        ss->version       = version;
-        ss->securityModel = secModel;
-        ss->securityLevel = secLevel;
-        SNMP_FREE(ss->securityEngineID);
-        ss->securityEngineID = netsnmp_memdup(engineID, engIDLen);
-        ss->securityEngineIDLen = engIDLen;
-        SNMP_FREE(ss->securityName);
-        ss->securityNameLen = strlen(secName);
-        ss->securityName = netsnmp_memdup(secName, ss->securityNameLen + 1);
-        if ( version != SNMP_VERSION_3 ) {
-            SNMP_FREE(ss->community);
-            ss->community = netsnmp_memdup(secName, strlen(secName));
-            ss->community_len = strlen(secName);
-        }
-        ss->myvoid = (void *)netsnmp_check_outstanding_agent_requests;
-        ss->flags |= SNMP_FLAGS_RESP_CALLBACK | SNMP_FLAGS_DONT_PROBE;
-    }
-#endif
-
-  unsupported_version:
-    return ss;
+    len = strlen(secName);
+    if (version == SNMP_VERSION_3)
+        return _iquery_session(secName, len, NULL, 0, NULL, 0,
+                               version, secModel, secLevel, engineID, engIDLen);
+    return _iquery_session(secName, len, secName, len, NULL, 0,
+                           version, secModel, secLevel, engineID, engIDLen);
 }
 
 #else /* NETSNMP_FEATURE_REMOVE_IQUERY */

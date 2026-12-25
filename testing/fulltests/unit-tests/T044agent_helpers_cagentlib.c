@@ -369,6 +369,92 @@ init_snmp("snmpd");
     ss = netsnmp_iquery_session(NULL, SNMP_VERSION_3, SNMP_SEC_MODEL_USM,
                                 SNMP_SEC_LEVEL_NOAUTH, NULL, 0);
     OK(ss == NULL, "netsnmp_iquery_session(NULL, ...) returns NULL without crashing");
+
+#if !defined(NETSNMP_FEATURE_REMOVE_IQUERY_PDU_SESSION) &&                       \
+    defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN)
+    {
+#ifndef NETSNMP_DISABLE_SNMPV2C
+        netsnmp_pdu pdu;
+        u_char     *non_nt = malloc(4);
+        u_char     *nul_comm = malloc(5);
+
+        if (non_nt && nul_comm) {
+            memcpy(non_nt, "pub1", 4);
+            memset(&pdu, 0, sizeof(pdu));
+            pdu.version = SNMP_VERSION_2c;
+            pdu.community = non_nt;
+            pdu.community_len = 4;
+            ss = netsnmp_iquery_pdu_session(&pdu);
+            OK(ss != NULL && ss->community != NULL &&
+               ss->community_len == 4 &&
+               memcmp(ss->community, "pub1", 4) == 0,
+               "netsnmp_iquery_pdu_session copies non-NUL-terminated community safely");
+            if (ss)
+                snmp_close(ss);
+
+            memcpy(nul_comm, "ab\0cd", 5);
+            pdu.community = nul_comm;
+            pdu.community_len = 5;
+            ss = netsnmp_iquery_pdu_session(&pdu);
+            OK(ss != NULL && ss->community != NULL &&
+               ss->community_len == 5 &&
+               memcmp(ss->community, "ab\0cd", 5) == 0,
+               "netsnmp_iquery_pdu_session preserves embedded NUL in community");
+            if (ss)
+                snmp_close(ss);
+
+            pdu.community = NULL;
+            pdu.community_len = 0;
+            ss = netsnmp_iquery_pdu_session(&pdu);
+            OK(ss != NULL && ss->community == NULL && ss->community_len == 0,
+               "netsnmp_iquery_pdu_session returns empty community session without NULL fallback");
+            if (ss)
+                snmp_close(ss);
+
+            pdu.community = non_nt;
+            pdu.community_len = 4;
+            pdu.securityName = NETSNMP_REMOVE_CONST(char *, "sec2");
+            pdu.securityNameLen = 4;
+            pdu.contextName = NETSNMP_REMOVE_CONST(char *, "ctx2");
+            pdu.contextNameLen = 4;
+            ss = netsnmp_iquery_pdu_session(&pdu);
+            OK(ss != NULL && ss->timeout == 5000000 &&
+               ss->securityName != NULL && ss->securityNameLen == 4 &&
+               strcmp(ss->securityName, "sec2") == 0 &&
+               ss->contextName != NULL && ss->contextNameLen == 4 &&
+               strcmp(ss->contextName, "ctx2") == 0,
+               "netsnmp_iquery_pdu_session preserves v2c securityName and contextName");
+            if (ss)
+                snmp_close(ss);
+        }
+        free(non_nt);
+        free(nul_comm);
+#endif
+
+        {
+            netsnmp_pdu pdu;
+            char       *non_nt_user = malloc(4);
+
+            if (non_nt_user) {
+                memcpy(non_nt_user, "usr1", 4);
+                memset(&pdu, 0, sizeof(pdu));
+                pdu.version = SNMP_VERSION_3;
+                pdu.securityModel = SNMP_SEC_MODEL_USM;
+                pdu.securityLevel = SNMP_SEC_LEVEL_AUTHNOPRIV;
+                pdu.securityName = non_nt_user;
+                pdu.securityNameLen = 4;
+                ss = netsnmp_iquery_pdu_session(&pdu);
+                OK(ss != NULL && ss->securityName != NULL &&
+                   ss->securityNameLen == 4 &&
+                   memcmp(ss->securityName, "usr1", 4) == 0,
+                   "netsnmp_iquery_pdu_session handles non-NUL-terminated v3 securityName safely");
+                if (ss)
+                    snmp_close(ss);
+                free(non_nt_user);
+            }
+        }
+    }
+#endif
 }
 #endif
 
