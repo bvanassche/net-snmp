@@ -201,23 +201,27 @@ lookupCtlTable_add(struct lookupTable_data *thedata)
 {
     netsnmp_variable_list *vars = NULL;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
+
     DEBUGMSGTL(("lookupCtlTable", "adding data...  "));
     /*
      * add the index variables to the varbind list, which is 
      * used by header_complex to index the data 
      */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOwnerIndex,
-        thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOperationName,
-        thedata->lookupCtlOperationNameLen);
-
-
-    if (header_complex_add_data(&lookupCtlTableStorage, vars, thedata) ==
-        NULL) {
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen)) {
+        snmp_free_varbind(vars);
         return SNMPERR_GENERR;
     }
+
+    if (header_complex_add_data(&lookupCtlTableStorage, vars, thedata) ==
+        NULL)
+        return SNMPERR_GENERR;
     DEBUGMSGTL(("lookupCtlTable", "registered an entry\n"));
     vars = NULL;
 
@@ -256,38 +260,49 @@ int
 lookupResultsTable_add(struct lookupTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
-    struct lookupResultsTable_data *p = NULL;
+    struct lookupResultsTable_data *p, *next;
+
+    if (!thedata)
+        return SNMPERR_GENERR;
     p = thedata->ResultsTable;
-    if (thedata->ResultsTable != NULL)
-        do {
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                (char *) p->lookupCtlOwnerIndex,
-                p->lookupCtlOwnerIndexLen);
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                (char *) p->lookupCtlOperationName,
-                p->lookupCtlOperationNameLen);
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
-                (char *) &p->lookupResultsIndex,
-                sizeof(p->lookupResultsIndex));
+    thedata->ResultsTable = NULL;
+    while (p != NULL) {
+        next = p->next;
+        p->next = NULL;
 
-            DEBUGMSGTL(("lookupResultsTable", "adding data...  "));
-            /*
-             * add the index variables to the varbind list, which is 
-             * used by header_complex to index the data 
-             */
+        if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                       (char *) p->lookupCtlOwnerIndex,
+                                       p->lookupCtlOwnerIndexLen) ||
+            !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                       (char *) p->lookupCtlOperationName,
+                                       p->lookupCtlOperationNameLen) ||
+            !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                       (char *) &p->lookupResultsIndex,
+                                       sizeof(p->lookupResultsIndex))) {
+            snmp_free_varbind(vars_list);
+            goto err_free;
+        }
 
-            if (header_complex_add_data
-                (&lookupResultsTableStorage, vars_list, p) == NULL) {
-                return SNMPERR_GENERR;
-            }
+        if (header_complex_add_data(&lookupResultsTableStorage, vars_list,
+                                    p) == NULL)
+            goto err_free;
 
-            DEBUGMSGTL(("lookupResultsTable", "out finished\n"));
-            vars_list = NULL;
-            p = p->next;
-        } while (p != NULL);
+        DEBUGMSGTL(("lookupResultsTable", "out finished\n"));
+        vars_list = NULL;
+        p = next;
+    }
 
     DEBUGMSGTL(("lookupResultsTable", "done.\n"));
     return SNMPERR_SUCCESS;
+
+err_free:
+    _lookup_free_result(p);
+    while (next != NULL) {
+        p = next;
+        next = p->next;
+        _lookup_free_result(p);
+    }
+    return SNMPERR_GENERR;
 }
 
 void
@@ -1000,12 +1015,18 @@ modify_lookupCtlOperStatus(struct lookupTable_data *thedata, long val)
     netsnmp_variable_list *vars = NULL;
     struct lookupTable_data *StorageTmp = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOwnerIndex, thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOperationName,
-        thedata->lookupCtlOperationNameLen);
+    if (!thedata)
+        return SNMP_ERR_NOSUCHNAME;
 
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_GENERR;
+    }
 
     if ((StorageTmp =
          header_complex_get(lookupCtlTableStorage, vars)) == NULL) {
@@ -1028,12 +1049,18 @@ modify_lookupCtlTime(struct lookupTable_data *thedata, unsigned long val)
     netsnmp_variable_list *vars = NULL;
     struct lookupTable_data *StorageTmp = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOwnerIndex, thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOperationName,
-        thedata->lookupCtlOperationNameLen);
+    if (!thedata)
+        return SNMP_ERR_NOSUCHNAME;
 
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_GENERR;
+    }
 
     if ((StorageTmp =
          header_complex_get(lookupCtlTableStorage, vars)) == NULL) {
@@ -1056,12 +1083,18 @@ modify_lookupCtlRc(struct lookupTable_data *thedata, long val)
     netsnmp_variable_list *vars = NULL;
     struct lookupTable_data *StorageTmp = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOwnerIndex, thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOperationName,
-        thedata->lookupCtlOperationNameLen);
+    if (!thedata)
+        return SNMP_ERR_NOSUCHNAME;
 
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_GENERR;
+    }
 
     if ((StorageTmp =
          header_complex_get(lookupCtlTableStorage, vars)) == NULL) {

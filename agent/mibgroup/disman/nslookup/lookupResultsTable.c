@@ -326,15 +326,21 @@ lookupResultsTable_inadd(struct lookupResultsTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
 
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-    		(char *) thedata->lookupCtlOwnerIndex,
-		thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-    		(char *) thedata->lookupCtlOperationName,
-		thedata->lookupCtlOperationNameLen);
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
-    		(char *) &thedata->lookupResultsIndex,
-		sizeof(thedata->lookupResultsIndex));
+    if (!thedata)
+        return SNMPERR_GENERR;
+
+    if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->lookupResultsIndex,
+                                   sizeof(thedata->lookupResultsIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
+    }
 
     /*
      * XXX: fill in default row values here into StorageNew 
@@ -348,8 +354,9 @@ lookupResultsTable_inadd(struct lookupResultsTable_data *thedata)
      * used by header_complex to index the data 
      */
 
-    header_complex_add_data(&lookupResultsTableStorage, vars_list,
-                            thedata);
+    if (header_complex_add_data(&lookupResultsTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMPERR_GENERR;
     DEBUGMSGTL(("lookupResultsTable", "registered an entry\n"));
 
 

@@ -203,6 +203,66 @@ test_main(void)
         OK(d_res != NULL && d_res->storagetype == ST_NONVOLATILE,
            "parse_lookupResultsTable initializes storagetype to ST_NONVOLATILE");
 
+        /* Oversized index tests exercise header_complex_add_data failure */
+        {
+            char long_owner[131];
+            char r_big[200];
+            struct lookupTable_data *bad_ctl;
+            struct lookupResultsTable_data *r1, *r2;
+
+            memset(long_owner, 'x', 130);
+            long_owner[130] = '\0';
+            snprintf(r_big, sizeof(r_big), "\"%s\" \"n\" 1 1 \"127.0.0.1\"",
+                     long_owner);
+            parse_lookupResultsTable("lookupResultsTable", r_big);
+            OK(_t139_count_results(long_owner, "n") == 0,
+               "parse_lookupResultsTable handles header_complex_add_data failure without double-free");
+
+            bad_ctl = create_lookupTable_data();
+            if (bad_ctl) {
+                bad_ctl->lookupCtlOwnerIndex = strdup(long_owner);
+                bad_ctl->lookupCtlOwnerIndexLen = 130;
+                bad_ctl->lookupCtlOperationName = strdup("op");
+                bad_ctl->lookupCtlOperationNameLen = 2;
+                OK(lookupCtlTable_add(bad_ctl) == SNMPERR_GENERR,
+                   "lookupCtlTable_add handles header_complex_add_data failure without double-free");
+
+                r1 = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
+                r2 = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
+                if (r1 && r2) {
+                    r1->lookupCtlOwnerIndex = strdup(long_owner);
+                    r1->lookupCtlOwnerIndexLen = 130;
+                    r1->lookupCtlOperationName = strdup("op");
+                    r1->lookupCtlOperationNameLen = 2;
+                    r1->lookupResultsIndex = 1;
+                    r1->lookupResultsAddress = strdup("127.0.0.1");
+                    r1->lookupResultsAddressLen = 9;
+                    r2->lookupCtlOwnerIndex = strdup(long_owner);
+                    r2->lookupCtlOwnerIndexLen = 130;
+                    r2->lookupCtlOperationName = strdup("op");
+                    r2->lookupCtlOperationNameLen = 2;
+                    r2->lookupResultsIndex = 2;
+                    r2->lookupResultsAddress = strdup("127.0.0.2");
+                    r2->lookupResultsAddressLen = 9;
+                    r1->next = r2;
+                    bad_ctl->ResultsTable = r1;
+                    OK(lookupResultsTable_add(bad_ctl) == SNMPERR_GENERR &&
+                       bad_ctl->ResultsTable == NULL,
+                       "lookupResultsTable_add frees remaining chain without double-free");
+                } else {
+                    free(r1);
+                    free(r2);
+                    OK(0, "allocate lookupResultsTable_data nodes");
+                }
+                free(bad_ctl->lookupCtlOwnerIndex);
+                free(bad_ctl->lookupCtlOperationName);
+                free(bad_ctl->lookupCtlTargetAddress);
+                free(bad_ctl);
+            } else {
+                OK(0, "allocate lookupTable_data");
+            }
+        }
+
         shutdown_lookupResultsTable();
         shutdown_lookupCtlTable();
     }
