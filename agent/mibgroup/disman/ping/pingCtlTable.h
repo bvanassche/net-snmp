@@ -215,6 +215,7 @@ void            parse_pingCtlTable(const char *, char *);
 SNMPCallback    store_pingCtlTable;
 
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
 WriteMethod     write_pingCtlTargetAddressType;
 WriteMethod     write_pingCtlTargetAddress;
 WriteMethod     write_pingCtlDataSize;
@@ -237,6 +238,7 @@ WriteMethod     write_pingCtlByPassRouteTable;
 WriteMethod     write_pingCtlDSField;
 
 WriteMethod     write_pingCtlRowStatus;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 
 

@@ -36,6 +36,8 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
 #endif
+#include <ctype.h>
+#include <stddef.h>
 
 #include <netdb.h>
 #include <netinet/in.h>
@@ -43,7 +45,6 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #include <linux/param.h>
 #include <sys/socket.h>
 #include <sys/types.h>
-#include <ctype.h>
 #include <arpa/inet.h>
 
 #include "pingCtlTable.h"
@@ -99,53 +100,60 @@ oid             pingTestFailed[] = { 1, 3, 6, 1, 2, 1, 80, 0, 2 };
 oid             pingTestCompleted[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
 
 
+#ifdef NETSNMP_NO_WRITE_SUPPORT
+#define PING_ACCESS NETSNMP_OLDAPI_RONLY
+#else
+#define PING_ACCESS NETSNMP_OLDAPI_RWRITE
+#endif
+
 struct variable2 pingCtlTable_variables[] = {
     /*
      * magic number        , variable type , ro/rw , callback fn  , L, oidsuffix 
      */
-    {COLUMN_PINGCTLTARGETADDRESSTYPE, ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTARGETADDRESSTYPE, ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 3}},
-    {COLUMN_PINGCTLTARGETADDRESS,   ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTARGETADDRESS,   ASN_OCTET_STR, PING_ACCESS,
      var_pingCtlTable, 2, {1, 4}},
     {COLUMN_PINGCTLDATASIZE,         ASN_UNSIGNED, NETSNMP_OLDAPI_RONLY,
      var_pingCtlTable, 2, {1, 5}},
     {COLUMN_PINGCTLTIMEOUT,          ASN_UNSIGNED, NETSNMP_OLDAPI_RONLY,
      var_pingCtlTable, 2, {1, 6}},
-    {COLUMN_PINGCTLPROBECOUNT,       ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLPROBECOUNT,       ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 7}},
-    {COLUMN_PINGCTLADMINSTATUS,       ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLADMINSTATUS,       ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 8}},
-    {COLUMN_PINGCTLDATAFILL,        ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLDATAFILL,        ASN_OCTET_STR, PING_ACCESS,
      var_pingCtlTable, 2, {1, 9}},
-    {COLUMN_PINGCTLFREQUENCY,        ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLFREQUENCY,        ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 10}},
-    {COLUMN_PINGCTLMAXROWS,          ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLMAXROWS,          ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 11}},
-    {COLUMN_PINGCTLSTORAGETYPE,       ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLSTORAGETYPE,       ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 12}},
-    {COLUMN_PINGCTLTRAPGENERATION,  ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTRAPGENERATION,  ASN_OCTET_STR, PING_ACCESS,
      var_pingCtlTable, 2, {1, 13}},
-    {COLUMN_PINGCTLTRAPPROBEFAILUREFILTER, ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTRAPPROBEFAILUREFILTER, ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 14}},
-    {COLUMN_PINGCTLTRAPTESTFAILUREFILTER,  ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTRAPTESTFAILUREFILTER,  ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 15}},
-    {COLUMN_PINGCTLTYPE,            ASN_OBJECT_ID, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLTYPE,            ASN_OBJECT_ID, PING_ACCESS,
      var_pingCtlTable, 2, {1, 16}},
-    {COLUMN_PINGCTLDESCR,           ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLDESCR,           ASN_OCTET_STR, PING_ACCESS,
      var_pingCtlTable, 2, {1, 17}},
-    {COLUMN_PINGCTLSOURCEADDRESSTYPE, ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLSOURCEADDRESSTYPE, ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 18}},
-    {COLUMN_PINGCTLSOURCEADDRESS,   ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLSOURCEADDRESS,   ASN_OCTET_STR, PING_ACCESS,
      var_pingCtlTable, 2, {1, 19}},
-    {COLUMN_PINGCTLIFINDEX,           ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLIFINDEX,           ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 20}},
-    {COLUMN_PINGCTLBYPASSROUTETABLE,  ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLBYPASSROUTETABLE,  ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 21}},
-    {COLUMN_PINGCTLDSFIELD,          ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLDSFIELD,          ASN_UNSIGNED, PING_ACCESS,
      var_pingCtlTable, 2, {1, 22}},
-    {COLUMN_PINGCTLROWSTATUS,         ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_PINGCTLROWSTATUS,         ASN_INTEGER, PING_ACCESS,
      var_pingCtlTable, 2, {1, 23}}
 };
+#undef PING_ACCESS
 
 
 
@@ -192,16 +200,21 @@ init_pingCtlTable(void)
     DEBUGMSGTL(("pingCtlTable", "done.\n"));
 }
 
-static void ping_cleanup_rowstatus_ops(void);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static void ping_cleanup_pending_ops(void);
 static int  ping_rowstatus_destroy_pending(const oid * name, size_t name_len);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 void pingCtlTable_cleaner(struct header_complex_index *thestuff);
 int  pingResultsTable_del(struct pingCtlTable_data *thedata);
 int  pingProbeHistoryTable_del(struct pingCtlTable_data *thedata);
+int  modify_ResultsOper(struct pingCtlTable_data *thedata, long val);
 
 void shutdown_pingCtlTable(void)
 {
     exiting = 1;
-    ping_cleanup_rowstatus_ops();
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    ping_cleanup_pending_ops();
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     if (pingCtl_initialized) {
         size_t          i;
         size_t          base_len = (size_t) pingCtlTable_variables_oid_len;
@@ -904,6 +917,55 @@ store_pingCtlTable(int majorID, int minorID, void *serverarg,
 }
 
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static WriteMethod *
+_ping_write_method(int magic)
+{
+    switch (magic) {
+    case COLUMN_PINGCTLTARGETADDRESSTYPE:
+        return write_pingCtlTargetAddressType;
+    case COLUMN_PINGCTLTARGETADDRESS:
+        return write_pingCtlTargetAddress;
+    case COLUMN_PINGCTLPROBECOUNT:
+        return write_pingCtlProbeCount;
+    case COLUMN_PINGCTLADMINSTATUS:
+        return write_pingCtlAdminStatus;
+    case COLUMN_PINGCTLDATAFILL:
+        return write_pingCtlDataFill;
+    case COLUMN_PINGCTLFREQUENCY:
+        return write_pingCtlFrequency;
+    case COLUMN_PINGCTLMAXROWS:
+        return write_pingCtlMaxRows;
+    case COLUMN_PINGCTLSTORAGETYPE:
+        return write_pingCtlStorageType;
+    case COLUMN_PINGCTLTRAPGENERATION:
+        return write_pingCtlTrapGeneration;
+    case COLUMN_PINGCTLTRAPPROBEFAILUREFILTER:
+        return write_pingCtlTrapProbeFailureFilter;
+    case COLUMN_PINGCTLTRAPTESTFAILUREFILTER:
+        return write_pingCtlTrapTestFailureFilter;
+    case COLUMN_PINGCTLTYPE:
+        return write_pingCtlType;
+    case COLUMN_PINGCTLDESCR:
+        return write_pingCtlDescr;
+    case COLUMN_PINGCTLSOURCEADDRESSTYPE:
+        return write_pingCtlSourceAddressType;
+    case COLUMN_PINGCTLSOURCEADDRESS:
+        return write_pingCtlSourceAddress;
+    case COLUMN_PINGCTLIFINDEX:
+        return write_pingCtlIfIndex;
+    case COLUMN_PINGCTLBYPASSROUTETABLE:
+        return write_pingCtlByPassRouteTable;
+    case COLUMN_PINGCTLDSFIELD:
+        return write_pingCtlDSField;
+    case COLUMN_PINGCTLROWSTATUS:
+        return write_pingCtlRowStatus;
+    default:
+        return NULL;
+    }
+}
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
 /*
  * var_pingCtlTable():
  *   Handle this table separately from the scalar value case.
@@ -922,13 +984,21 @@ var_pingCtlTable(struct variable *vp,
     /*
      * this assumes you have registered all your data properly
      */
+    *write_method = NULL;
+
     if ((StorageTmp =
          header_complex(pingCtlTableStorage, vp, name, length, exact,
                         var_len, write_method)) == NULL) {
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         if (vp->magic == COLUMN_PINGCTLROWSTATUS)
             *write_method = write_pingCtlRowStatus;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
         return NULL;
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    *write_method = _ping_write_method(vp->magic);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     /*
      * this is where we do the value assignments for the mib results.
@@ -937,120 +1007,100 @@ var_pingCtlTable(struct variable *vp,
 
 
     case COLUMN_PINGCTLTARGETADDRESSTYPE:
-        *write_method = write_pingCtlTargetAddressType;
         *var_len = sizeof(StorageTmp->pingCtlTargetAddressType);
         return (u_char *) & StorageTmp->pingCtlTargetAddressType;
 
     case COLUMN_PINGCTLTARGETADDRESS:
-        *write_method = write_pingCtlTargetAddress;
         *var_len = (StorageTmp->pingCtlTargetAddressLen);
 
         return (u_char *) StorageTmp->pingCtlTargetAddress;
 
     case COLUMN_PINGCTLDATASIZE:
-        *write_method = write_pingCtlDataSize;
         *var_len = sizeof(StorageTmp->pingCtlDataSize);
 
         return (u_char *) & StorageTmp->pingCtlDataSize;
 
     case COLUMN_PINGCTLTIMEOUT:
-        *write_method = write_pingCtlTimeOut;
         *var_len = sizeof(StorageTmp->pingCtlTimeOut);
 
         return (u_char *) & StorageTmp->pingCtlTimeOut;
 
     case COLUMN_PINGCTLPROBECOUNT:
-        *write_method = write_pingCtlProbeCount;
         *var_len = sizeof(StorageTmp->pingCtlProbeCount);
 
         return (u_char *) & StorageTmp->pingCtlProbeCount;
 
     case COLUMN_PINGCTLADMINSTATUS:
-        *write_method = write_pingCtlAdminStatus;
         *var_len = sizeof(StorageTmp->pingCtlAdminStatus);
 
         return (u_char *) & StorageTmp->pingCtlAdminStatus;
 
     case COLUMN_PINGCTLDATAFILL:
-        *write_method = write_pingCtlDataFill;
         *var_len = (StorageTmp->pingCtlDataFillLen);
 
         return (u_char *) StorageTmp->pingCtlDataFill;
 
     case COLUMN_PINGCTLFREQUENCY:
-        *write_method = write_pingCtlFrequency;
         *var_len = sizeof(StorageTmp->pingCtlFrequency);
 
         return (u_char *) & StorageTmp->pingCtlFrequency;
 
     case COLUMN_PINGCTLMAXROWS:
-        *write_method = write_pingCtlMaxRows;
         *var_len = sizeof(StorageTmp->pingCtlMaxRows);
 
         return (u_char *) & StorageTmp->pingCtlMaxRows;
 
     case COLUMN_PINGCTLSTORAGETYPE:
-        *write_method = write_pingCtlStorageType;
         *var_len = sizeof(StorageTmp->pingCtlStorageType);
 
         return (u_char *) & StorageTmp->pingCtlStorageType;
 
     case COLUMN_PINGCTLTRAPGENERATION:
-        *write_method = write_pingCtlTrapGeneration;
         *var_len = (StorageTmp->pingCtlTrapGenerationLen);
 
         return (u_char *) StorageTmp->pingCtlTrapGeneration;
 
     case COLUMN_PINGCTLTRAPPROBEFAILUREFILTER:
-        *write_method = write_pingCtlTrapProbeFailureFilter;
         *var_len = sizeof(StorageTmp->pingCtlTrapProbeFailureFilter);
 
         return (u_char *) & StorageTmp->pingCtlTrapProbeFailureFilter;
 
     case COLUMN_PINGCTLTRAPTESTFAILUREFILTER:
-        *write_method = write_pingCtlTrapTestFailureFilter;
         *var_len = sizeof(StorageTmp->pingCtlTrapTestFailureFilter);
 
         return (u_char *) & StorageTmp->pingCtlTrapTestFailureFilter;
 
     case COLUMN_PINGCTLTYPE:
-        *write_method = write_pingCtlType;
         *var_len = (StorageTmp->pingCtlTypeLen) * sizeof(oid);
 
         return (u_char *) StorageTmp->pingCtlType;
 
     case COLUMN_PINGCTLDESCR:
-        *write_method = write_pingCtlDescr;
         *var_len = (StorageTmp->pingCtlDescrLen);
 
         return (u_char *) StorageTmp->pingCtlDescr;
 
     case COLUMN_PINGCTLSOURCEADDRESSTYPE:
-        *write_method = write_pingCtlSourceAddressType;
         *var_len = sizeof(StorageTmp->pingCtlSourceAddressType);
 
         return (u_char *) & StorageTmp->pingCtlSourceAddressType;
 
     case COLUMN_PINGCTLSOURCEADDRESS:
-        *write_method = write_pingCtlSourceAddress;
         *var_len = (StorageTmp->pingCtlSourceAddressLen);
 
         return (u_char *) StorageTmp->pingCtlSourceAddress;
 
     case COLUMN_PINGCTLIFINDEX:
-        *write_method = write_pingCtlIfIndex;
         *var_len = sizeof(StorageTmp->pingCtlIfIndex);
 
         return (u_char *) & StorageTmp->pingCtlIfIndex;
 
     case COLUMN_PINGCTLBYPASSROUTETABLE:
-        *write_method = write_pingCtlByPassRouteTable;
         *var_len = sizeof(StorageTmp->pingCtlByPassRouteTable);
 
         return (u_char *) & StorageTmp->pingCtlByPassRouteTable;
 
     case COLUMN_PINGCTLDSFIELD:
-        *write_method = write_pingCtlDSField;
         *var_len = sizeof(StorageTmp->pingCtlDSField);
 
         return (u_char *) & StorageTmp->pingCtlDSField;
@@ -1058,7 +1108,6 @@ var_pingCtlTable(struct variable *vp,
 
 
     case COLUMN_PINGCTLROWSTATUS:
-        *write_method = write_pingCtlRowStatus;
         *var_len = sizeof(StorageTmp->pingCtlRowStatus);
 
         return (u_char *) & StorageTmp->pingCtlRowStatus;
@@ -2472,1921 +2521,111 @@ pingProbeHistoryTable_del(struct pingCtlTable_data *thedata)
 }
 
 
-int
-write_pingCtlTargetAddressType(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "write_pingCtlTargetAddressType entering action=%d...  \n",
-                action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTargetAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTargetAddressType;
-        StorageTmp->pingCtlTargetAddressType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlTargetAddressType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_pingCtlTargetAddress(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTargetAddress;
-        tmplen = StorageTmp->pingCtlTargetAddressLen;
-
-        StorageTmp->pingCtlTargetAddress =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->pingCtlTargetAddress == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlTargetAddress, var_val, var_val_len);
-        StorageTmp->pingCtlTargetAddress[var_val_len] = '\0';
-        StorageTmp->pingCtlTargetAddressLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlTargetAddress);
-        StorageTmp->pingCtlTargetAddress = tmpvar;
-        StorageTmp->pingCtlTargetAddressLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_pingCtlDataSize(int action,
-                      u_char * var_val,
-                      u_char var_val_type,
-                      size_t var_val_len,
-                      u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlDataSize entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlDataSize;
-        if ((*((long *) var_val)) >= 0 && (*((long *) var_val)) <= 65507)
-            StorageTmp->pingCtlDataSize = *((long *) var_val);
-        else
-            StorageTmp->pingCtlDataSize = 56;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlDataSize = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlTimeOut(int action,
-                     u_char * var_val,
-                     u_char var_val_type,
-                     size_t var_val_len,
-                     u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlTimeOut entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTimeOut;
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 60)
-            StorageTmp->pingCtlTimeOut = *((long *) var_val);
-        else
-            StorageTmp->pingCtlTimeOut = 3;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlTimeOut = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_pingCtlProbeCount(int action,
-                        u_char * var_val,
-                        u_char var_val_type,
-                        size_t var_val_len,
-                        u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlProbeCount entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlProbeCount;
-
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 15)
-            StorageTmp->pingCtlProbeCount = *((long *) var_val);
-        else
-            StorageTmp->pingCtlProbeCount = 15;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlProbeCount = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_pingCtlAdminStatus(int action,
-                         u_char * var_val,
-                         u_char var_val_type,
-                         size_t var_val_len,
-                         u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlAdminStatus entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTargetAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlAdminStatus;
-        StorageTmp->pingCtlAdminStatus = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlAdminStatus = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        if (ping_rowstatus_destroy_pending(name, name_len))
-            break;
-        if (StorageTmp->pingCtlAdminStatus == 1
-            && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-            if (StorageTmp->pingResults == NULL)
-                init_resultsTable(StorageTmp);
-            if (StorageTmp->pingResults != NULL) {
-                StorageTmp->pingResults->pingResultsOperStatus = 1;
-                modify_ResultsOper(StorageTmp, 1);
-            }
-            if (StorageTmp->timer_id) {
-                snmp_alarm_unregister(StorageTmp->timer_id);
-                StorageTmp->timer_id = 0;
-            }
-            if (StorageTmp->pingCtlFrequency != 0)
-                StorageTmp->timer_id =
-                    snmp_alarm_register(StorageTmp->pingCtlFrequency,
-                                        SA_REPEAT, run_ping, StorageTmp);
-            else
-                StorageTmp->timer_id = snmp_alarm_register(1, 0, run_ping,
-                                                           StorageTmp);
-
-        } else if (StorageTmp->pingCtlAdminStatus == 2
-                   && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-            if (StorageTmp->timer_id) {
-                snmp_alarm_unregister(StorageTmp->timer_id);
-                StorageTmp->timer_id = 0;
-            }
-            if (StorageTmp->pingResults != NULL) {
-                StorageTmp->pingResults->pingResultsOperStatus = 2;
-                modify_ResultsOper(StorageTmp, 2);
-            }
-        }
-
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlDataFill(int action,
-                      u_char * var_val,
-                      u_char var_val_type,
-                      size_t var_val_len,
-                      u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlDataFill;
-        tmplen = StorageTmp->pingCtlDataFillLen;
-        StorageTmp->pingCtlDataFill = (char *) malloc(var_val_len + 1);
-        if (StorageTmp->pingCtlDataFill == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlDataFill, var_val, var_val_len);
-        StorageTmp->pingCtlDataFill[var_val_len] = '\0';
-        StorageTmp->pingCtlDataFillLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlDataFill);
-        StorageTmp->pingCtlDataFill = tmpvar;
-        StorageTmp->pingCtlDataFillLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_pingCtlFrequency(int action,
-                       u_char * var_val,
-                       u_char var_val_type,
-                       size_t var_val_len,
-                       u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlFrequency entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlFrequency;
-        StorageTmp->pingCtlFrequency = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlFrequency = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_pingCtlMaxRows(int action,
-                     u_char * var_val,
-                     u_char var_val_type,
-                     size_t var_val_len,
-                     u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlMaxRows entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlMaxRows not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlMaxRows;
-        StorageTmp->pingCtlMaxRows = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlMaxRows = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlStorageType(int action,
-                         u_char * var_val,
-                         u_char var_val_type,
-                         size_t var_val_len,
-                         u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlStorageType entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlStorageType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlStorageType;
-        StorageTmp->pingCtlStorageType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlStorageType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlTrapGeneration(int action,
-                            u_char * var_val,
-                            u_char var_val_type,
-                            size_t var_val_len,
-                            u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTrapGeneration;
-        tmplen = StorageTmp->pingCtlTrapGenerationLen;
-
-        StorageTmp->pingCtlTrapGeneration =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->pingCtlTrapGeneration == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlTrapGeneration, var_val, var_val_len);
-        StorageTmp->pingCtlTrapGeneration[var_val_len] = '\0';
-        StorageTmp->pingCtlTrapGenerationLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlTrapGeneration);
-        StorageTmp->pingCtlTrapGeneration = tmpvar;
-        StorageTmp->pingCtlTrapGenerationLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_pingCtlTrapProbeFailureFilter(int action,
-                                    u_char * var_val,
-                                    u_char var_val_type,
-                                    size_t var_val_len,
-                                    u_char * statP, oid * name,
-                                    size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlTrapProbeFailureFilter entering action=%d...  \n",
-                action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTrapProbeFailureFilter not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTrapProbeFailureFilter;
-
-        if ((*((long *) var_val)) >= 0 && (*((long *) var_val)) <= 15)
-            StorageTmp->pingCtlTrapProbeFailureFilter =
-                *((long *) var_val);
-        else
-            StorageTmp->pingCtlTrapProbeFailureFilter = 1;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlTrapProbeFailureFilter = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_pingCtlTrapTestFailureFilter(int action,
-                                   u_char * var_val,
-                                   u_char var_val_type,
-                                   size_t var_val_len,
-                                   u_char * statP, oid * name,
-                                   size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlTrapTestFailureFilter entering action=%d...  \n",
-                action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlTrapTestFailureFilter not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlTrapTestFailureFilter;
-
-        if ((*((long *) var_val)) >= 0 && (*((long *) var_val)) <= 15)
-            StorageTmp->pingCtlTrapTestFailureFilter = *((long *) var_val);
-        else
-            StorageTmp->pingCtlTrapTestFailureFilter = 1;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlTrapTestFailureFilter = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_pingCtlType(int action,
-                  u_char * var_val,
-                  u_char var_val_type,
-                  size_t var_val_len,
-                  u_char * statP, oid * name, size_t name_len)
-{
-    static oid     *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OBJECT_ID) {
-            snmp_log(LOG_ERR, "write to pingCtlType not ASN_OBJECT_ID\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlType;
-        tmplen = StorageTmp->pingCtlTypeLen;
-
-        StorageTmp->pingCtlType = (oid *) malloc(var_val_len);
-        if (StorageTmp->pingCtlType == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlType, var_val, var_val_len);
-
-        StorageTmp->pingCtlTypeLen = var_val_len / sizeof(oid);
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlType);
-        StorageTmp->pingCtlType = tmpvar;
-        StorageTmp->pingCtlTypeLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlDescr(int action,
-                   u_char * var_val,
-                   u_char var_val_type,
-                   size_t var_val_len,
-                   u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR, "write to pingCtlDescr not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlDescr;
-        tmplen = StorageTmp->pingCtlDescrLen;
-
-        StorageTmp->pingCtlDescr = (char *) malloc(var_val_len + 1);
-        if (StorageTmp->pingCtlDescr == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlDescr, var_val, var_val_len);
-        StorageTmp->pingCtlDescr[var_val_len] = '\0';
-        StorageTmp->pingCtlDescrLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlDescr);
-        StorageTmp->pingCtlDescr = tmpvar;
-        StorageTmp->pingCtlDescrLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_pingCtlSourceAddressType(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlSourceAddressType entering action=%d...  \n",
-                action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlSourceAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reseveration, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlSourceAddressType;
-        StorageTmp->pingCtlSourceAddressType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlSourceAddressType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlSourceAddress(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlSourceAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reseveration, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlSourceAddress;
-        tmplen = StorageTmp->pingCtlSourceAddressLen;
-
-        StorageTmp->pingCtlSourceAddress =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->pingCtlSourceAddress == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->pingCtlSourceAddress, var_val, var_val_len);
-        StorageTmp->pingCtlSourceAddress[var_val_len] = '\0';
-        StorageTmp->pingCtlSourceAddressLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->pingCtlSourceAddress);
-        StorageTmp->pingCtlSourceAddress = tmpvar;
-        StorageTmp->pingCtlSourceAddressLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_pingCtlIfIndex(int action,
-                     u_char * var_val,
-                     u_char var_val_type,
-                     size_t var_val_len,
-                     u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlIfIndex entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR, "write to pingCtlIfIndex not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reseveration, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlIfIndex;
-        StorageTmp->pingCtlIfIndex = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlIfIndex = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_pingCtlByPassRouteTable(int action,
-                              u_char * var_val,
-                              u_char var_val_type,
-                              size_t var_val_len,
-                              u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlByPassRouteTable entering action=%d...  \n",
-                action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlByPassRouteTable not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reseveration, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlByPassRouteTable;
-        StorageTmp->pingCtlByPassRouteTable = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlByPassRouteTable = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_pingCtlDSField(int action,
-                     u_char * var_val,
-                     u_char var_val_type,
-                     size_t var_val_len,
-                     u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct pingCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(pingCtlTable_variables_oid) +
-                    3 - 1);
-
-
-    DEBUGMSGTL(("pingCtlTable",
-                "pingCtlDSField entering action=%d...  \n", action));
-
-    if ((StorageTmp =
-         header_complex(pingCtlTableStorage, NULL,
-                        &name[sizeof(pingCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to pingCtlDSField not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reseveration, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->pingCtlDSField;
-        StorageTmp->pingCtlDSField = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->pingCtlDSField = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+enum ping_col_kind {
+    PING_COL_LONG,
+    PING_COL_ULONG,
+    PING_COL_STR,
+    PING_COL_OID,
+    PING_COL_ADMIN,
+    PING_COL_STORAGE
+};
+
+struct ping_col_spec {
+    unsigned int        colnum;
+    u_char              asn_type;
+    enum ping_col_kind  kind;
+    size_t              val_offset;
+    size_t              len_offset;
+    long                smin;
+    unsigned long       umax;
+    int                 is_addrtype;
+    int                 no_nul;
+    const char         *name;
+};
+
+struct ping_col_op {
+    oid                 name[MAX_OID_LEN];
+    size_t              name_len;
+    unsigned int        colnum;
+    long                old_long;
+    unsigned long       old_ulong;
+    int                 old_storage_type;
+    char               *old_str;
+    size_t              old_str_len;
+    char               *new_str;
+    size_t              new_str_len;
+    oid                *old_oid;
+    size_t              old_oid_len;
+    oid                *new_oid;
+    size_t              new_oid_len;
+    int                 acted;
+    struct ping_col_op *next;
+};
 
 struct ping_rowstatus_op {
-    oid             name[MAX_OID_LEN];
-    size_t          name_len;
+    oid                     name[MAX_OID_LEN];
+    size_t                  name_len;
     struct pingCtlTable_data *storage_new;
-    int             old_value;
-    int             added_to_table;
-    int             modified_existing;
-    int             destroy_pending;
+    int                     old_value;
+    int                     added_to_table;
+    int                     modified_existing;
+    int                     destroy_pending;
     struct ping_rowstatus_op *next;
 };
 
+static struct ping_col_op *ping_col_ops;
 static struct ping_rowstatus_op *ping_rowstatus_ops;
 
+static int
+_ping_row_matches_name(const oid *a, size_t alen, const oid *b, size_t blen)
+{
+    size_t          pfx = OID_LENGTH(pingCtlTable_variables_oid) + 2;
+
+    return alen >= pfx && blen == alen &&
+           snmp_oid_compare(a + pfx, alen - pfx, b + pfx, blen - pfx) == 0;
+}
+
+static struct ping_col_op *
+ping_col_find_op(const oid *name, size_t name_len)
+{
+    struct ping_col_op *cop;
+
+    for (cop = ping_col_ops; cop != NULL; cop = cop->next) {
+        if (cop->name_len == name_len &&
+            snmp_oid_compare(cop->name, cop->name_len, name, name_len) == 0)
+            return cop;
+    }
+    return NULL;
+}
+
+static void
+ping_col_remove_op(struct ping_col_op *target)
+{
+    struct ping_col_op **pp;
+
+    for (pp = &ping_col_ops; *pp != NULL; pp = &(*pp)->next) {
+        if (*pp == target) {
+            *pp = target->next;
+            SNMP_FREE(target->old_str);
+            SNMP_FREE(target->new_str);
+            SNMP_FREE(target->old_oid);
+            SNMP_FREE(target->new_oid);
+            free(target);
+            return;
+        }
+    }
+}
+
 static struct ping_rowstatus_op *
-ping_rowstatus_find_op(const oid * name, size_t name_len)
+ping_rowstatus_find_op(const oid *name, size_t name_len)
 {
     struct ping_rowstatus_op *op;
 
     for (op = ping_rowstatus_ops; op != NULL; op = op->next) {
         if (op->name_len == name_len &&
-            snmp_oid_compare(op->name, op->name_len, name, name_len) == 0) {
+            snmp_oid_compare(op->name, op->name_len, name, name_len) == 0)
             return op;
-        }
     }
     return NULL;
 }
@@ -4406,29 +2645,365 @@ ping_rowstatus_remove_op(struct ping_rowstatus_op *target)
 }
 
 static void
-ping_cleanup_rowstatus_ops(void)
+ping_cleanup_pending_ops(void)
 {
-    while (ping_rowstatus_ops != NULL)
-        ping_rowstatus_remove_op(ping_rowstatus_ops);
+    while (ping_rowstatus_ops != NULL) {
+        struct ping_rowstatus_op *op = ping_rowstatus_ops;
+
+        if (op->storage_new != NULL && !op->added_to_table)
+            free_pingCtlTable_data(op->storage_new);
+        ping_rowstatus_remove_op(op);
+    }
+    while (ping_col_ops != NULL)
+        ping_col_remove_op(ping_col_ops);
 }
 
 static int
-ping_rowstatus_destroy_pending(const oid * name, size_t name_len)
+ping_rowstatus_destroy_pending(const oid *name, size_t name_len)
 {
-    const size_t    prefix_len = OID_LENGTH(pingCtlTable_variables_oid) + 2;
     struct ping_rowstatus_op *op;
 
-    if (name_len < prefix_len)
-        return 0;
     for (op = ping_rowstatus_ops; op != NULL; op = op->next) {
-        if (!op->destroy_pending || op->name_len < prefix_len)
+        if (!op->destroy_pending)
             continue;
-        if (snmp_oid_compare(&op->name[prefix_len], op->name_len - prefix_len,
-                             &name[prefix_len], name_len - prefix_len) == 0)
+        if (_ping_row_matches_name(op->name, op->name_len, name, name_len))
             return 1;
     }
     return 0;
 }
+
+static int
+_ping_write_col_handle(const struct ping_col_spec *spec, int action,
+                       const u_char *var_val, u_char var_val_type,
+                       size_t var_val_len, oid *name, size_t name_len)
+{
+    const size_t    pfx_len = OID_LENGTH(pingCtlTable_variables_oid) + 2;
+    size_t          newlen;
+    struct pingCtlTable_data *StorageTmp = NULL;
+    struct pingCtlTable_data *target = NULL;
+    struct ping_col_op *cop = NULL;
+
+    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
+
+    newlen = name_len - pfx_len;
+    StorageTmp = header_complex(pingCtlTableStorage, NULL, &name[pfx_len],
+                                &newlen, 1, NULL, NULL);
+
+    if (StorageTmp == NULL &&
+        (action == FREE || action == UNDO || action == COMMIT)) {
+        cop = ping_col_find_op(name, name_len);
+        if (cop)
+            ping_col_remove_op(cop);
+        return SNMP_ERR_NOERROR;
+    }
+
+    target = StorageTmp;
+    if (target == NULL &&
+        (action == RESERVE1 || action == RESERVE2 || action == ACTION))
+        return SNMP_ERR_NOSUCHNAME;
+
+    if (target != NULL &&
+        (action == RESERVE1 || action == RESERVE2 || action == ACTION)) {
+        if (target->storageType == ST_READONLY)
+            return SNMP_ERR_NOTWRITABLE;
+        if (spec->kind != PING_COL_ADMIN &&
+            target->pingCtlRowStatus == RS_ACTIVE)
+            return SNMP_ERR_NOTWRITABLE;
+    }
+
+    switch (action) {
+    case RESERVE1:
+        if (var_val_type != spec->asn_type) {
+            snmp_log(LOG_ERR, "write to %s has wrong type\n", spec->name);
+            return SNMP_ERR_WRONGTYPE;
+        }
+        if (var_val_len > 0 && !var_val)
+            return SNMP_ERR_WRONGLENGTH;
+        break;
+
+    case RESERVE2:
+        if (ping_col_find_op(name, name_len) != NULL)
+            return SNMP_ERR_INCONSISTENTVALUE;
+        cop = calloc(1, sizeof(*cop));
+        if (!cop)
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        memcpy(cop->name, name, name_len * sizeof(oid));
+        cop->name_len = name_len;
+        cop->colnum = spec->colnum;
+
+        if (spec->kind == PING_COL_STR) {
+            cop->new_str = malloc(var_val_len + 1);
+            if (!cop->new_str) {
+                free(cop);
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
+            }
+            if (var_val_len > 0)
+                memcpy(cop->new_str, var_val, var_val_len);
+            cop->new_str[var_val_len] = '\0';
+            cop->new_str_len = var_val_len;
+        } else if (spec->kind == PING_COL_OID) {
+            if (var_val_len > 0) {
+                cop->new_oid = malloc(var_val_len);
+                if (!cop->new_oid) {
+                    free(cop);
+                    return SNMP_ERR_RESOURCEUNAVAILABLE;
+                }
+                memcpy(cop->new_oid, var_val, var_val_len);
+            }
+            cop->new_oid_len = var_val_len / sizeof(oid);
+        }
+
+        cop->next = ping_col_ops;
+        ping_col_ops = cop;
+        break;
+
+    case FREE:
+        cop = ping_col_find_op(name, name_len);
+        if (cop)
+            ping_col_remove_op(cop);
+        break;
+
+    case ACTION:
+        cop = ping_col_find_op(name, name_len);
+        if (!cop)
+            return SNMP_ERR_GENERR;
+        switch (spec->kind) {
+        case PING_COL_STORAGE:
+        case PING_COL_LONG:
+        case PING_COL_ADMIN:{
+            long           *fp = (long *) ((char *) target + spec->val_offset);
+
+            cop->old_long = *fp;
+            *fp = *(const long *) var_val;
+            break;
+        }
+        case PING_COL_ULONG:{
+            unsigned long  *fp =
+                (unsigned long *) ((char *) target + spec->val_offset);
+
+            cop->old_ulong = *fp;
+            *fp = *(const unsigned long *) var_val;
+            break;
+        }
+        case PING_COL_STR:{
+            char          **sp = (char **) ((char *) target + spec->val_offset);
+            size_t         *lp = (size_t *) ((char *) target + spec->len_offset);
+
+            cop->old_str = *sp;
+            cop->old_str_len = *lp;
+            *sp = cop->new_str;
+            *lp = cop->new_str_len;
+            cop->new_str = NULL;
+            cop->new_str_len = 0;
+            break;
+        }
+        case PING_COL_OID:{
+            oid           **op_fld =
+                (oid **) ((char *) target + spec->val_offset);
+            size_t         *lp = (size_t *) ((char *) target + spec->len_offset);
+
+            cop->old_oid = *op_fld;
+            cop->old_oid_len = *lp;
+            *op_fld = cop->new_oid;
+            *lp = cop->new_oid_len;
+            cop->new_oid = NULL;
+            cop->new_oid_len = 0;
+            break;
+        }
+        }
+        cop->acted = 1;
+        break;
+
+    case UNDO:
+        cop = ping_col_find_op(name, name_len);
+        if (!cop)
+            break;
+        target = StorageTmp;
+        if (target && cop->acted) {
+            switch (spec->kind) {
+            case PING_COL_STORAGE:
+            case PING_COL_LONG:
+            case PING_COL_ADMIN:{
+                long       *fp = (long *) ((char *) target + spec->val_offset);
+                *fp = cop->old_long;
+                break;
+            }
+            case PING_COL_ULONG:{
+                unsigned long *fp =
+                    (unsigned long *) ((char *) target + spec->val_offset);
+                *fp = cop->old_ulong;
+                break;
+            }
+            case PING_COL_STR:{
+                char      **sp = (char **) ((char *) target + spec->val_offset);
+                size_t     *lp = (size_t *) ((char *) target + spec->len_offset);
+                SNMP_FREE(*sp);
+                *sp = cop->old_str;
+                *lp = cop->old_str_len;
+                cop->old_str = NULL;
+                break;
+            }
+            case PING_COL_OID:{
+                oid       **op_fld =
+                    (oid **) ((char *) target + spec->val_offset);
+                size_t     *lp = (size_t *) ((char *) target + spec->len_offset);
+                SNMP_FREE(*op_fld);
+                *op_fld = cop->old_oid;
+                *lp = cop->old_oid_len;
+                cop->old_oid = NULL;
+                break;
+            }
+            }
+        }
+        ping_col_remove_op(cop);
+        break;
+
+    case COMMIT:
+        cop = ping_col_find_op(name, name_len);
+        if (cop)
+            ping_col_remove_op(cop);
+        if (spec->kind == PING_COL_ADMIN && StorageTmp != NULL &&
+            !ping_rowstatus_destroy_pending(name, name_len)) {
+            if (StorageTmp->pingCtlAdminStatus == 1 &&
+                StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
+                if (StorageTmp->pingResults == NULL)
+                    init_resultsTable(StorageTmp);
+                if (StorageTmp->pingResults != NULL) {
+                    StorageTmp->pingResults->pingResultsOperStatus = 1;
+                    modify_ResultsOper(StorageTmp, 1);
+                }
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageTmp->pingCtlFrequency != 0)
+                    StorageTmp->timer_id =
+                        snmp_alarm_register(StorageTmp->pingCtlFrequency,
+                                            SA_REPEAT, run_ping, StorageTmp);
+                else
+                    StorageTmp->timer_id =
+                        snmp_alarm_register(1, 0, run_ping, StorageTmp);
+            } else if (StorageTmp->pingCtlAdminStatus == 2 &&
+                       StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageTmp->pingResults != NULL) {
+                    StorageTmp->pingResults->pingResultsOperStatus = 2;
+                    modify_ResultsOper(StorageTmp, 2);
+                }
+            }
+        }
+        snmp_store_needed(NULL);
+        break;
+    }
+    return SNMP_ERR_NOERROR;
+}
+
+static const struct ping_col_spec ping_col_specs[] = {
+    {COLUMN_PINGCTLTARGETADDRESSTYPE, ASN_INTEGER, PING_COL_LONG,
+     offsetof(struct pingCtlTable_data, pingCtlTargetAddressType), 0,
+     0, 16, 1, 0, "pingCtlTargetAddressType"},
+    {COLUMN_PINGCTLTARGETADDRESS, ASN_OCTET_STR, PING_COL_STR,
+     offsetof(struct pingCtlTable_data, pingCtlTargetAddress),
+     offsetof(struct pingCtlTable_data, pingCtlTargetAddressLen),
+     0, 255, 0, 1, "pingCtlTargetAddress"},
+    {COLUMN_PINGCTLDATASIZE, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlDataSize), 0,
+     0, 65507, 0, 0, "pingCtlDataSize"},
+    {COLUMN_PINGCTLTIMEOUT, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlTimeOut), 0,
+     1, 60, 0, 0, "pingCtlTimeOut"},
+    {COLUMN_PINGCTLPROBECOUNT, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlProbeCount), 0,
+     1, 15, 0, 0, "pingCtlProbeCount"},
+    {COLUMN_PINGCTLADMINSTATUS, ASN_INTEGER, PING_COL_ADMIN,
+     offsetof(struct pingCtlTable_data, pingCtlAdminStatus), 0,
+     1, 2, 0, 0, "pingCtlAdminStatus"},
+    {COLUMN_PINGCTLDATAFILL, ASN_OCTET_STR, PING_COL_STR,
+     offsetof(struct pingCtlTable_data, pingCtlDataFill),
+     offsetof(struct pingCtlTable_data, pingCtlDataFillLen),
+     0, 1024, 0, 0, "pingCtlDataFill"},
+    {COLUMN_PINGCTLFREQUENCY, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlFrequency), 0,
+     0, 0xffffffffUL, 0, 0, "pingCtlFrequency"},
+    {COLUMN_PINGCTLMAXROWS, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlMaxRows), 0,
+     0, 0xffffffffUL, 0, 0, "pingCtlMaxRows"},
+    {COLUMN_PINGCTLSTORAGETYPE, ASN_INTEGER, PING_COL_STORAGE,
+     offsetof(struct pingCtlTable_data, pingCtlStorageType), 0,
+     2, 5, 0, 0, "pingCtlStorageType"},
+    {COLUMN_PINGCTLTRAPGENERATION, ASN_OCTET_STR, PING_COL_STR,
+     offsetof(struct pingCtlTable_data, pingCtlTrapGeneration),
+     offsetof(struct pingCtlTable_data, pingCtlTrapGenerationLen),
+     0, 1, 0, 0, "pingCtlTrapGeneration"},
+    {COLUMN_PINGCTLTRAPPROBEFAILUREFILTER, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlTrapProbeFailureFilter), 0,
+     0, 15, 0, 0, "pingCtlTrapProbeFailureFilter"},
+    {COLUMN_PINGCTLTRAPTESTFAILUREFILTER, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlTrapTestFailureFilter), 0,
+     0, 15, 0, 0, "pingCtlTrapTestFailureFilter"},
+    {COLUMN_PINGCTLTYPE, ASN_OBJECT_ID, PING_COL_OID,
+     offsetof(struct pingCtlTable_data, pingCtlType),
+     offsetof(struct pingCtlTable_data, pingCtlTypeLen),
+     1, MAX_OID_LEN, 0, 0, "pingCtlType"},
+    {COLUMN_PINGCTLDESCR, ASN_OCTET_STR, PING_COL_STR,
+     offsetof(struct pingCtlTable_data, pingCtlDescr),
+     offsetof(struct pingCtlTable_data, pingCtlDescrLen),
+     0, 255, 0, 0, "pingCtlDescr"},
+    {COLUMN_PINGCTLSOURCEADDRESSTYPE, ASN_INTEGER, PING_COL_LONG,
+     offsetof(struct pingCtlTable_data, pingCtlSourceAddressType), 0,
+     0, 16, 1, 0, "pingCtlSourceAddressType"},
+    {COLUMN_PINGCTLSOURCEADDRESS, ASN_OCTET_STR, PING_COL_STR,
+     offsetof(struct pingCtlTable_data, pingCtlSourceAddress),
+     offsetof(struct pingCtlTable_data, pingCtlSourceAddressLen),
+     0, 255, 0, 1, "pingCtlSourceAddress"},
+    {COLUMN_PINGCTLIFINDEX, ASN_INTEGER, PING_COL_LONG,
+     offsetof(struct pingCtlTable_data, pingCtlIfIndex), 0,
+     0, 2147483647L, 0, 0, "pingCtlIfIndex"},
+    {COLUMN_PINGCTLBYPASSROUTETABLE, ASN_INTEGER, PING_COL_LONG,
+     offsetof(struct pingCtlTable_data, pingCtlByPassRouteTable), 0,
+     1, 2, 0, 0, "pingCtlByPassRouteTable"},
+    {COLUMN_PINGCTLDSFIELD, ASN_UNSIGNED, PING_COL_ULONG,
+     offsetof(struct pingCtlTable_data, pingCtlDSField), 0,
+     0, 255, 0, 0, "pingCtlDSField"},
+};
+
+#define DEFINE_PING_COL_WRITER(fn, idx)                                     \
+int                                                                         \
+fn(int action, u_char *var_val, u_char var_val_type, size_t var_val_len,   \
+   u_char *statP, oid *name, size_t name_len)                               \
+{                                                                           \
+    (void) statP;                                                           \
+    return _ping_write_col_handle(&ping_col_specs[(idx)], action, var_val,  \
+                                  var_val_type, var_val_len, name,          \
+                                  name_len);                                \
+}
+
+DEFINE_PING_COL_WRITER(write_pingCtlTargetAddressType, 0)
+DEFINE_PING_COL_WRITER(write_pingCtlTargetAddress, 1)
+DEFINE_PING_COL_WRITER(write_pingCtlDataSize, 2)
+DEFINE_PING_COL_WRITER(write_pingCtlTimeOut, 3)
+DEFINE_PING_COL_WRITER(write_pingCtlProbeCount, 4)
+DEFINE_PING_COL_WRITER(write_pingCtlAdminStatus, 5)
+DEFINE_PING_COL_WRITER(write_pingCtlDataFill, 6)
+DEFINE_PING_COL_WRITER(write_pingCtlFrequency, 7)
+DEFINE_PING_COL_WRITER(write_pingCtlMaxRows, 8)
+DEFINE_PING_COL_WRITER(write_pingCtlStorageType, 9)
+DEFINE_PING_COL_WRITER(write_pingCtlTrapGeneration, 10)
+DEFINE_PING_COL_WRITER(write_pingCtlTrapProbeFailureFilter, 11)
+DEFINE_PING_COL_WRITER(write_pingCtlTrapTestFailureFilter, 12)
+DEFINE_PING_COL_WRITER(write_pingCtlType, 13)
+DEFINE_PING_COL_WRITER(write_pingCtlDescr, 14)
+DEFINE_PING_COL_WRITER(write_pingCtlSourceAddressType, 15)
+DEFINE_PING_COL_WRITER(write_pingCtlSourceAddress, 16)
+DEFINE_PING_COL_WRITER(write_pingCtlIfIndex, 17)
+DEFINE_PING_COL_WRITER(write_pingCtlByPassRouteTable, 18)
+DEFINE_PING_COL_WRITER(write_pingCtlDSField, 19)
+
+#undef DEFINE_PING_COL_WRITER
 
 int
 write_pingCtlRowStatus(int action,
@@ -4830,6 +3405,7 @@ write_pingCtlRowStatus(int action,
     return SNMP_ERR_NOERROR;
 }
 
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 NETSNMP_STATIC_INLINE void
 tvsub(struct timeval *out, struct timeval *in)
