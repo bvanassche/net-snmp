@@ -27,8 +27,26 @@ return 0;
 #ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
 #include "disman/event/mteObjectsConf.h"
 #endif
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
+#include "disman/event/mteObjectsTable.h"
+#endif
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteTriggerConf.h"
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE
+#include "disman/event/mteTriggerTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+#include "disman/event/mteTriggerDeltaTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+#include "disman/event/mteTriggerExistenceTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+#include "disman/event/mteTriggerBooleanTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
+#include "disman/event/mteTriggerThresholdTable.h"
+#endif
 #include "disman/event/mteEvent.h"
 
 #ifdef EIGHTBIT_SUBIDS
@@ -38,6 +56,15 @@ return 0;
 #endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
 #include "disman/event/mteEventConf.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
+#include "disman/event/mteEventTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+#include "disman/event/mteEventSetTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+#include "disman/event/mteEventNotificationTable.h"
 #endif
 #ifdef USING_DISMAN_EVENT_MTESCALARS_MODULE
 #include "disman/event/mteScalars.h"
@@ -51,6 +78,53 @@ void mteTrigger_run(unsigned int reg, void *clientarg);
 void _mteTrigger_dump(void);
 void _mteEvent_dump(void);
 #endif
+
+static int
+_t137_call_mode_get(Netsnmp_Node_Handler *handler_fn, netsnmp_tdata_row *row,
+                    int colnum, u_char *vb_type_out)
+{
+    static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1 };
+    netsnmp_mib_handler *handler;
+    netsnmp_handler_registration *reginfo;
+    netsnmp_agent_request_info *reqinfo;
+    netsnmp_request_info *req;
+    netsnmp_table_request_info *tinfo;
+    netsnmp_variable_list vb;
+    int processed;
+
+    handler = netsnmp_create_handler("t137_get", handler_fn);
+    reginfo = netsnmp_handler_registration_create(
+        "t137_get", handler, dummy_oid, OID_LENGTH(dummy_oid),
+        HANDLER_CAN_RONLY);
+    reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+    req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+    tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+    tinfo->colnum = colnum;
+    netsnmp_request_add_list_data(
+        req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+    if (row) {
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_INSERT_ROW
+        netsnmp_insert_tdata_row(req, row);
+#else
+        netsnmp_request_add_list_data(
+            req, netsnmp_create_data_list(TABLE_CONTAINER_ROW, row, NULL));
+#endif
+    }
+    memset(&vb, 0, sizeof(vb));
+    req->requestvb = &vb;
+    req->agent_req_info = reqinfo;
+    reqinfo->mode = MODE_GET;
+    handler_fn(handler, reginfo, reqinfo, req);
+    *vb_type_out = vb.type;
+    processed = req->processed;
+    snmp_reset_var_buffers(&vb);
+    free(tinfo);
+    netsnmp_free_request_data_sets(req);
+    free(req);
+    free(reqinfo);
+    netsnmp_handler_registration_free(reginfo);
+    return processed;
+}
 
 static int
 _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -1145,6 +1219,133 @@ test_main(void)
                "persistent _mteTDTable/_mteTBlTable clear default SYSUPT and BSTART flags");
             if (row)
                 mteTrigger_removeEntry(row);
+        }
+    }
+
+    /*
+     * 16. MODE_GET returns SNMP_NOSUCHINSTANCE on unvalidated rows and
+     *     mismatched event actions across event/trigger/object tables.
+     */
+    {
+        netsnmp_tdata_row *trow = mteTrigger_createEntry("o137", "inval_t", 0);
+        netsnmp_tdata_row *erow = mteEvent_createEntry("o137", "inval_e", 0);
+        netsnmp_tdata_row *orow = mteObjects_createEntry("o137", "inval_o", 1, 0);
+        u_char vb_type = 0;
+
+        if (trow && trow->data) {
+            struct mteTrigger *trig = (struct mteTrigger *)trow->data;
+
+            trig->mteTriggerTest = MTE_TRIGGER_EXISTENCE |
+                                   MTE_TRIGGER_BOOLEAN |
+                                   MTE_TRIGGER_THRESHOLD;
+            trig->flags = MTE_TRIGGER_FLAG_DELTA; /* intentionally not VALID */
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE
+            OK(_t137_call_mode_get(mteTriggerTable_handler, trow,
+                                   COLUMN_MTETRIGGERCOMMENT, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteTriggerTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+            OK(_t137_call_mode_get(mteTriggerDeltaTable_handler, trow,
+                                   COLUMN_MTETRIGGERDELTADISCONTINUITYID,
+                                   &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteTriggerDeltaTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+            OK(_t137_call_mode_get(mteTriggerExistenceTable_handler, trow,
+                                   COLUMN_MTETRIGGEREXISTENCETEST, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteTriggerExistenceTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+            OK(_t137_call_mode_get(mteTriggerBooleanTable_handler, trow,
+                                   COLUMN_MTETRIGGERBOOLEANCOMPARISON,
+                                   &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteTriggerBooleanTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
+            OK(_t137_call_mode_get(mteTriggerThresholdTable_handler, trow,
+                                   COLUMN_MTETRIGGERTHRESHOLDSTARTUP,
+                                   &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteTriggerThresholdTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup invalid trigger row for MODE_GET test");
+        }
+
+        if (erow && erow->data) {
+            struct mteEvent *ev = (struct mteEvent *)erow->data;
+
+            ev->mteEventActions = MTE_EVENT_NOTIFICATION | MTE_EVENT_SET;
+            ev->flags &= ~MTE_EVENT_FLAG_VALID;
+#ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
+            OK(_t137_call_mode_get(mteEventTable_handler, erow,
+                                   COLUMN_MTEEVENTCOMMENT, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteEventTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+            OK(_t137_call_mode_get(mteEventNotificationTable_handler, erow,
+                                   COLUMN_MTEEVENTNOTIFICATION, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteEventNotificationTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+            OK(_t137_call_mode_get(mteEventSetTable_handler, erow,
+                                   COLUMN_MTEEVENTSETOBJECT, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteEventSetTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+            /* Valid mixed-event action checks */
+            ev->flags |= MTE_EVENT_FLAG_VALID;
+            ev->mteEventActions = MTE_EVENT_SET;
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+            OK(_t137_call_mode_get(mteEventNotificationTable_handler, erow,
+                                   COLUMN_MTEEVENTNOTIFICATION, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteEventNotificationTable returns NOSUCHINSTANCE for SET-only event");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+            OK(!_t137_call_mode_get(mteEventSetTable_handler, erow,
+                                    COLUMN_MTEEVENTSETOBJECT, &vb_type) &&
+               vb_type == ASN_OBJECT_ID,
+               "mteEventSetTable returns data for valid SET-only event");
+#endif
+            ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+            OK(_t137_call_mode_get(mteEventSetTable_handler, erow,
+                                   COLUMN_MTEEVENTSETOBJECT, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteEventSetTable returns NOSUCHINSTANCE for notification-only event");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+            OK(!_t137_call_mode_get(mteEventNotificationTable_handler, erow,
+                                    COLUMN_MTEEVENTNOTIFICATION, &vb_type) &&
+               vb_type == ASN_OBJECT_ID,
+               "mteEventNotificationTable returns data for valid notification-only event");
+#endif
+            mteEvent_removeEntry(erow);
+        } else {
+            OK(0, "setup event row for MODE_GET test");
+        }
+
+        if (orow && orow->data) {
+            struct mteObject *ob = (struct mteObject *)orow->data;
+
+            ob->flags &= ~MTE_OBJECT_FLAG_VALID;
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
+            OK(_t137_call_mode_get(mteObjectsTable_handler, orow,
+                                   COLUMN_MTEOBJECTSID, &vb_type) &&
+               vb_type == SNMP_NOSUCHINSTANCE,
+               "mteObjectsTable MODE_GET returns NOSUCHINSTANCE on invalid row");
+#endif
+            mteObjects_removeEntry(orow);
+        } else {
+            OK(0, "setup object row for MODE_GET test");
         }
     }
 

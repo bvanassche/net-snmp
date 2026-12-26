@@ -113,8 +113,12 @@ mteEventNotificationTable_handler(netsnmp_mib_handler *handler,
              *   for rows where the mteEventActions 'notification(0)' bit
              *   is set. So skip entries where this isn't the case.
              */
-            if (!entry || !(entry->mteEventActions & MTE_EVENT_NOTIFICATION))
+            if (!entry || !(entry->flags & MTE_EVENT_FLAG_VALID) ||
+                !(entry->mteEventActions & MTE_EVENT_NOTIFICATION)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_NOSUCHINSTANCE);
                 continue;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTNOTIFICATION:

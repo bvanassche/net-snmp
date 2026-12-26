@@ -112,7 +112,8 @@ mteTriggerThresholdTable_handler(netsnmp_mib_handler *handler,
              *   rows where the mteTriggerTest 'threshold(2)' bit is set.
              * So skip entries where this isn't the case.
              */
-            if (!entry || !(entry->mteTriggerTest & MTE_TRIGGER_THRESHOLD )) {
+            if (!entry || !(entry->flags & MTE_TRIGGER_FLAG_VALID) ||
+                !(entry->mteTriggerTest & MTE_TRIGGER_THRESHOLD)) {
                 netsnmp_request_set_error(request, SNMP_NOSUCHINSTANCE);
                 continue;
             }

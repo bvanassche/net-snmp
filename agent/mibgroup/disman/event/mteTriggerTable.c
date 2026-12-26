@@ -115,6 +115,11 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             entry = (struct mteTrigger *) netsnmp_tdata_extract_entry(request);
+            if (!entry || !(entry->flags & MTE_TRIGGER_FLAG_VALID)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_NOSUCHINSTANCE);
+                continue;
+            }
             tinfo = netsnmp_extract_table_info(request);
 
             switch (tinfo->colnum) {

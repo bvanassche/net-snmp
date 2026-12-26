@@ -113,7 +113,7 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
             entry = (struct mteObject *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
 
-            if (!entry) {
+            if (!entry || !(entry->flags & MTE_OBJECT_FLAG_VALID)) {
                 netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
             }

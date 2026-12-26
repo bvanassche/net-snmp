@@ -113,8 +113,12 @@ mteEventSetTable_handler(netsnmp_mib_handler *handler,
              *   rows where the mteEventActions 'set(1)' bit is set.
              * So skip entries where this isn't the case.
              */
-            if (!entry || !(entry->mteEventActions & MTE_EVENT_SET))
+            if (!entry || !(entry->flags & MTE_EVENT_FLAG_VALID) ||
+                !(entry->mteEventActions & MTE_EVENT_SET)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_NOSUCHINSTANCE);
                 continue;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTSETOBJECT:

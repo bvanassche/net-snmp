@@ -113,8 +113,11 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteEvent *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry || !(entry->flags & MTE_EVENT_FLAG_VALID))
+            if (!entry || !(entry->flags & MTE_EVENT_FLAG_VALID)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_NOSUCHINSTANCE);
                 continue;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTCOMMENT:
