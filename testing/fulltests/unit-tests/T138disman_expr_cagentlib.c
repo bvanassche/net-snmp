@@ -37,6 +37,17 @@ return 0;
 #include "disman/expr/expValue.h"
 #include "disman/expr/expValueTable.h"
 
+static void
+_t138_insert_tdata_row(netsnmp_request_info *req, netsnmp_tdata_row *row)
+{
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_INSERT_ROW
+    netsnmp_insert_tdata_row(req, row);
+#else
+    netsnmp_request_add_list_data(
+        req, netsnmp_create_data_list(TABLE_CONTAINER_ROW, row, NULL));
+#endif
+}
+
 int
 test_main(void)
 {
@@ -166,6 +177,98 @@ test_main(void)
         if (unval_e)
             expExpression_removeEntry(unval_e);
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    {
+        netsnmp_tdata_row *er_di = expExpression_createRow("o138", "di_set", 0);
+        struct expExpression *e_di = er_di ? (struct expExpression *)er_di->data : NULL;
+
+        if (e_di) {
+            static const oid exp_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
+            netsnmp_subtree *exp_sub =
+                netsnmp_subtree_find(exp_tbl_oid, OID_LENGTH(exp_tbl_oid),
+                                     NULL, "");
+            netsnmp_mib_handler *h =
+                (exp_sub && exp_sub->reginfo) ?
+                netsnmp_find_handler_by_name(exp_sub->reginfo,
+                                             "expExpressionTable") : NULL;
+            netsnmp_agent_request_info *reqinfo =
+                SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            netsnmp_request_info *req =
+                SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            netsnmp_table_request_info *tinfo =
+                SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            netsnmp_agent_session asp;
+            netsnmp_pdu *spdu;
+            netsnmp_variable_list vb;
+            long val = 60;
+
+            if (h && exp_sub->reginfo) {
+                memset(&asp, 0, sizeof(asp));
+                spdu = snmp_pdu_create(SNMP_MSG_SET);
+                if (spdu) {
+#if !defined(NETSNMP_DISABLE_SNMPV2C)
+                    spdu->version = SNMP_VERSION_2c;
+                    spdu->community = (u_char *)strdup("public");
+                    spdu->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV1)
+                    spdu->version = SNMP_VERSION_1;
+                    spdu->community = (u_char *)strdup("public");
+                    spdu->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV3)
+                    spdu->version = SNMP_VERSION_3;
+                    spdu->securityModel = SNMP_SEC_MODEL_USM;
+                    spdu->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                    spdu->securityName = strdup("u138");
+                    spdu->securityNameLen = 4;
+#endif
+                    asp.pdu = spdu;
+                    reqinfo->asp = &asp;
+                }
+                e_di->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                tinfo->colnum = COLUMN_EXPEXPRESSIONDELTAINTERVAL;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o138", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "di_set", 6);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+                _t138_insert_tdata_row(req, er_di);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, val);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+
+                reqinfo->mode = MODE_SET_COMMIT;
+                h->access_method(h, exp_sub->reginfo, reqinfo, req);
+                OK(e_di->expDeltaInterval == 60 && e_di->alarm != 0,
+                   "expExpressionDeltaInterval SET 0->60 starts sampling alarm");
+
+                val = 0;
+                *vb.val.integer = val;
+                req->processed = 0;
+                req->status = SNMP_ERR_NOERROR;
+                h->access_method(h, exp_sub->reginfo, reqinfo, req);
+                OK(e_di->expDeltaInterval == 0 && e_di->alarm == 0 &&
+                   e_di->oneshot_reg == 0,
+                   "expExpressionDeltaInterval SET 60->0 stops sampling alarm");
+
+                reqinfo->asp = NULL;
+                if (spdu)
+                    snmp_free_pdu(spdu);
+                snmp_reset_var_buffers(&vb);
+            } else {
+                OK(0, "found expExpressionTable handler for deltaInterval test");
+            }
+            snmp_free_varbind(tinfo->indexes);
+            free(tinfo);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+            free(reqinfo);
+            expExpression_removeEntry(er_di);
+        }
+    }
+#endif
 
     shutdown_expExpression();
     shutdown_expObject();

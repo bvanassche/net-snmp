@@ -418,6 +418,13 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_EXPEXPRESSIONDELTAINTERVAL:
                 entry->expDeltaInterval = *request->requestvb->val.integer;
+                if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                    (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) {
+                    if (entry->expDeltaInterval)
+                        expExpression_enable(entry);
+                    else
+                        expExpression_disable(entry);
+                }
                 break;
             case COLUMN_EXPEXPRESSIONENTRYSTATUS:
                 switch (*request->requestvb->val.integer) {
