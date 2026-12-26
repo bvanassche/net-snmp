@@ -19,6 +19,7 @@ netsnmp_feature_child_of(mteevent, libnetsnmpmibs);
 netsnmp_feature_child_of(mteevent_removeentry, mteevent);
 netsnmp_feature_require(mteevent_removeentry);
 netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(iquery);
 
 netsnmp_tdata *event_table_data;
 static int     _event_table_refs;

@@ -18,6 +18,7 @@ netsnmp_feature_require(table_tdata);
 netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_require(mtetrigger_removeentry);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery);
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);

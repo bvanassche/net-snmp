@@ -17,6 +17,7 @@ netsnmp_feature_child_of(mtetrigger, libnetsnmpmibs);
 netsnmp_feature_child_of(mtetrigger_removeentry, mtetrigger);
 netsnmp_feature_require(mtetrigger_removeentry);
 netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(iquery);
 
 netsnmp_tdata *trigger_table_data;
 static int     _trigger_table_refs;
