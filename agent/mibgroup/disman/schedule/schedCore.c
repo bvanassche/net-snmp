@@ -451,10 +451,15 @@ sched_nextTime( struct schedTable_entry *entry )
         /*
          * 'next_tm' now contains the time for the next scheduled run
          */
+        next_tm.tm_isdst = -1;
         entry->schedNextRun = mktime( &next_tm );
+        if (entry->schedNextRun == (time_t)-1) {
+            DEBUGMSGTL(("disman:schedule:time", "calendar: invalid time\n"));
+            return;
+        }
         DEBUGMSGTL(("disman:schedule:time", "calendar: (%ld) %s",
                     (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
-        return;
+        break;
 
     default:
         DEBUGMSGTL(("disman:schedule:time", "unknown type (%ld)\n",

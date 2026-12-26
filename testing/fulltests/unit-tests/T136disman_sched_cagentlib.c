@@ -32,6 +32,47 @@ init_schedConf();
 init_schedTable();
 
 {
+    /* 1. Calendar and one-shot schedules must register snmp_alarm callbacks. */
+    {
+        netsnmp_tdata_row       *row;
+        struct schedTable_entry *entry;
+
+        row = schedTable_createEntry("o136", "cal_reg");
+        OK(row != NULL && row->data != NULL, "created calendar schedTable entry");
+        if (row && row->data) {
+            entry = (struct schedTable_entry *)row->data;
+            entry->schedType = SCHED_TYPE_CALENDAR;
+            entry->schedStorageType = ST_READONLY;
+            entry->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                           SCHEDULE_FLAG_VALID;
+            memset(entry->schedWeekDay, 0xfe, sizeof(entry->schedWeekDay));
+            memset(entry->schedMonth, 0xff, sizeof(entry->schedMonth));
+            entry->schedMonth[1] = 0xf0;
+            memset(entry->schedDay, 0xff, 4);
+            entry->schedDay[3] = 0xfe;
+            memset(entry->schedHour, 0xff, sizeof(entry->schedHour));
+            memset(entry->schedMinute, 0xff, 7);
+            entry->schedMinute[7] = 0xf0;
+
+            sched_nextTime(entry);
+            OK(entry->schedCallbackID != 0 && entry->schedNextRun > 0,
+               "sched_nextTime registers alarm for SCHED_TYPE_CALENDAR");
+
+            entry->schedType = SCHED_TYPE_ONESHOT;
+            entry->schedLastRun = 0;
+            sched_nextTime(entry);
+            OK(entry->schedCallbackID != 0 && entry->schedNextRun > 0,
+               "sched_nextTime registers alarm for SCHED_TYPE_ONESHOT");
+
+            entry->schedLastRun = time(NULL);
+            sched_nextTime(entry);
+            OK(entry->schedCallbackID == 0,
+               "sched_nextTime does not re-arm expired SCHED_TYPE_ONESHOT");
+
+            schedTable_removeEntry(row);
+        }
+    }
+
     /* Config reload (free_config) frees static rows and resets names. */
     {
         char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
