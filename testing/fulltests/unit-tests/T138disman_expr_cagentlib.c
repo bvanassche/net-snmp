@@ -37,6 +37,8 @@ return 0;
 #include "disman/expr/expValue.h"
 #include "disman/expr/expValueTable.h"
 
+static long _t138_inst1 = 10;
+
 static void
 _t138_insert_tdata_row(netsnmp_request_info *req, netsnmp_tdata_row *row)
 {
@@ -46,6 +48,101 @@ _t138_insert_tdata_row(netsnmp_request_info *req, netsnmp_tdata_row *row)
     netsnmp_request_add_list_data(
         req, netsnmp_create_data_list(TABLE_CONTAINER_ROW, row, NULL));
 #endif
+}
+static long _t138_inst2 = 20;
+
+static int
+_t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
+             void *magic)
+{
+    netsnmp_pdu *resp;
+    netsnmp_variable_list *vp;
+    static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+    static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+    static const oid inst2_oid[] = { 1, 3, 6, 1, 99, 138, 1, 2 };
+
+    (void)reqid;
+    (void)magic;
+    if (op != NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE || !pdu)
+        return 1;
+
+    resp = snmp_clone_pdu(pdu);
+    if (!resp)
+        return 1;
+    resp->command = SNMP_MSG_RESPONSE;
+    resp->errstat = SNMP_ERR_NOERROR;
+    resp->errindex = 0;
+
+    if (pdu->command == SNMP_MSG_GETNEXT) {
+        for (vp = resp->variables; vp; vp = vp->next_variable) {
+            if (vp->name_length >= OID_LENGTH(pfx_oid) &&
+                snmp_oid_compare(vp->name, vp->name_length,
+                                 pfx_oid, OID_LENGTH(pfx_oid)) >= 0 &&
+                snmp_oid_compare(vp->name, vp->name_length,
+                                 inst1_oid, OID_LENGTH(inst1_oid)) < 0) {
+                snmp_set_var_objid(vp, inst1_oid, OID_LENGTH(inst1_oid));
+                snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst1);
+            } else if (vp->name_length >= OID_LENGTH(pfx_oid) &&
+                       snmp_oid_compare(vp->name, vp->name_length,
+                                        inst1_oid,
+                                        OID_LENGTH(inst1_oid)) >= 0 &&
+                       snmp_oid_compare(vp->name, vp->name_length,
+                                        inst2_oid,
+                                        OID_LENGTH(inst2_oid)) < 0) {
+                snmp_set_var_objid(vp, inst2_oid, OID_LENGTH(inst2_oid));
+                snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
+            } else {
+                snmp_set_var_typed_value(vp, SNMP_ENDOFMIBVIEW, NULL, 0);
+            }
+        }
+    } else if (pdu->command == SNMP_MSG_GET) {
+        for (vp = resp->variables; vp; vp = vp->next_variable) {
+            if (snmp_oid_compare(vp->name, vp->name_length,
+                                 inst1_oid, OID_LENGTH(inst1_oid)) == 0)
+                snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst1);
+            else if (snmp_oid_compare(vp->name, vp->name_length,
+                                      inst2_oid, OID_LENGTH(inst2_oid)) == 0)
+                snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
+            else
+                snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
+        }
+    }
+    if (!snmp_send(sess, resp))
+        snmp_free_pdu(resp);
+    return 1;
+}
+
+static void
+_t138_open_callback_pair(netsnmp_session **srv_out,
+                         netsnmp_session **cli_out)
+{
+    netsnmp_session *srv, *cli;
+
+    srv = netsnmp_callback_open(0, _t138_srv_cb, NULL, NULL);
+    cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) :
+                NULL;
+    if (cli) {
+        cli->timeout = 50000;
+        cli->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+        cli->version = SNMP_VERSION_2c;
+        free(cli->community);
+        cli->community = (u_char *)strdup("public");
+        cli->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV1)
+        cli->version = SNMP_VERSION_1;
+        free(cli->community);
+        cli->community = (u_char *)strdup("public");
+        cli->community_len = 6;
+#else
+        cli->version = SNMP_VERSION_3;
+        cli->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+        cli->securityName = strdup("t138");
+        cli->securityNameLen = cli->securityName ? strlen(cli->securityName) : 0;
+#endif
+    }
+    *srv_out = srv;
+    *cli_out = cli;
 }
 
 int
@@ -162,6 +259,48 @@ test_main(void)
         parse_expOTable("_expOTable", line_o);
         OK(expObject_getFirst("o138", "u32z") == NULL,
            "parse_expOTable rejects zero expObjectIndex");
+    }
+
+    {
+        static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+        netsnmp_session *srv, *cli;
+        struct expExpression *exp_inact;
+        struct expObject *obj;
+        netsnmp_variable_list *res;
+
+        _t138_open_callback_pair(&srv, &cli);
+
+        exp_inact = expExpression_createEntry("o138", "inactive_obj", 0);
+        obj = expObject_createEntry("o138", "inactive_obj", 1, 0);
+        if (exp_inact && obj && cli) {
+            oid inst1[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+
+            strlcpy(exp_inact->expExpression, "$1",
+                    sizeof(exp_inact->expExpression));
+            exp_inact->session = cli;
+            exp_inact->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            memcpy(obj->expObjectID, inst1, sizeof(inst1));
+            obj->expObjectID_len = OID_LENGTH(inst1);
+            obj->flags |= EXP_OBJ_FLAG_VALID; /* Not ACTIVE */
+
+            expExpression_getData(0, exp_inact);
+            res = expValue_evaluateExpression(exp_inact, NULL, 0);
+            OK(obj->vars == NULL && res == NULL &&
+               exp_inact->expErrorCode == EXPERRCODE_INDEX,
+               "inactive expObject row is skipped and rejected on evaluation");
+            if (res)
+                snmp_free_varbind(res);
+        } else {
+            OK(0, "setup inactive expObject test");
+        }
+
+        if (exp_inact)
+            exp_inact->session = NULL;
+        if (cli)
+            snmp_close(cli);
+        if (srv)
+            snmp_close(srv);
     }
 
     /* store_expETable / store_expOTable skip unvalidated rows */

@@ -419,9 +419,12 @@ expExpression_getData( unsigned int reg, void *clientarg )
         if (!obj)
             break;
         cur_idx = obj->expObjectIndex;
-        expObject_getData(entry, obj);
-        if (entry->deleted)
-            break;
+        if ((obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) ==
+            (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
+            expObject_getData(entry, obj);
+            if (entry->deleted)
+                break;
+        }
 
         memset(&owner_var, 0, sizeof(owner_var));
         memset(&name_var,  0, sizeof(name_var));

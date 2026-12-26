@@ -127,7 +127,8 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
     obj = (struct expObject *)
                netsnmp_tdata_row_entry(
                    netsnmp_tdata_row_get_byidx( expObject_table_data, expIdx ));
-    if (!obj) {
+    if (!obj || (obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) !=
+                (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
         /*
          * No such parameter configured for this expression
          */
