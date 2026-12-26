@@ -70,10 +70,40 @@ parse_mteOTable(const char *token, char *line)
 
     DEBUGMSG(("disman:event:conf", "(%s, %s, %lu) ", owner, oname, index));
 
-    row   = mteObjects_createEntry( owner, oname, index, 0 );
-    if (!row || !row->data) {
-        config_perror("create mteObjects entry failure");
-        return;
+    row = NULL;
+    if (objects_table_data) {
+        netsnmp_variable_list owner_var, oname_var, idx_var;
+        long tmp_idx = (long)index;
+
+        memset(&owner_var, 0, sizeof(owner_var));
+        memset(&oname_var, 0, sizeof(oname_var));
+        memset(&idx_var, 0, sizeof(idx_var));
+        snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR, owner, strlen(owner));
+        snmp_set_var_typed_value(&oname_var, ASN_OCTET_STR, oname, strlen(oname));
+        snmp_set_var_typed_value(&idx_var, ASN_INTEGER, &tmp_idx, sizeof(tmp_idx));
+        owner_var.next_variable = &oname_var;
+        oname_var.next_variable = &idx_var;
+        row = netsnmp_tdata_row_get_byidx(objects_table_data, &owner_var);
+        snmp_reset_var_buffers(&owner_var);
+        snmp_reset_var_buffers(&oname_var);
+        snmp_reset_var_buffers(&idx_var);
+    }
+    if (row && row->data) {
+        entry = (struct mteObject *)row->data;
+        if (entry->flags & MTE_OBJECT_FLAG_FIXED) {
+            config_perror("cannot overwrite fixed mteObjects entry");
+            return;
+        }
+        memset(entry->mteObjectID, 0, sizeof(entry->mteObjectID));
+        entry->mteObjectID_len = 2;
+        entry->flags &= ~(MTE_OBJECT_FLAG_WILD | MTE_OBJECT_FLAG_ACTIVE |
+                          MTE_OBJECT_FLAG_VALID);
+    } else {
+        row = mteObjects_createEntry(owner, oname, index, 0);
+        if (!row || !row->data) {
+            config_perror("create mteObjects entry failure");
+            return;
+        }
     }
     /* entry = (struct mteObject *)netsnmp_tdata_row_entry( row ); */
     entry = (struct mteObject *)row->data;
@@ -219,6 +249,9 @@ clear_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
     netsnmp_tdata_row    *row;
     netsnmp_variable_list owner_var;
 
+    if (!objects_table_data)
+        return SNMPERR_SUCCESS;
+
     /*
      * We're only interested in entries set up via the config files
      */
@@ -227,11 +260,11 @@ clear_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
                              "snmpd.conf", strlen("snmpd.conf"));
     while (( row = netsnmp_tdata_row_next_byidx( objects_table_data,
                                                 &owner_var ))) {
-        /*
-         * XXX - check for owner of "snmpd.conf"
-         *       and break at the end of these
-         */
-        netsnmp_tdata_remove_and_delete_row( objects_table_data, row );
+        struct mteObject *entry = (struct mteObject *)row->data;
+
+        if (!entry || strcmp(entry->mteOwner, "snmpd.conf") != 0)
+            break;
+        mteObjects_removeEntry(row);
     }
     return SNMPERR_SUCCESS;
 }

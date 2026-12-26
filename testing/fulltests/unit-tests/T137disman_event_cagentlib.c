@@ -23,6 +23,9 @@ return 0;
 
 #include <net-snmp/library/snmpCallbackDomain.h>
 #include "disman/event/mteObjects.h"
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+#include "disman/event/mteObjectsConf.h"
+#endif
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteTriggerConf.h"
 #include "disman/event/mteEvent.h"
@@ -191,6 +194,52 @@ test_main(void)
         clear_mteETable(0, 0, NULL, NULL);
         while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
             mteObjects_removeEntry(row);
+    }
+#endif
+
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+    /*
+     * 4. clear_mteOTable frees "snmpd.conf" objects and preserves other owners.
+     */
+    {
+        netsnmp_tdata_row *orow_cfg, *orow_keep;
+
+        orow_cfg = mteObjects_createEntry("snmpd.conf", "cfg1", 1,
+                                          MTE_OBJECT_FLAG_FIXED);
+        orow_keep = mteObjects_createEntry("other_owner_len16", "dyn1", 1, 0);
+        OK(orow_cfg != NULL && orow_keep != NULL,
+           "created snmpd.conf and non-config mteObjects entries");
+        {
+            char relo_line[] = "\"o137_rel\" \"ro\" 1 .1.3.6.1.2.1.1.3.0 3";
+            char relo_line2[] = "\"o137_rel\" \"ro\" 1 .1.3.6.1.2.1.1.5.0 2";
+            netsnmp_tdata_row *r_rel = NULL, *cur;
+            struct mteObject *o_rel = NULL;
+
+            parse_mteOTable("_mteOTable", relo_line);
+            parse_mteOTable("_mteOTable", relo_line2);
+            for (cur = netsnmp_tdata_row_first(objects_table_data); cur;
+                 cur = netsnmp_tdata_row_next(objects_table_data, cur)) {
+                struct mteObject *o = (struct mteObject *)cur->data;
+
+                if (o && strcmp(o->mteOwner, "o137_rel") == 0 &&
+                    strcmp(o->mteOName, "ro") == 0) {
+                    r_rel = cur;
+                    o_rel = o;
+                    break;
+                }
+            }
+            OK(o_rel != NULL && !(o_rel->flags & MTE_OBJECT_FLAG_WILD) &&
+               o_rel->mteObjectID_len == 9 && o_rel->mteObjectID[8] == 0,
+               "parse_mteOTable reuses existing dynamic row cleanly on reload");
+            if (r_rel)
+                mteObjects_removeEntry(r_rel);
+        }
+        clear_mteOTable(0, 0, NULL, NULL);
+        OK(netsnmp_tdata_row_first(objects_table_data) == orow_keep &&
+           netsnmp_tdata_row_next(objects_table_data, orow_keep) == NULL,
+           "clear_mteOTable frees snmpd.conf rows and preserves later owners");
+        if (orow_keep)
+            mteObjects_removeEntry(orow_keep);
     }
 #endif
 

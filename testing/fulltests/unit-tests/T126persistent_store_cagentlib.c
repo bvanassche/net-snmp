@@ -2262,18 +2262,25 @@ run_t126(void)
 
         init_objects_table_data();
         parse_mteOTable("_mteOTable", obuf1);
+        memset(&ovar, 0, sizeof(ovar));
+        memset(&nvar, 0, sizeof(nvar));
+        memset(&ivar, 0, sizeof(ivar));
+        idx = 1;
+        snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126", 4);
+        snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "ob1", 3);
+        snmp_set_var_typed_value(&ivar, ASN_INTEGER, &idx, sizeof(idx));
+        ovar.next_variable = &nvar;
+        nvar.next_variable = &ivar;
+        crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
+        if (crow && crow->data)
+            ((struct mteObject *)crow->data)->flags |= MTE_OBJECT_FLAG_FIXED;
         parse_mteOTable("_mteOTable", obuf2);
         parse_mteOTable("_mteOTable", otrunc);
         parse_mteOTable("mteObjectsTable", ostrunc);
 
-        memset(&ovar, 0, sizeof(ovar));
-        memset(&nvar, 0, sizeof(nvar));
-        memset(&ivar, 0, sizeof(ivar));
-        snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126", 4);
+        idx = 2;
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obtrunc", 7);
         snmp_set_var_typed_value(&ivar, ASN_INTEGER, &idx, sizeof(idx));
-        ovar.next_variable = &nvar;
-        nvar.next_variable = &ivar;
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
         OK(crow && crow->data &&
            ((struct mteObject *)crow->data)->mteObjectID_len != MAX_OID_LEN,
@@ -2285,7 +2292,8 @@ run_t126(void)
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
         OK(crow && crow->data &&
            ((struct mteObject *)crow->data)->mteObjectID_len == 6 &&
-           ((struct mteObject *)crow->data)->mteObjectID[4] == 2,
+           ((struct mteObject *)crow->data)->mteObjectID[4] == 2 &&
+           mteObjects_createEntry("o126", "ob1", 1, 0) == NULL,
            "parse_mteOTable preserves original entry when duplicate index fails");
 
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "objtrunc", 8);
