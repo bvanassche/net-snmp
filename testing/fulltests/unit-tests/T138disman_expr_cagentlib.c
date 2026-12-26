@@ -443,6 +443,169 @@ test_main(void)
             OK(0, "setup wildcard instance count test");
         }
 
+        {
+            struct expExpression *exp_dp;
+            struct expObject *obj_dp;
+            static const oid cond_oid[] = { 1, 3, 6, 1, 99, 138, 10 };
+            static const oid dd_oid[] = { 1, 3, 6, 1, 99, 138, 11 };
+            static const oid val1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+            static const oid short_oid[] = { 1, 3, 6 };
+            oid sfx1 = 1, sfx2 = 2;
+            u_long c32_val = 5;
+            u_long ticks_old = 100, ticks_new = 200, ticks_reset = 50;
+            long cond_one = 1, cond_zero = 0, cond_two = 2;
+            u_char dt1[8] = { 7, 234, 1, 1, 0, 0, 0, 0 };
+            u_char dt2[8] = { 7, 234, 1, 2, 0, 0, 0, 0 };
+
+            exp_dp = expExpression_createEntry("o138", "suffix_dp", 0);
+            obj_dp = expObject_createEntry("o138", "suffix_dp", 1, 0);
+            if (exp_dp && obj_dp) {
+                strlcpy(exp_dp->expExpression, "$1",
+                        sizeof(exp_dp->expExpression));
+                exp_dp->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                exp_dp->expValueType = EXPVALTYPE_UNSIGNED;
+
+                memcpy(obj_dp->expObjectID, pfx_oid, sizeof(pfx_oid));
+                obj_dp->expObjectID_len = OID_LENGTH(pfx_oid);
+                memcpy(obj_dp->expObjDeltaD, dd_oid, sizeof(dd_oid));
+                obj_dp->expObjDeltaD_len = OID_LENGTH(dd_oid);
+                obj_dp->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                obj_dp->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                 EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_DWILD;
+
+                snmp_varlist_add_variable(&obj_dp->vars, short_oid,
+                                          OID_LENGTH(short_oid), ASN_COUNTER,
+                                          &c32_val, sizeof(c32_val));
+                snmp_varlist_add_variable(&obj_dp->vars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_COUNTER,
+                                          &c32_val, sizeof(c32_val));
+                snmp_varlist_add_variable(&obj_dp->dvars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_TIMETICKS,
+                                          &ticks_new, sizeof(ticks_new));
+
+                res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 5,
+                   "_expValue_evalParam matches suffix safely across short OIDs and DWILD");
+                snmp_free_varbind(res);
+
+                res = expValue_evaluateExpression(exp_dp, &sfx2, 1);
+                OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_INDEX,
+                   "_expValue_evalParam rejects missing wildcard suffix cleanly");
+
+                /* Conditional checks before ABS evaluation */
+                memcpy(obj_dp->expObjCond, cond_oid, sizeof(cond_oid));
+                obj_dp->expObjCond_len = OID_LENGTH(cond_oid);
+                snmp_varlist_add_variable(&obj_dp->cvars, cond_oid,
+                                          OID_LENGTH(cond_oid),
+                                          SNMP_NOSUCHINSTANCE, NULL, 0);
+                res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_INDEX,
+                   "_expValue_evalParam rejects SNMP_NOSUCHINSTANCE conditional safely");
+
+                snmp_set_var_typed_integer(obj_dp->cvars, ASN_INTEGER,
+                                           cond_zero);
+                res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_INDEX,
+                   "_expValue_evalParam rejects zero integer conditional");
+
+                {
+                    struct counter64 c64_zero = { 0, 0 };
+                    struct counter64 c64_nz = { 1, 0 };
+                    u_long u32_zero = 0, u32_nz = 42;
+
+                    snmp_set_var_typed_value(obj_dp->cvars, ASN_UNSIGNED,
+                                             &u32_zero, sizeof(u32_zero));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_INDEX,
+                       "_expValue_evalParam rejects zero Unsigned32 conditional");
+
+                    snmp_set_var_typed_value(obj_dp->cvars, ASN_UNSIGNED,
+                                             &u32_nz, sizeof(u32_nz));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res != NULL && res->val.integer &&
+                       *res->val.integer == 5,
+                       "_expValue_evalParam accepts non-zero Unsigned32 conditional");
+                    snmp_free_varbind(res);
+
+                    snmp_set_var_typed_value(obj_dp->cvars, ASN_COUNTER64,
+                                             &c64_zero, sizeof(c64_zero));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_INDEX,
+                       "_expValue_evalParam rejects zero Counter64 conditional");
+
+                    snmp_set_var_typed_value(obj_dp->cvars, ASN_COUNTER64,
+                                             &c64_nz, sizeof(c64_nz));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res != NULL && res->val.integer &&
+                       *res->val.integer == 5,
+                       "_expValue_evalParam accepts non-zero Counter64 conditional");
+                    snmp_free_varbind(res);
+                }
+
+                snmp_set_var_typed_integer(obj_dp->cvars, ASN_INTEGER,
+                                           cond_two);
+                res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 5,
+                   "_expValue_evalParam accepts non-zero integer conditional (2)");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_dp->cvars, ASN_INTEGER,
+                                           cond_one);
+                /* TimeTicks and DateAndTime discontinuity checks on DELTA (matched values 5 -> 10) */
+                {
+                    u_long cur_v = 10, old_v = 5;
+                    obj_dp->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+                    obj_dp->expObjDiscontinuityType = EXPDISCID_TIMETICKS;
+                    obj_dp->flags |= EXP_OBJ_FLAG_DDISC;
+                    snmp_free_varbind(obj_dp->vars);
+                    obj_dp->vars = NULL;
+                    snmp_varlist_add_variable(&obj_dp->vars, val1_oid,
+                                              OID_LENGTH(val1_oid), ASN_INTEGER,
+                                              &cur_v, sizeof(cur_v));
+                    snmp_varlist_add_variable(&obj_dp->old_vars, val1_oid,
+                                              OID_LENGTH(val1_oid), ASN_INTEGER,
+                                              &old_v, sizeof(old_v));
+                    memcpy(obj_dp->expObjDeltaD, pfx_oid, sizeof(pfx_oid));
+                    obj_dp->expObjDeltaD_len = OID_LENGTH(pfx_oid);
+                    snmp_varlist_add_variable(&obj_dp->old_dvars, val1_oid,
+                                              OID_LENGTH(val1_oid), ASN_TIMETICKS,
+                                              &ticks_old, sizeof(ticks_old));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res != NULL && res->val.integer && *res->val.integer == 5,
+                       "_expValue_evalParam allows increasing EXPDISCID_TIMETICKS");
+                    snmp_free_varbind(res);
+
+                    *obj_dp->dvars->val.integer = ticks_reset;
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_DELTA,
+                       "_expValue_evalParam detects decreasing EXPDISCID_TIMETICKS discontinuity");
+
+                    obj_dp->expObjDiscontinuityType = EXPDISCID_DATETIME;
+                    snmp_free_varbind(obj_dp->dvars);
+                    snmp_free_varbind(obj_dp->old_dvars);
+                    obj_dp->dvars = NULL;
+                    obj_dp->old_dvars = NULL;
+                    snmp_varlist_add_variable(&obj_dp->dvars, val1_oid,
+                                              OID_LENGTH(val1_oid), ASN_OCTET_STR,
+                                              dt1, sizeof(dt1));
+                    snmp_varlist_add_variable(&obj_dp->old_dvars, val1_oid,
+                                              OID_LENGTH(val1_oid), ASN_OCTET_STR,
+                                              dt1, sizeof(dt1));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res != NULL && res->val.integer && *res->val.integer == 5,
+                       "_expValue_evalParam allows unchanged DateAndTime discontinuity");
+                    snmp_free_varbind(res);
+
+                    memcpy(obj_dp->dvars->val.string, dt2, sizeof(dt2));
+                    res = expValue_evaluateExpression(exp_dp, &sfx1, 1);
+                    OK(res == NULL && exp_dp->expErrorCode == EXPERRCODE_DELTA,
+                       "_expValue_evalParam detects changed DateAndTime discontinuity");
+                }
+            } else {
+                OK(0, "setup _expValue_evalParam suffix/discont tests");
+            }
+        }
+
         if (exp_empty)
             exp_empty->session = NULL;
         if (exp_inact)

@@ -95,6 +95,60 @@ DEBUGMSGTL(("disman:expr:eval", "Init expValue"));
     ops['>'-30] = EXP_OPERATOR_RSHIFT;
 }
 
+static netsnmp_variable_list *
+_expValue_findSuffixVar(netsnmp_variable_list *list, size_t base_len,
+                        const oid *suffix, size_t suffix_len)
+{
+    netsnmp_variable_list *vp;
+
+    for (vp = list; vp; vp = vp->next_variable) {
+        if (vp->name_length >= base_len &&
+            vp->name_length - base_len == suffix_len &&
+            snmp_oid_compare(vp->name + base_len, vp->name_length - base_len,
+                             suffix, suffix_len) == 0)
+            return vp;
+    }
+    return NULL;
+}
+
+static int
+_expValue_isZeroOid(const oid *o, size_t len)
+{
+    return len == 0 || (len == 2 && o[0] == 0 && o[1] == 0);
+}
+
+static int
+_expValue_condIsTrue(const netsnmp_variable_list *cond_var)
+{
+    if (!cond_var || !cond_var->type || cond_var->type == ASN_NULL ||
+        cond_var->type >= SNMP_NOSUCHOBJECT)
+        return 0;
+
+    switch (cond_var->type) {
+    case ASN_INTEGER:
+        return cond_var->val.integer && cond_var->val_len >= sizeof(long) &&
+               *cond_var->val.integer != 0;
+    case ASN_UNSIGNED:
+    case ASN_COUNTER:
+    case ASN_TIMETICKS:
+    case ASN_UINTEGER:
+        return cond_var->val.integer && cond_var->val_len >= sizeof(u_long) &&
+               (uint32_t)(unsigned long)*cond_var->val.integer != 0;
+    case ASN_COUNTER64:
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+    case ASN_OPAQUE_COUNTER64:
+    case ASN_OPAQUE_U64:
+    case ASN_OPAQUE_I64:
+#endif
+        return cond_var->val.counter64 &&
+               cond_var->val_len >= sizeof(struct counter64) &&
+               (cond_var->val.counter64->high != 0 ||
+                cond_var->val.counter64->low != 0);
+    default:
+        return 0;
+    }
+}
+
     /*
      * Insert the value of the specified object parameter,
      * using the instance 'suffix' for wildcarded objects.
@@ -148,51 +202,25 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
 
 
     /*
-     * For a wildcarded object, search for the matching suffix.
+     * For a wildcarded object, match each sample/auxiliary list by suffix so
+     * missing rows or NULL old_dvars never misalign or dereference NULL.
      */
-    val_var = obj->vars;
     if ( obj->flags & EXP_OBJ_FLAG_OWILD ) {
-        if ( !suffix ) {
-            /*
-             * If there's no suffix to match against, throw an error.
-             * An exact expression with a wildcarded object is invalid.
-             *   XXX - Or just use first entry?
-             */
+        if ( !suffix || suffix_len == 0 ) {
             snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
             var->type = ASN_NULL;
             return var;
         }
-        /*
-         * Otherwise, we'll walk *all* wildcarded values in parallel.
-         * This relies on the various varbind lists being set up with
-         *   exactly the same entries.  A little extra preparation
-         *   during the data gathering simplifies things significantly!
-         */
+        val_var = _expValue_findSuffixVar(obj->vars, obj->expObjectID_len,
+                                          suffix, suffix_len);
+        if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE )
+            oval_var = _expValue_findSuffixVar(obj->old_vars,
+                                               obj->expObjectID_len,
+                                               suffix, suffix_len);
+    } else {
+        val_var = obj->vars;
         if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE )
             oval_var = obj->old_vars;
-        if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
-            dd_var   = obj->dvars;
-            odd_var  = obj->old_dvars;
-        }
-        if ( obj->flags & EXP_OBJ_FLAG_CWILD )
-            cond_var = obj->cvars;
-       
-        n = obj->expObjectID_len;
-        while ( val_var ) {
-            if ( snmp_oid_compare( val_var->name+n, val_var->name_length-n,
-                                   suffix, suffix_len ) == 0 )
-                break;
-            val_var = val_var->next_variable;
-            if (oval_var)
-                oval_var = oval_var->next_variable;
-            if (dd_var) {
-                dd_var   =  dd_var->next_variable;
-                odd_var  = odd_var->next_variable;
-            }
-            if (cond_var)
-                cond_var = cond_var->next_variable;
-        }
-
     }
     if (!val_var) {
         /*
@@ -202,25 +230,39 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
         var->type = ASN_NULL;
         return var;
     }
-        /*
-         * Set up any non-wildcarded values - some
-         *   of which may be null. That's fine.
-         */
-    if (!oval_var)
-        oval_var = obj->old_vars;
-    if (!dd_var) {
-        dd_var   = obj->dvars;
-        odd_var  = obj->old_dvars;
+
+    if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
+        if ( suffix && suffix_len > 0 ) {
+            dd_var  = _expValue_findSuffixVar(obj->dvars, obj->expObjDeltaD_len,
+                                              suffix, suffix_len);
+            odd_var = _expValue_findSuffixVar(obj->old_dvars,
+                                              obj->expObjDeltaD_len,
+                                              suffix, suffix_len);
+        }
+    } else {
+        dd_var  = obj->dvars;
+        odd_var = obj->old_dvars;
     }
-    if (!cond_var)
+
+    if ( obj->flags & EXP_OBJ_FLAG_CWILD ) {
+        if ( suffix && suffix_len > 0 )
+            cond_var = _expValue_findSuffixVar(obj->cvars, obj->expObjCond_len,
+                                               suffix, suffix_len);
+        else if (obj->cvars &&
+                 snmp_oidtree_compare(obj->expObjCond, obj->expObjCond_len,
+                                      obj->cvars->name,
+                                      obj->cvars->name_length) == 0)
+            cond_var = obj->cvars;
+    } else {
         cond_var = obj->cvars;
-    
+    }
 
     /*
-     * ... and return the appropriate value.
+     * Per RFC 2982 (expObjectConditional), 0 or uninstantiated excludes the
+     * object while any non-zero numeric value permits evaluation.
      */
-    if (obj->expObjCond_len &&
-        (!cond_var || *cond_var->val.integer == 0)) {
+    if (!_expValue_isZeroOid(obj->expObjCond, obj->expObjCond_len) &&
+        !_expValue_condIsTrue(cond_var)) {
         /*
          * expObjectConditional says no
          */
@@ -228,37 +270,77 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
         var->type = ASN_NULL;
         return var;
     }
-    if (dd_var && odd_var &&
-        *dd_var->val.integer != *odd_var->val.integer) {
-        /*
-         * expObjectDeltaD says no
-         */
-        snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
-        var->type = ASN_NULL;
-        return var;
+    if (obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE) {
+        struct expExpression *exp_parent =
+            expExpression_getEntry(obj->expOwner, obj->expName);
+
+        if (exp_parent && (exp_parent->flags & EXP_FLAG_SYSUT)) {
+            snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_DELTA);
+            var->type = ASN_NULL;
+            return var;
+        }
+    }
+    if (obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE &&
+        dd_var && odd_var &&
+        dd_var->type && dd_var->type != ASN_NULL &&
+        dd_var->type < SNMP_NOSUCHOBJECT &&
+        odd_var->type && odd_var->type != ASN_NULL &&
+        odd_var->type < SNMP_NOSUCHOBJECT) {
+        int discont = 0;
+
+        switch (obj->expObjDiscontinuityType) {
+        case 0:
+        case EXPDISCID_TIMETICKS:
+            if (dd_var->val.integer && odd_var->val.integer &&
+                (dd_var->type == ASN_TIMETICKS || dd_var->type == ASN_UNSIGNED ||
+                 dd_var->type == ASN_COUNTER || dd_var->type == ASN_INTEGER) &&
+                (odd_var->type == ASN_TIMETICKS || odd_var->type == ASN_UNSIGNED ||
+                 odd_var->type == ASN_COUNTER || odd_var->type == ASN_INTEGER) &&
+                (uint32_t)*dd_var->val.integer < (uint32_t)*odd_var->val.integer)
+                discont = 1;
+            break;
+        case EXPDISCID_TIMESTAMP:
+            if (dd_var->val.integer && odd_var->val.integer &&
+                (dd_var->type == ASN_TIMETICKS || dd_var->type == ASN_UNSIGNED ||
+                 dd_var->type == ASN_COUNTER || dd_var->type == ASN_INTEGER) &&
+                (odd_var->type == ASN_TIMETICKS || odd_var->type == ASN_UNSIGNED ||
+                 odd_var->type == ASN_COUNTER || odd_var->type == ASN_INTEGER) &&
+                (uint32_t)*dd_var->val.integer != (uint32_t)*odd_var->val.integer)
+                discont = 1;
+            break;
+        case EXPDISCID_DATETIME:
+            if (dd_var->type == ASN_OCTET_STR && odd_var->type == ASN_OCTET_STR &&
+                (dd_var->val_len != odd_var->val_len ||
+                 (dd_var->val_len > 0 &&
+                  (!dd_var->val.string || !odd_var->val.string ||
+                   memcmp(dd_var->val.string, odd_var->val.string,
+                          dd_var->val_len) != 0))))
+                discont = 1;
+            break;
+        }
+        if (discont) {
+            snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_DELTA );
+            var->type = ASN_NULL;
+            return var;
+        }
     }
 
     if (!val_var->type || val_var->type == ASN_NULL ||
-        val_var->type == SNMP_NOSUCHOBJECT ||
-        val_var->type == SNMP_NOSUCHINSTANCE ||
-        val_var->type == SNMP_ENDOFMIBVIEW ||
+        val_var->type >= SNMP_NOSUCHOBJECT ||
         (obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE &&
          (!oval_var || !oval_var->type || oval_var->type == ASN_NULL ||
-          oval_var->type == SNMP_NOSUCHOBJECT ||
-          oval_var->type == SNMP_NOSUCHINSTANCE ||
-          oval_var->type == SNMP_ENDOFMIBVIEW))) {
+          oval_var->type >= SNMP_NOSUCHOBJECT))) {
         snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
         var->type = ASN_NULL;
         return var;
     }
 
-    /*
-     * XXX - May need to check sysUpTime discontinuities
-     *            (unless this is handled earlier....)
-     */
     switch ( obj->expObjectSampleType ) {
     case EXPSAMPLETYPE_ABSOLUTE:
-        snmp_clone_var( val_var, var );
+        if (snmp_clone_var(val_var, var) != 0) {
+            _expValue_freeVarbind(var);
+            return NULL;
+        }
         break;
     case EXPSAMPLETYPE_DELTA:
         snmp_set_var_typed_integer( var, ASN_INTEGER /* or UNSIGNED? */,
