@@ -805,6 +805,51 @@ test_main(void)
             OK(0, "setup signed negative delta trigger");
         }
 
+        /*
+         * 8. Delta-threshold falling test checks updated cmp armed flags.
+         */
+        trow = mteTrigger_createEntry("o137", "dthresh_cmp", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_THRESHOLD;
+            trig->mteTriggerValueID_len = OID_LENGTH(c32_oid);
+            memcpy(trig->mteTriggerValueID, c32_oid, sizeof(c32_oid));
+            trig->flags = MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTThStartup = 0;
+            trig->mteTThRiseValue = 1000;
+            trig->mteTThFallValue = -1000;
+            trig->mteTThDRiseValue = 8;
+            trig->mteTThDFallValue = 8;
+            if (erow) {
+                strlcpy(trig->mteTThDRiseOwner, "o137",
+                        sizeof(trig->mteTThDRiseOwner));
+                strlcpy(trig->mteTThDRiseEvent, "c_ev",
+                        sizeof(trig->mteTThDRiseEvent));
+                strlcpy(trig->mteTThDFallOwner, "o137",
+                        sizeof(trig->mteTThDFallOwner));
+                strlcpy(trig->mteTThDFallEvent, "c_ev",
+                        sizeof(trig->mteTThDFallEvent));
+            }
+            /* Run 1 initializes sample */
+            _t137_phase = 20;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            /* Run 2 delta==0 <= DFall(8) -> DFall fires (calls=1), only DRISE armed */
+            mteTrigger_run(0, trig);
+            /* Run 3 delta==+8 -> DRISE fires (calls=2), sets DFALL in cmp, DFALL fires (calls=3) */
+            _t137_phase = 21;
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 3,
+               "delta threshold falling test honors updated cmp armed flags");
+#else
+            OK(1, "delta threshold check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup delta-threshold trigger");
+        }
         if (erow)
             mteEvent_removeEntry(erow);
     }

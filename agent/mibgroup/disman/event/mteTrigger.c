@@ -1438,7 +1438,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              */
             cmp = vp1->index;   /* working copy of 'armed' flags */
             if (gt_max > 0 || (gt_max == 0 && value >= entry->mteTThDRiseValue)) {
-                if (vp1->index & MTE_ARMED_TH_DRISE ) {
+                if (cmp & MTE_ARMED_TH_DRISE ) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing rising delta threshold test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
@@ -1470,7 +1470,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             }
 
             if (gt_max < 0 || (gt_max == 0 && value <= entry->mteTThDFallValue)) {
-                if (vp1->index & MTE_ARMED_TH_DFALL ) {
+                if (cmp & MTE_ARMED_TH_DFALL ) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing falling delta threshold test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
