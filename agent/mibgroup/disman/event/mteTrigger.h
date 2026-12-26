@@ -166,6 +166,7 @@ struct mteTrigger {
      */
     unsigned int    oneshot_reg;
     unsigned int    alarm;
+    SNMPCallback   *enable_cb;
     int             in_use;
     int             deleted;
     long            sysUpTime;

@@ -154,6 +154,12 @@ static void
 _mteTrigger_freeEntry(struct mteTrigger *entry)
 {
     mteTrigger_disable(entry);
+    if (entry->enable_cb) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 entry->enable_cb, entry, 1);
+        entry->enable_cb = NULL;
+    }
     if (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
         netsnmp_iquery_close_session(&entry->session);
     else
@@ -170,6 +176,12 @@ mteTrigger_release(struct mteTrigger *entry)
         return;
 
     mteTrigger_disable(entry);
+    if (entry->enable_cb) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 entry->enable_cb, entry, 1);
+        entry->enable_cb = NULL;
+    }
     if (entry->in_use > 0)
         entry->deleted = 1;
     else

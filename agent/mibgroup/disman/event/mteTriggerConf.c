@@ -741,9 +741,12 @@ parse_mteMonitor(const char *token, const char *line)
  
         break;
     }
-    snmp_register_callback(SNMP_CALLBACK_LIBRARY, 
-                           SNMP_CALLBACK_POST_READ_CONFIG,
-                           _mteTrigger_callback_enable, entry );
+    if (!entry->enable_cb) {
+        entry->enable_cb = _mteTrigger_callback_enable;
+        snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                               SNMP_CALLBACK_POST_READ_CONFIG,
+                               _mteTrigger_callback_enable, entry);
+    }
     return;
 }
 
@@ -938,6 +941,12 @@ parse_mteTTable(const char *token, char *line)
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
 
+    if (entry->enable_cb) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 entry->enable_cb, entry, 1);
+        entry->enable_cb = NULL;
+    }
     mteTrigger_disable(entry);
     if (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
         netsnmp_iquery_close_session(&entry->session);
@@ -960,6 +969,7 @@ parse_mteTTable(const char *token, char *line)
     if (!(entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) &&
         (entry->flags & MTE_TRIGGER_FLAG_ENABLED) &&
         (entry->flags & MTE_TRIGGER_FLAG_ACTIVE)) {
+        entry->enable_cb = _mteTrigger_callback_enable;
         snmp_register_callback(SNMP_CALLBACK_LIBRARY,
                                SNMP_CALLBACK_POST_READ_CONFIG,
                                _mteTrigger_callback_enable, entry);
