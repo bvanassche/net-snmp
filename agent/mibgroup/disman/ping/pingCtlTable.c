@@ -23,6 +23,7 @@
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 
 netsnmp_feature_require(header_complex_find_entry);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
@@ -158,9 +159,15 @@ struct header_complex_index *pingCtlTableStorage = NULL;
 struct header_complex_index *pingResultsTableStorage = NULL;
 struct header_complex_index *pingProbeHistoryTableStorage = NULL;
 
+static int      pingCtl_initialized;
+
 void
 init_pingCtlTable(void)
 {
+    if (pingCtl_initialized)
+        return;
+
+    exiting = 0;
     DEBUGMSGTL(("pingCtlTable", "initializing...  "));
     /*
      * register ourselves with the agent to handle our mib tree 
@@ -181,19 +188,45 @@ init_pingCtlTable(void)
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_pingCtlTable, NULL);
 
+    pingCtl_initialized = 1;
     DEBUGMSGTL(("pingCtlTable", "done.\n"));
 }
 
 static void ping_cleanup_rowstatus_ops(void);
 static int  ping_rowstatus_destroy_pending(const oid * name, size_t name_len);
+void pingCtlTable_cleaner(struct header_complex_index *thestuff);
+int  pingResultsTable_del(struct pingCtlTable_data *thedata);
+int  pingProbeHistoryTable_del(struct pingCtlTable_data *thedata);
 
 void shutdown_pingCtlTable(void)
 {
+    exiting = 1;
     ping_cleanup_rowstatus_ops();
-    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
-                             store_pingCtlTable, NULL, 1);
-    snmpd_unregister_config_handler("pingCtlTable");
-    unregister_mib(pingCtlTable_variables_oid, pingCtlTable_variables_oid_len);
+    if (pingCtl_initialized) {
+        size_t          i;
+        size_t          base_len = (size_t) pingCtlTable_variables_oid_len;
+
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_pingCtlTable, NULL, 1);
+        snmpd_unregister_config_handler("pingCtlTable");
+        for (i = 0;
+             i < sizeof(pingCtlTable_variables) /
+                 sizeof(pingCtlTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len = pingCtlTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, pingCtlTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len, pingCtlTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        pingCtl_initialized = 0;
+    }
     pingCtlTable_cleaner(pingCtlTableStorage);
     pingCtlTableStorage = NULL;
 }
@@ -270,7 +303,8 @@ out:
 
 static void free_pingCtlTable_data(struct pingCtlTable_data *StorageDel)
 {
-    netsnmp_assert(StorageDel);
+    if (!StorageDel)
+        return;
     free(StorageDel->pingCtlOwnerIndex);
     free(StorageDel->pingCtlTestName);
     free(StorageDel->pingCtlTargetAddress);
@@ -422,12 +456,20 @@ pingCtlTable_cleaner(struct header_complex_index *thestuff)
     struct header_complex_index *hciptr, *next;
     struct pingCtlTable_data *StorageDel;
 
-    DEBUGMSGTL(("pingProbeHistoryTable", "cleanerout  "));
+    DEBUGMSGTL(("pingCtlTable", "cleanerout  "));
     for (hciptr = thestuff; hciptr; hciptr = next) {
         next = hciptr->next;
         StorageDel = header_complex_extract_entry(&pingCtlTableStorage, hciptr);
-        free_pingCtlTable_data(StorageDel);
-        DEBUGMSGTL(("pingProbeHistoryTable", "cleaner  "));
+        if (StorageDel != NULL) {
+            if (StorageDel->timer_id) {
+                snmp_alarm_unregister(StorageDel->timer_id);
+                StorageDel->timer_id = 0;
+            }
+            pingResultsTable_del(StorageDel);
+            pingProbeHistoryTable_del(StorageDel);
+            free_pingCtlTable_data(StorageDel);
+        }
+        DEBUGMSGTL(("pingCtlTable", "cleaner  "));
     }
 }
 
@@ -736,6 +778,8 @@ store_pingCtlTable(int majorID, int minorID, void *serverarg,
 
     DEBUGMSGTL(("pingCtlTable", "storing data...  "));
 
+    if (!pingCtlTableStorage)
+        return SNMPERR_SUCCESS;
 
     for (hcindex = pingCtlTableStorage; hcindex != NULL;
          hcindex = hcindex->next) {
@@ -926,15 +970,21 @@ pingProbeHistoryTable_count(struct pingCtlTable_data *thedata)
     struct header_complex_index *hciptr2 = NULL;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
     unsigned long   count = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlOwnerIndex,
-                              thedata->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlTestName,
-                              thedata->pingCtlTestNameLen);
+    if (!thedata)
+        return 0;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return 0;
+    }
 
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
@@ -943,7 +993,8 @@ pingProbeHistoryTable_count(struct pingCtlTable_data *thedata)
 
     for (hciptr2 = pingProbeHistoryTableStorage; hciptr2 != NULL;
          hciptr2 = hciptr2->next) {
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             count = count + 1;
         }
@@ -2204,14 +2255,20 @@ pingResultsTable_del(struct pingCtlTable_data *thedata)
     struct pingResultsTable_data *StorageDel = NULL;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlOwnerIndex,
-                              thedata->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlTestName,
-                              thedata->pingCtlTestNameLen);
+    if (!thedata)
+        return SNMPERR_GENERR;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
     if (newoid_len == 0)
@@ -2219,7 +2276,8 @@ pingResultsTable_del(struct pingCtlTable_data *thedata)
 
     for (hciptr2 = pingResultsTableStorage; hciptr2; hciptr2 = next) {
         next = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             StorageDel =
                 header_complex_extract_entry(&pingResultsTableStorage,
@@ -2246,14 +2304,20 @@ pingProbeHistoryTable_del(struct pingCtlTable_data *thedata)
     struct pingProbeHistoryTable_data *StorageDel = NULL;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlOwnerIndex,
-                              thedata->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlTestName,
-                              thedata->pingCtlTestNameLen);
+    if (!thedata)
+        return SNMPERR_GENERR;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
     if (newoid_len == 0)
@@ -2261,7 +2325,8 @@ pingProbeHistoryTable_del(struct pingCtlTable_data *thedata)
 
     for (hciptr2 = pingProbeHistoryTableStorage; hciptr2; hciptr2 = next) {
         next = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             StorageDel =
                 header_complex_extract_entry(&pingProbeHistoryTableStorage,

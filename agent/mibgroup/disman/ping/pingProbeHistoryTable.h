@@ -20,6 +20,7 @@ config_require(header_complex);
  * function declarations 
  */
 void            init_pingProbeHistoryTable(void);
+void            shutdown_pingProbeHistoryTable(void);
 FindVarMethod   var_pingProbeHistoryTable;
 void            parse_pingProbeHistoryTable(const char *, char *);
 SNMPCallback    store_pingProbeHistoryTable;

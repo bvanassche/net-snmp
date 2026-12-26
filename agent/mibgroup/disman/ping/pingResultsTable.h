@@ -21,6 +21,7 @@ config_require(header_complex);
  * function declarations 
  */
 void            init_pingResultsTable(void);
+void            shutdown_pingResultsTable(void);
 FindVarMethod   var_pingResultsTable;
 void            parse_pingResultsTable(const char *, char *);
 SNMPCallback    store_pingResultsTable;

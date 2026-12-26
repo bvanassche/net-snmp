@@ -33,7 +33,10 @@
 
 #include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
+#include <net-snmp/net-snmp-features.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
@@ -61,27 +64,43 @@ struct variable2 pingProbeHistoryTable_variables[] = {
 };
 
 
+static int      pingProbeHistory_initialized;
+
 int
 pingProbeHistoryTable_inadd(struct pingProbeHistoryTable_data *thedata);
 
-#if 0
+static void
+free_pingProbeHistoryTable_data(struct pingProbeHistoryTable_data *StorageDel)
+{
+    if (!StorageDel)
+        return;
+    SNMP_FREE(StorageDel->pingCtlOwnerIndex);
+    SNMP_FREE(StorageDel->pingCtlTestName);
+    SNMP_FREE(StorageDel->pingProbeHistoryTime);
+    free(StorageDel);
+}
+
 void
 pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff)
 {
     struct header_complex_index *hciptr, *nhciptr;
+    struct pingProbeHistoryTable_data *StorageDel;
 
     DEBUGMSGTL(("pingProbeHistoryTable", "cleanerout  "));
     for (hciptr = thestuff; hciptr; hciptr = nhciptr) {
         nhciptr = hciptr->next;
-        header_complex_extract_entry(&pingProbeHistoryTableStorage, hciptr);
+        StorageDel = header_complex_extract_entry(&pingProbeHistoryTableStorage,
+                                                  hciptr);
+        free_pingProbeHistoryTable_data(StorageDel);
         DEBUGMSGTL(("pingProbeHistoryTable", "cleaner  "));
     }
 }
-#endif
 
 void
 init_pingProbeHistoryTable(void)
 {
+    if (pingProbeHistory_initialized)
+        return;
 
     DEBUGMSGTL(("pingProbeHistoryTable", "initializing...  "));
 
@@ -105,7 +124,43 @@ init_pingProbeHistoryTable(void)
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_pingProbeHistoryTable, NULL);
 
+    pingProbeHistory_initialized = 1;
     DEBUGMSGTL(("pingProbeHistoryTable", "done.\n"));
+}
+
+void
+shutdown_pingProbeHistoryTable(void)
+{
+    if (pingProbeHistory_initialized) {
+        size_t          i;
+        size_t          base_len =
+            OID_LENGTH(pingProbeHistoryTable_variables_oid);
+
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_pingProbeHistoryTable, NULL, 1);
+        snmpd_unregister_config_handler("pingProbeHistoryTable");
+        for (i = 0;
+             i < sizeof(pingProbeHistoryTable_variables) /
+                 sizeof(pingProbeHistoryTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len =
+                pingProbeHistoryTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, pingProbeHistoryTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len,
+                       pingProbeHistoryTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        pingProbeHistory_initialized = 0;
+    }
+    pingProbeHistoryTable_cleaner(pingProbeHistoryTableStorage);
+    pingProbeHistoryTableStorage = NULL;
 }
 
 /*
@@ -200,6 +255,8 @@ store_pingProbeHistoryTable(int majorID, int minorID, void *serverarg,
 
     DEBUGMSGTL(("pingProbeHistoryTable", "storing data...  "));
 
+    if (!pingProbeHistoryTableStorage)
+        return SNMPERR_SUCCESS;
 
     for (hcindex = pingProbeHistoryTableStorage; hcindex != NULL;
          hcindex = hcindex->next) {
