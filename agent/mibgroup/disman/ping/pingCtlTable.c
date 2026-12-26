@@ -325,6 +325,8 @@ pingCtlTable_add(struct pingCtlTable_data *thedata)
 {
     netsnmp_variable_list *vars = NULL;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
 
     DEBUGMSGTL(("pingCtlTable", "adding data...  "));
     /*
@@ -342,9 +344,8 @@ pingCtlTable_add(struct pingCtlTable_data *thedata)
         snmp_free_varbind(vars);
         return SNMPERR_GENERR;
     }
-    if (header_complex_add_data(&pingCtlTableStorage, vars, thedata) == NULL) {
+    if (header_complex_add_data(&pingCtlTableStorage, vars, thedata) == NULL)
         return SNMPERR_GENERR;
-    }
 
     DEBUGMSGTL(("pingCtlTable", "registered an entry\n"));
 
@@ -357,20 +358,20 @@ pingResultsTable_add(struct pingCtlTable_data *thedata)
     netsnmp_variable_list *vars_list = NULL;
     struct pingResultsTable_data *p;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
+
     p = thedata->pingResults;
-    if (thedata->pingResults != NULL) {
-
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  p->pingCtlOwnerIndex,
-                                  p->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  p->pingCtlTestName, p->pingCtlTestNameLen);
-
-        /*
-         * XXX: fill in default row values here into StorageNew 
-         * 
-         */
-
+    if (p != NULL) {
+        if (snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      p->pingCtlOwnerIndex,
+                                      p->pingCtlOwnerIndexLen) == NULL ||
+            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      p->pingCtlTestName,
+                                      p->pingCtlTestNameLen) == NULL) {
+            snmp_free_varbind(vars_list);
+            return SNMPERR_GENERR;
+        }
 
         DEBUGMSGTL(("pingResultsTable", "adding data...  "));
         /*
@@ -378,10 +379,11 @@ pingResultsTable_add(struct pingCtlTable_data *thedata)
          * used by header_complex to index the data 
          */
 
-        header_complex_add_data(&pingResultsTableStorage, vars_list, p);
+        if (header_complex_add_data(&pingResultsTableStorage, vars_list,
+                                    p) == NULL)
+            return SNMPERR_GENERR;
 
         DEBUGMSGTL(("pingResultsTable", "out finished\n"));
-
     }
 
     return SNMPERR_SUCCESS;
@@ -391,25 +393,21 @@ pingResultsTable_add(struct pingCtlTable_data *thedata)
 int
 pingProbeHistoryTable_add(struct pingProbeHistoryTable_data *thedata)
 {
-    netsnmp_variable_list *vars_list;
+    netsnmp_variable_list *vars_list = NULL;
 
-    vars_list = NULL;
     if (thedata != NULL) {
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  thedata->pingCtlOwnerIndex,
-                                  thedata->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  thedata->pingCtlTestName,
-                                  thedata->pingCtlTestNameLen);
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
-                                  &thedata->pingProbeHistoryIndex,
-                                  sizeof(thedata->pingProbeHistoryIndex));
-
-        /*
-         * XXX: fill in default row values here into StorageNew 
-         * 
-         */
-
+        if (snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      thedata->pingCtlOwnerIndex,
+                                      thedata->pingCtlOwnerIndexLen) == NULL ||
+            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      thedata->pingCtlTestName,
+                                      thedata->pingCtlTestNameLen) == NULL ||
+            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                      &thedata->pingProbeHistoryIndex,
+                                      sizeof(thedata->pingProbeHistoryIndex)) == NULL) {
+            snmp_free_varbind(vars_list);
+            return SNMPERR_GENERR;
+        }
 
         DEBUGMSGTL(("pingProbeHistoryTable", "adding data...  "));
         /*
@@ -418,7 +416,7 @@ pingProbeHistoryTable_add(struct pingProbeHistoryTable_data *thedata)
          */
 
         if (header_complex_add_data(&pingProbeHistoryTableStorage, vars_list,
-                                thedata) == NULL) {
+                                    thedata) == NULL) {
             DEBUGMSGTL(("pingProbeHistoryTable", "failed\n"));
             return SNMP_ERR_INCONSISTENTNAME;
         }
@@ -434,18 +432,26 @@ pingProbeHistoryTable_addall(struct pingCtlTable_data *thedata)
     netsnmp_variable_list *vars_list;
     struct pingProbeHistoryTable_data *p;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
+
     for (p = thedata->pingProbeHis; p; p = p->next) {
         vars_list = NULL;
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  p->pingCtlOwnerIndex,
-                                  p->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
-                                  p->pingCtlTestName,
-                                  p->pingCtlTestNameLen);
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
-                                  &p->pingProbeHistoryIndex,
-                                  sizeof(p->pingProbeHistoryIndex));
-        header_complex_add_data(&pingProbeHistoryTableStorage, vars_list, p);
+        if (snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      p->pingCtlOwnerIndex,
+                                      p->pingCtlOwnerIndexLen) == NULL ||
+            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                      p->pingCtlTestName,
+                                      p->pingCtlTestNameLen) == NULL ||
+            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                      &p->pingProbeHistoryIndex,
+                                      sizeof(p->pingProbeHistoryIndex)) == NULL) {
+            snmp_free_varbind(vars_list);
+            return SNMPERR_GENERR;
+        }
+        if (header_complex_add_data(&pingProbeHistoryTableStorage, vars_list,
+                                    p) == NULL)
+            return SNMPERR_GENERR;
     }
 
     return SNMPERR_SUCCESS;
@@ -2331,12 +2337,18 @@ modify_ResultsOper(struct pingCtlTable_data *thedata, long val)
     netsnmp_variable_list *vars = NULL;
     struct pingResultsTable_data *StorageTmp = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlOwnerIndex,
-                              thedata->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlTestName,
-                              thedata->pingCtlTestNameLen);
+    if (!thedata)
+        return SNMP_ERR_NOSUCHNAME;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_GENERR;
+    }
 
     StorageTmp = header_complex_get(pingResultsTableStorage, vars);
     snmp_free_varbind(vars);

@@ -24,6 +24,9 @@ return 0;
 
 struct pingCtlTable_data *create_pingCtlTable_data(void);
 int pingCtlTable_add(struct pingCtlTable_data *thedata);
+int pingResultsTable_add(struct pingCtlTable_data *thedata);
+int pingProbeHistoryTable_add(struct pingProbeHistoryTable_data *thedata);
+int pingProbeHistoryTable_addall(struct pingCtlTable_data *thedata);
 int pingResultsTable_del(struct pingCtlTable_data *thedata);
 int pingProbeHistoryTable_del(struct pingCtlTable_data *thedata);
 unsigned long pingProbeHistoryTable_count(struct pingCtlTable_data *thedata);
@@ -149,6 +152,76 @@ test_main(void)
         parse_pingProbeHistoryTable("pingProbeHistoryTable", h_ttime);
         OK(pingProbeHistoryTableStorage == NULL,
            "parse_pingProbeHistoryTable rejects malformed/truncated lines without leaks");
+
+        /* Oversized index tests exercise header_complex_add_data failures */
+        {
+            char long_owner[131];
+            char r_big[260];
+            char h_big[260];
+            struct pingCtlTable_data *bad_ctl;
+            struct pingResultsTable_data *bad_res;
+            struct pingProbeHistoryTable_data *bad_his;
+
+            memset(long_owner, 'x', 130);
+            long_owner[130] = '\0';
+            snprintf(r_big, sizeof(r_big),
+                     "\"%s\" \"n\" 1 1 \"127.0.0.1\" 1 2 3 4 5 6 \"\"",
+                     long_owner);
+            parse_pingResultsTable("pingResultsTable", r_big);
+            snprintf(h_big, sizeof(h_big), "\"%s\" \"n\" 1 5 1 0 \"\"",
+                     long_owner);
+            parse_pingProbeHistoryTable("pingProbeHistoryTable", h_big);
+            OK(pingResultsTableStorage == NULL &&
+               pingProbeHistoryTableStorage == NULL,
+               "parse_ping{Results,ProbeHistory}Table handle add_data failure cleanly");
+
+            bad_ctl = create_pingCtlTable_data();
+            bad_res = SNMP_MALLOC_STRUCT(pingResultsTable_data);
+            bad_his = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
+            if (bad_ctl && bad_res && bad_his) {
+                bad_ctl->pingCtlOwnerIndex = strdup(long_owner);
+                bad_ctl->pingCtlOwnerIndexLen = 130;
+                bad_ctl->pingCtlTestName = strdup("op");
+                bad_ctl->pingCtlTestNameLen = 2;
+
+                bad_res->pingCtlOwnerIndex = strdup(long_owner);
+                bad_res->pingCtlOwnerIndexLen = 130;
+                bad_res->pingCtlTestName = strdup("op");
+                bad_res->pingCtlTestNameLen = 2;
+                bad_ctl->pingResults = bad_res;
+
+                bad_his->pingCtlOwnerIndex = strdup(long_owner);
+                bad_his->pingCtlOwnerIndexLen = 130;
+                bad_his->pingCtlTestName = strdup("op");
+                bad_his->pingCtlTestNameLen = 2;
+                bad_his->pingProbeHistoryIndex = 1;
+                bad_ctl->pingProbeHis = bad_his;
+
+                OK(pingCtlTable_add(bad_ctl) == SNMPERR_GENERR &&
+                   pingResultsTable_add(bad_ctl) == SNMPERR_GENERR &&
+                   pingProbeHistoryTable_add(bad_his) == SNMP_ERR_INCONSISTENTNAME &&
+                   pingProbeHistoryTable_addall(bad_ctl) == SNMPERR_GENERR,
+                   "ping*_add/addall handle header_complex_add_data failure without double-free");
+
+                free(bad_his->pingCtlOwnerIndex);
+                free(bad_his->pingCtlTestName);
+                free(bad_res->pingCtlOwnerIndex);
+                free(bad_res->pingCtlTestName);
+                free(bad_ctl->pingCtlOwnerIndex);
+                free(bad_ctl->pingCtlTestName);
+                free(bad_ctl->pingCtlTargetAddress);
+                free(bad_ctl->pingCtlDataFill);
+                free(bad_ctl->pingCtlTrapGeneration);
+                free(bad_ctl->pingCtlType);
+                free(bad_ctl->pingCtlDescr);
+                free(bad_ctl->pingCtlSourceAddress);
+            } else {
+                OK(0, "allocate ping structs for header_complex_add_data test");
+            }
+            free(bad_his);
+            free(bad_res);
+            free(bad_ctl);
+        }
     }
 
     /* Prefix bounds in _del/_count and double-init/shutdown/empty store */

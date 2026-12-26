@@ -365,13 +365,23 @@ store_pingProbeHistoryTable(int majorID, int minorID, void *serverarg,
 int
 pingProbeHistoryTable_inadd(struct pingProbeHistoryTable_data *thedata)
 {
-    netsnmp_variable_list *vars_list;
-    vars_list = NULL;
+    netsnmp_variable_list *vars_list = NULL;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
 
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->pingCtlOwnerIndex, thedata->pingCtlOwnerIndexLen);  /* pingCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->pingCtlTestName, thedata->pingCtlTestNameLen);      /* pingCtlTestName */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->pingProbeHistoryIndex, sizeof(thedata->pingProbeHistoryIndex));     /* pingProbeHistoryIndex */
+    if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->pingProbeHistoryIndex,
+                                   sizeof(thedata->pingProbeHistoryIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
+    }
 
     /*
      * XXX: fill in default row values here into StorageNew 
@@ -385,8 +395,9 @@ pingProbeHistoryTable_inadd(struct pingProbeHistoryTable_data *thedata)
      * used by header_complex to index the data 
      */
 
-    header_complex_add_data(&pingProbeHistoryTableStorage, vars_list,
-                            thedata);
+    if (header_complex_add_data(&pingProbeHistoryTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMPERR_GENERR;
     DEBUGMSGTL(("pingProbeHistoryTable", "registered an entry\n"));
 
 
