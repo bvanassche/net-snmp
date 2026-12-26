@@ -33,12 +33,43 @@ unsigned long pingProbeHistoryTable_count(struct pingCtlTable_data *thedata);
 void pingCtlTable_cleaner(struct header_complex_index *thestuff);
 void pingResultsTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff);
+void pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata);
+void init_resultsTable(struct pingCtlTable_data *item);
 
 static void
 _t140_dummy_alarm(unsigned int clientreg, void *clientarg)
 {
     (void)clientreg;
     (void)clientarg;
+}
+
+static struct pingProbeHistoryTable_data *
+_t140_make_hist(const char *owner, const char *name, unsigned long idx,
+                time_t tp)
+{
+    struct pingProbeHistoryTable_data *h =
+        SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
+
+    if (!h)
+        return NULL;
+    h->pingCtlOwnerIndex = strdup(owner);
+    h->pingCtlOwnerIndexLen = strlen(owner);
+    h->pingCtlTestName = strdup(name);
+    h->pingCtlTestNameLen = strlen(name);
+    h->pingProbeHistoryIndex = idx;
+    h->pingProbeHistoryTime_time = tp;
+    h->pingProbeHistoryTime = (u_char *)strdup("");
+    h->pingProbeHistoryTimeLen = 0;
+    if (!h->pingCtlOwnerIndex || !h->pingCtlTestName ||
+        !h->pingProbeHistoryTime ||
+        pingProbeHistoryTable_add(h) != SNMPERR_SUCCESS) {
+        free(h->pingCtlOwnerIndex);
+        free(h->pingCtlTestName);
+        free(h->pingProbeHistoryTime);
+        free(h);
+        return NULL;
+    }
+    return h;
 }
 
 static size_t
@@ -329,6 +360,45 @@ test_main(void)
             OK(reg_ok && unreg_ok,
                "shutdown_ping*Table unregisters all variable2 column OIDs");
         }
+    }
+
+    /* History delLast post-2038/unrelated safety and list unlinking */
+    {
+        struct pingCtlTable_data *ctl1, *ctl2;
+        struct pingProbeHistoryTable_data *h_other, *h_head, *h_mid, *h_tail;
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        ctl1 = _t140_make_ctl("o140", "other");
+        ctl2 = _t140_make_ctl("o140", "target");
+        h_other = _t140_make_hist("o140", "other", 1, (time_t)100);
+        pingProbeHistoryTable_delLast(ctl2);
+        OK(ctl1 && ctl2 && h_other &&
+           pingProbeHistoryTable_count(ctl1) == 1 &&
+           pingProbeHistoryTable_count(ctl2) == 0,
+           "pingProbeHistoryTable_delLast does not evict unrelated test when empty");
+
+        h_head = _t140_make_hist("o140", "target", 1, (time_t)2600000000LL);
+        h_mid = _t140_make_hist("o140", "target", 2, (time_t)2500000000LL);
+        h_tail = _t140_make_hist("o140", "target", 3, (time_t)2700000000LL);
+        if (ctl2 && h_head && h_mid && h_tail) {
+            h_head->next = h_mid;
+            h_mid->next = h_tail;
+            h_tail->next = NULL;
+            ctl2->pingProbeHis = h_head;
+        }
+        pingProbeHistoryTable_delLast(ctl2);
+        OK(ctl2 && pingProbeHistoryTable_count(ctl2) == 2 &&
+           pingProbeHistoryTable_count(ctl1) == 1 &&
+           ctl2->pingProbeHis == h_head &&
+           h_head->next == h_tail,
+           "delLast handles post-2038 timestamps and unlinks middle pingProbeHis node");
+
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
     }
 
             /* ST_VOLATILE skip and ST_PERMANENT round-trip across all 3 ping tables */

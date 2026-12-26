@@ -1110,61 +1110,72 @@ pingProbeHistoryTable_count(struct pingCtlTable_data *thedata)
 }
 
 
-void
-pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata)
+static int
+_ping_del_last_history(struct pingCtlTable_data *thedata)
 {
     struct header_complex_index *hciptr2 = NULL;
     struct header_complex_index *hcilast = NULL;
     struct pingProbeHistoryTable_data *StorageTmp, *StorageDel;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
-    time_t          last_time = 2147483647;
-    time_t          tp;
+    size_t          newoid_len = 0;
+    time_t          last_time = 0;
+    unsigned long   last_index = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlOwnerIndex,
-                              thedata->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              thedata->pingCtlTestName,
-                              thedata->pingCtlTestNameLen);
+    if (!thedata)
+        return 0;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlOwnerIndex,
+                                   thedata->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   thedata->pingCtlTestName,
+                                   thedata->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return 0;
+    }
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
     if (newoid_len == 0)
-        return;
+        return 0;
 
-    for (hcilast = hciptr2 = pingProbeHistoryTableStorage; hciptr2 != NULL;
+    for (hciptr2 = pingProbeHistoryTableStorage; hciptr2 != NULL;
          hciptr2 = hciptr2->next) {
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
-
-            StorageTmp =
-                header_complex_get_from_oid(pingProbeHistoryTableStorage,
-                                            hciptr2->name,
-                                            hciptr2->namelen);
-            tp = StorageTmp->pingProbeHistoryTime_time;
-
-            if (last_time > tp) {
-                last_time = tp;
+            StorageTmp = (struct pingProbeHistoryTable_data *) hciptr2->data;
+            if (!StorageTmp)
+                continue;
+            if (hcilast == NULL ||
+                StorageTmp->pingProbeHistoryTime_time < last_time ||
+                (StorageTmp->pingProbeHistoryTime_time == last_time &&
+                 StorageTmp->pingProbeHistoryIndex < last_index)) {
+                last_time = StorageTmp->pingProbeHistoryTime_time;
+                last_index = StorageTmp->pingProbeHistoryIndex;
                 hcilast = hciptr2;
             }
-
         }
     }
+    if (!hcilast)
+        return 0;
+
     StorageDel =
         header_complex_extract_entry(&pingProbeHistoryTableStorage, hcilast);
-    for (hciptr2 = pingCtlTableStorage; hciptr2; hciptr2 = hciptr2->next) {
-        struct pingCtlTable_data *tmp;
-
-        tmp = hciptr2->data;
-        if (tmp->pingProbeHis == StorageDel) {
-            tmp->pingProbeHis = tmp->pingProbeHis->next;
-            DEBUGMSGTL(("pingProbeHistoryTable",
-                        "deleting the last one succeeded!\n"));
-            break;
-    	}
-    }
     if (StorageDel) {
+        for (hciptr2 = pingCtlTableStorage; hciptr2; hciptr2 = hciptr2->next) {
+            struct pingCtlTable_data *tmp = hciptr2->data;
+            struct pingProbeHistoryTable_data **pp;
+
+            if (!tmp)
+                continue;
+            for (pp = &tmp->pingProbeHis; *pp != NULL; pp = &(*pp)->next) {
+                if (*pp == StorageDel) {
+                    *pp = StorageDel->next;
+                    break;
+                }
+            }
+        }
         free(StorageDel->pingProbeHistoryTime);
         free(StorageDel->pingCtlTestName);
         free(StorageDel->pingCtlOwnerIndex);
@@ -1172,6 +1183,122 @@ pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata)
     }
     DEBUGMSGTL(("pingProbeHistoryTable",
                 "delete the last one success!\n"));
+    return StorageDel != NULL;
+}
+
+void
+pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata)
+{
+    _ping_del_last_history(thedata);
+}
+
+static unsigned long
+_ping_next_history_index(struct pingCtlTable_data *item)
+{
+    unsigned long   idx;
+    netsnmp_variable_list *vars = NULL;
+
+    if (item->pingProbeHistoryMaxIndex >= 0xffffffffUL)
+        item->pingProbeHistoryMaxIndex = 0;
+    idx = ++(item->pingProbeHistoryMaxIndex);
+
+    if (snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                  item->pingCtlOwnerIndex,
+                                  item->pingCtlOwnerIndexLen) &&
+        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                  item->pingCtlTestName,
+                                  item->pingCtlTestNameLen) &&
+        snmp_varlist_add_variable(&vars, NULL, 0, ASN_UNSIGNED,
+                                  &idx, sizeof(idx))) {
+        struct pingProbeHistoryTable_data *dup =
+            header_complex_get(pingProbeHistoryTableStorage, vars);
+
+        if (dup) {
+            struct header_complex_index *hci =
+                header_complex_find_entry(pingProbeHistoryTableStorage, dup);
+
+            if (hci) {
+                dup = header_complex_extract_entry(
+                    &pingProbeHistoryTableStorage, hci);
+                if (dup) {
+                    free(dup->pingProbeHistoryTime);
+                    free(dup->pingCtlTestName);
+                    free(dup->pingCtlOwnerIndex);
+                    free(dup);
+                }
+            }
+        }
+    }
+    snmp_free_varbind(vars);
+    return idx;
+}
+
+static struct pingProbeHistoryTable_data *
+_ping_record_history_row(struct pingCtlTable_data *item,
+                         unsigned long response, long status, long last_rc,
+                         time_t timep)
+{
+    struct pingProbeHistoryTable_data *temp;
+    u_char         *dt;
+
+    if (!item || item->pingCtlMaxRows == 0)
+        return NULL;
+
+    temp = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
+    if (!temp)
+        return NULL;
+
+    temp->pingCtlOwnerIndex = malloc(item->pingCtlOwnerIndexLen + 1);
+    temp->pingCtlTestName = malloc(item->pingCtlTestNameLen + 1);
+    if (!temp->pingCtlOwnerIndex || !temp->pingCtlTestName)
+        goto fail;
+
+    if (item->pingCtlOwnerIndexLen > 0 && item->pingCtlOwnerIndex)
+        memcpy(temp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
+               item->pingCtlOwnerIndexLen);
+    temp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
+    temp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
+
+    if (item->pingCtlTestNameLen > 0 && item->pingCtlTestName)
+        memcpy(temp->pingCtlTestName, item->pingCtlTestName,
+               item->pingCtlTestNameLen);
+    temp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
+    temp->pingCtlTestNameLen = item->pingCtlTestNameLen;
+
+    temp->pingProbeHistoryResponse = response;
+    temp->pingProbeHistoryStatus = status;
+    temp->pingProbeHistoryLastRC = last_rc;
+    temp->pingProbeHistoryTime_time = timep;
+
+    dt = date_n_time(&timep, &temp->pingProbeHistoryTimeLen);
+    temp->pingProbeHistoryTime =
+        dt ? netsnmp_memdup(dt, temp->pingProbeHistoryTimeLen ?
+                            temp->pingProbeHistoryTimeLen : 11) : NULL;
+    if (!temp->pingProbeHistoryTime) {
+        temp->pingProbeHistoryTimeLen = 0;
+        goto fail;
+    }
+
+    while (pingProbeHistoryTable_count(item) >= item->pingCtlMaxRows) {
+        if (!_ping_del_last_history(item))
+            break;
+    }
+
+    temp->pingProbeHistoryIndex = _ping_next_history_index(item);
+
+    if (pingProbeHistoryTable_add(temp) != SNMPERR_SUCCESS) {
+        DEBUGMSGTL(("pingProbeHistoryTable", "failed to add a row\n"));
+        goto fail;
+    }
+
+    return temp;
+
+fail:
+    free(temp->pingCtlOwnerIndex);
+    free(temp->pingCtlTestName);
+    free(temp->pingProbeHistoryTime);
+    free(temp);
+    return NULL;
 }
 
 
@@ -2454,6 +2581,7 @@ pingProbeHistoryTable_del(struct pingCtlTable_data *thedata)
 
         }
     }
+    thedata->pingProbeHis = NULL;
     return SNMPERR_SUCCESS;
 }
 
