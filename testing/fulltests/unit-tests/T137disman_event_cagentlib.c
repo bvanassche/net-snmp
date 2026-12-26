@@ -71,12 +71,15 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
         oid *req_oid = pdu->variables->name;
         size_t req_len = pdu->variables->name_length;
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         if (pdu->command == SNMP_MSG_SET) {
             _t137_set_calls++;
             val = 1;
             snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                   &val, sizeof(val));
-        } else if (pdu->command == SNMP_MSG_GETNEXT) {
+        } else
+#endif
+        if (pdu->command == SNMP_MSG_GETNEXT) {
             if (req_len == OID_LENGTH(base_oid) &&
                 snmp_oid_compare(req_oid, req_len, base_oid,
                                  OID_LENGTH(base_oid)) == 0) {
@@ -943,6 +946,50 @@ test_main(void)
         }
         if (erow)
             mteEvent_removeEntry(erow);
+    }
+
+    /*
+     * 10. mteEvent_fire rejects disabled/inactive events and skips query_get
+     *     when notification has no payload objects.
+     */
+    {
+        netsnmp_tdata_row *erow;
+        struct mteEvent *ev;
+
+        erow = mteEvent_createEntry("o137", "disabled_ev", 1);
+        if (erow && erow->data) {
+            static const oid trap_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 1 };
+
+            ev = (struct mteEvent *)erow->data;
+            ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+            ev->mteNotification_len = OID_LENGTH(trap_oid);
+            memcpy(ev->mteNotification, trap_oid, sizeof(trap_oid));
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            {
+                static const oid set_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 99, 0 };
+
+                ev->mteEventActions |= MTE_EVENT_SET;
+                ev->mteSetOID_len = OID_LENGTH(set_oid);
+                memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+                ev->mteSetValue = 1;
+            }
+#endif
+            ev->flags |= MTE_EVENT_FLAG_VALID; /* missing ENABLED/ACTIVE */
+            _t137_set_calls = 0;
+            OK(mteEvent_fire("o137", "disabled_ev", NULL, NULL, 0) == -1 &&
+               _t137_set_calls == 0,
+               "mteEvent_fire refuses disabled/inactive events");
+
+            ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE;
+            ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+            _t137_set_calls = 0;
+            OK(mteEvent_fire("o137", "disabled_ev", NULL, NULL, 0) == 1 &&
+               _t137_set_calls == 0,
+               "mteEvent_fire fires empty-payload notification without query_get");
+            mteEvent_removeEntry(erow);
+        } else {
+            OK(0, "setup mteEvent_fire disabled/empty test");
+        }
     }
 
     if (cli) {

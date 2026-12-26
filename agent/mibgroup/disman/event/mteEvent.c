@@ -292,7 +292,10 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
                 netsnmp_tdata_row_entry(
                     netsnmp_tdata_row_get_byidx( event_table_data, &owner_var ));
     if (!entry || entry->deleted ||
-        (entry->flags & MTE_EVENT_FLAG_NO_OWNER)) {
+        (entry->flags & MTE_EVENT_FLAG_NO_OWNER) ||
+        !(entry->flags & MTE_EVENT_FLAG_ENABLED) ||
+        !(entry->flags & MTE_EVENT_FLAG_ACTIVE) ||
+        !(entry->flags & MTE_EVENT_FLAG_VALID)) {
         DEBUGMSGTL(("disman:event:fire", "No matching event\n"));
         return -1;
     }
@@ -487,10 +490,12 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
         snmp_free_varbind(var);
         return -1;
     }
-    netsnmp_query_get( v2, s );
-    if (entry->deleted || (trigger && trigger->deleted)) {
-        snmp_free_varbind(var);
-        return 0;
+    if (v2) {
+        netsnmp_query_get(v2, s);
+        if (entry->deleted || (trigger && trigger->deleted)) {
+            snmp_free_varbind(var);
+            return 0;
+        }
     }
 
     /*
