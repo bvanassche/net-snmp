@@ -11,6 +11,8 @@
 #include "utilities/iquery.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
 
 netsnmp_feature_child_of(sched_nextrowtime, netsnmp_unused);
 

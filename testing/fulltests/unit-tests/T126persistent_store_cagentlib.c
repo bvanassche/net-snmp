@@ -2480,8 +2480,10 @@ run_t126(void)
                 netsnmp_tdata_remove_and_delete_row(schedule_table, crow);
             free(se);
         }
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(schedule_table);
         schedule_table = NULL;
+#endif
     }
 #endif
 

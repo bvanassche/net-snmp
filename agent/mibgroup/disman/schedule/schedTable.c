@@ -17,6 +17,8 @@
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(tdata_unregister);
+netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_require(date_n_time);
 netsnmp_feature_require(check_vb_uint);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -26,6 +28,7 @@ netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
+static netsnmp_handler_registration    *sched_reg;
 static netsnmp_table_registration_info *table_info;
 
 /** Initializes the schedTable module */
@@ -41,6 +44,8 @@ init_schedTable(void)
      * Ensure the schedule table container is available...
      */
     init_schedule_container();
+    if (!schedule_table || sched_reg)
+        return;
 
     /*
      * ... then set up the MIB interface.
@@ -50,8 +55,14 @@ init_schedTable(void)
                                             schedTable_oid,
                                             schedTable_oid_len,
                                             HANDLER_CAN_RWRITE);
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR,  /* index: schedOwner */
                                      ASN_OCTET_STR,  /* index: schedName  */
@@ -59,15 +70,37 @@ init_schedTable(void)
     table_info->min_column = COLUMN_SCHEDDESCR;
     table_info->max_column = COLUMN_SCHEDTRIGGERS;
 
-    netsnmp_tdata_register(reg, schedule_table, table_info);
+    if (netsnmp_tdata_register(reg, schedule_table, table_info) !=
+        SNMPERR_SUCCESS) {
+        netsnmp_table_registration_info_free(table_info);
+        table_info = NULL;
+        return;
+    }
+    sched_reg = reg;
 }
 
 void
 shutdown_schedTable(void)
 {
+    netsnmp_tdata_row *row;
+
+    if (schedule_table) {
+        while ((row = netsnmp_tdata_row_first(schedule_table)) != NULL)
+            schedTable_removeEntry(row);
+    }
+    if (sched_reg) {
+        netsnmp_tdata_unregister(sched_reg);
+        sched_reg = NULL;
+        if (schedule_table)
+            schedule_table->container = NULL;
+    }
+    if (schedule_table) {
+        netsnmp_tdata_delete_table(schedule_table);
+        schedule_table = NULL;
+    }
     if (table_info) {
-	netsnmp_table_registration_info_free(table_info);
-	table_info = NULL;
+        netsnmp_table_registration_info_free(table_info);
+        table_info = NULL;
     }
 }
 

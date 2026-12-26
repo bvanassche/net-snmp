@@ -13,9 +13,13 @@
 #include "utilities/iquery.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 netsnmp_feature_require(string_time_to_secs);
+netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
 
 static int schedEntries;
+static int _schedConf_init;
 
 /** Initializes the schedConf module */
 void
@@ -23,6 +27,9 @@ init_schedConf(void)
 {
     DEBUGMSGTL(("disman:schedule:init", "Initializing config module\n"));
     init_schedule_container();
+    if (_schedConf_init)
+        return;
+    _schedConf_init = 1;
 
     /*
      * Register public configuration directives
@@ -41,6 +48,22 @@ init_schedConf(void)
     snmpd_register_config_handler("_schedTable", parse_schedTable, NULL, NULL);
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                                      store_schedTable, NULL);
+    schedEntries = 0;
+}
+
+/** Shuts down the schedConf module */
+void
+shutdown_schedConf(void)
+{
+    if (!_schedConf_init)
+        return;
+    _schedConf_init = 0;
+    snmpd_unregister_config_handler("repeat");
+    snmpd_unregister_config_handler("cron");
+    snmpd_unregister_config_handler("at");
+    snmpd_unregister_config_handler("_schedTable");
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
+                             store_schedTable, NULL, 1);
     schedEntries = 0;
 }
 
@@ -398,6 +421,8 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
 
     DEBUGMSGTL(( "disman:schedule:conf", "Storing schedTable:\n"));
+    if (!schedule_table)
+        return SNMPERR_SUCCESS;
 
     for (row = netsnmp_tdata_row_first( schedule_table );
          row;
