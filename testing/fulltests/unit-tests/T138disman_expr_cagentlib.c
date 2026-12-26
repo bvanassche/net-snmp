@@ -606,6 +606,112 @@ test_main(void)
             }
         }
 
+        {
+            struct expExpression *exp_dc;
+            struct expObject *obj_dc;
+            static const oid val1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+            oid sfx1 = 1;
+            struct counter64 c64_old = { 0, 0xfffffffeUL };
+            struct counter64 c64_new = { 1, 3 };
+            u_long c32_old = 0xfffffffeUL, c32_new = 3;
+
+            exp_dc = expExpression_createEntry("o138", "delta_calc", 0);
+            obj_dc = expObject_createEntry("o138", "delta_calc", 1, 0);
+            if (exp_dc && obj_dc) {
+                strlcpy(exp_dc->expExpression, "$1",
+                        sizeof(exp_dc->expExpression));
+                exp_dc->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                exp_dc->expValueType = EXPVALTYPE_COUNTER;
+                memcpy(obj_dc->expObjectID, pfx_oid, sizeof(pfx_oid));
+                obj_dc->expObjectID_len = OID_LENGTH(pfx_oid);
+                obj_dc->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+                obj_dc->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                 EXP_OBJ_FLAG_OWILD;
+
+                snmp_varlist_add_variable(&obj_dc->vars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_COUNTER,
+                                          &c32_new, sizeof(c32_new));
+                snmp_varlist_add_variable(&obj_dc->old_vars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_COUNTER,
+                                          &c32_old, sizeof(c32_old));
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 5,
+                   "_expValue_evalParam computes modulo-2^32 Counter32 delta");
+                snmp_free_varbind(res);
+
+                snmp_free_varbind(obj_dc->vars);
+                snmp_free_varbind(obj_dc->old_vars);
+                obj_dc->vars = NULL;
+                obj_dc->old_vars = NULL;
+                exp_dc->expValueType = EXPVALTYPE_COUNTER64;
+                snmp_varlist_add_variable(&obj_dc->vars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_COUNTER64,
+                                          &c64_new, sizeof(c64_new));
+                snmp_varlist_add_variable(&obj_dc->old_vars, val1_oid,
+                                          OID_LENGTH(val1_oid), ASN_COUNTER64,
+                                          &c64_old, sizeof(c64_old));
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->type == ASN_COUNTER64 &&
+                   res->val.counter64 && res->val.counter64->high == 0 &&
+                   res->val.counter64->low == 5,
+                   "_expValue_evalParam computes 64-bit Counter64 delta across wrap");
+                snmp_free_varbind(res);
+
+                exp_dc->expValueType = EXPVALTYPE_INTEGER;
+                snmp_set_var_typed_integer(obj_dc->vars, ASN_UNSIGNED, 100);
+                snmp_set_var_typed_integer(obj_dc->old_vars, ASN_UNSIGNED, 150);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer && *res->val.integer == -50,
+                   "_expValue_evalParam computes signed negative delta for Gauge32");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_dc->vars, ASN_INTEGER,
+                                           -2000000000L);
+                snmp_set_var_typed_integer(obj_dc->old_vars, ASN_INTEGER,
+                                           2000000000L);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer && *res->val.integer == 294967296L,
+                   "_expValue_evalParam narrows Integer32 delta to 32-bit range on LP64");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_dc->vars, ASN_TIMETICKS, 0UL);
+                snmp_set_var_typed_integer(obj_dc->old_vars, ASN_TIMETICKS,
+                                           2147483648UL);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer && *res->val.integer == INT32_MIN,
+                   "_expValue_evalParam handles INT32_MIN TimeTicks negative delta");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_dc->vars, ASN_UNSIGNED, 0UL);
+                snmp_set_var_typed_integer(obj_dc->old_vars, ASN_UNSIGNED,
+                                           3000000000UL);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res == NULL && exp_dc->expErrorCode == EXPERRCODE_TYPE,
+                   "_expValue_evalParam rejects Unsigned32 negative delta below INT32_MIN");
+
+                snmp_set_var_typed_value(obj_dc->vars, ASN_OCTET_STR, "abc", 3);
+                snmp_set_var_typed_value(obj_dc->old_vars, ASN_OCTET_STR, "def", 3);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res == NULL && exp_dc->expErrorCode == EXPERRCODE_TYPE,
+                   "_expValue_evalParam rejects non-numeric EXPSAMPLETYPE_DELTA");
+
+                obj_dc->expObjectSampleType = EXPSAMPLETYPE_CHANGED;
+                exp_dc->expValueType = EXPVALTYPE_UNSIGNED;
+                snmp_set_var_typed_value(obj_dc->vars, ASN_OCTET_STR, "", 0);
+                snmp_set_var_typed_value(obj_dc->old_vars, ASN_OCTET_STR, "", 0);
+                res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                OK(res != NULL && res->type == ASN_UNSIGNED &&
+                   res->val.integer && *res->val.integer == 0,
+                   "_expValue_evalParam handles empty EXPSAMPLETYPE_CHANGED strings");
+                snmp_free_varbind(res);
+            } else {
+                OK(0, "setup _expValue_evalParam delta tests");
+            }
+        }
+
         if (exp_empty)
             exp_empty->session = NULL;
         if (exp_inact)

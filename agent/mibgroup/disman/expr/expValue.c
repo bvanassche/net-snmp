@@ -3,11 +3,10 @@
  *    Core implementation of expression evaluation
  */
 
+#include <net-snmp/net-snmp-config.h>
 #ifdef HAVE_INTTYPES_H
 #include <inttypes.h>
 #endif
-
-#include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include "disman/expr/expExpression.h"
@@ -343,18 +342,111 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
         }
         break;
     case EXPSAMPLETYPE_DELTA:
-        snmp_set_var_typed_integer( var, ASN_INTEGER /* or UNSIGNED? */,
-                              *val_var->val.integer - *oval_var->val.integer );
+        if (val_var->type != oval_var->type) {
+            snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_TYPE);
+            var->type = ASN_NULL;
+            return var;
+        }
+        switch (val_var->type) {
+        case ASN_COUNTER64: {
+            uint64_t cur, prev, diff;
+            struct counter64 c64;
+
+            if (!val_var->val.counter64 || !oval_var->val.counter64) {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
+                var->type = ASN_NULL;
+                return var;
+            }
+            cur = ((uint64_t)val_var->val.counter64->high << 32) |
+                  val_var->val.counter64->low;
+            prev = ((uint64_t)oval_var->val.counter64->high << 32) |
+                   oval_var->val.counter64->low;
+            diff = cur - prev;
+            c64.high = (u_long)(diff >> 32);
+            c64.low  = (u_long)(diff & 0xffffffffUL);
+            snmp_set_var_typed_value(var, ASN_COUNTER64, &c64, sizeof(c64));
+            break;
+        }
+        case ASN_COUNTER: {
+            uint32_t diff;
+
+            if (!val_var->val.integer || !oval_var->val.integer) {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
+                var->type = ASN_NULL;
+                return var;
+            }
+            diff = (uint32_t)*val_var->val.integer -
+                   (uint32_t)*oval_var->val.integer;
+            snmp_set_var_typed_integer(var, ASN_UNSIGNED, (u_long)diff);
+            break;
+        }
+        case ASN_UNSIGNED:
+        case ASN_TIMETICKS: {
+            int64_t diff;
+
+            if (!val_var->val.integer || !oval_var->val.integer) {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
+                var->type = ASN_NULL;
+                return var;
+            }
+            diff = (int64_t)(uint32_t)*val_var->val.integer -
+                   (int64_t)(uint32_t)*oval_var->val.integer;
+            if (diff >= 0) {
+                snmp_set_var_typed_integer(var, ASN_UNSIGNED,
+                                           (u_long)(uint32_t)diff);
+            } else if (diff >= INT32_MIN) {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, (long)diff);
+            } else {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_TYPE);
+                var->type = ASN_NULL;
+                return var;
+            }
+            break;
+        }
+        case ASN_INTEGER: {
+            int64_t diff;
+
+            if (!val_var->val.integer || !oval_var->val.integer) {
+                snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
+                var->type = ASN_NULL;
+                return var;
+            }
+            diff = (int64_t)(int32_t)*val_var->val.integer -
+                   (int64_t)(int32_t)*oval_var->val.integer;
+            snmp_set_var_typed_integer(var, ASN_INTEGER,
+                                       (long)(int32_t)(uint32_t)diff);
+            break;
+        }
+        default:
+            snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_TYPE);
+            var->type = ASN_NULL;
+            return var;
+        }
         break;
     case EXPSAMPLETYPE_CHANGED:
-        if ( val_var->val_len != oval_var->val_len )
+        if (val_var->type != oval_var->type) {
             n = 1;
-        else if (memcmp( val_var->val.string, oval_var->val.string,
-                                               val_var->val_len ) != 0 )
+        } else if (val_var->type == ASN_COUNTER64) {
+            if (!val_var->val.counter64 || !oval_var->val.counter64)
+                n = 1;
+            else
+                n = (val_var->val.counter64->high !=
+                     oval_var->val.counter64->high ||
+                     val_var->val.counter64->low !=
+                     oval_var->val.counter64->low);
+        } else if (val_var->val_len != oval_var->val_len) {
             n = 1;
-        else
+        } else if (val_var->val_len == 0) {
             n = 0;
+        } else if (!val_var->val.string || !oval_var->val.string ||
+                   memcmp(val_var->val.string, oval_var->val.string,
+                          val_var->val_len) != 0) {
+            n = 1;
+        } else {
+            n = 0;
+        }
         snmp_set_var_typed_integer( var, ASN_UNSIGNED, n );
+        break;
     }
     return var;
 }
