@@ -116,6 +116,52 @@ test_main(void)
         clear_mteTTable(0, 0, NULL, NULL);
     }
 #endif /* !NETSNMP_FEATURE_REMOVE_CALLBACK_COUNT */
+    /*
+     * 2. parse_mteMonitor malformed expressions, -d OID bounds, and error cleanup.
+     */
+    {
+        char oob_thresh[] = "\"t_bad_thresh\" .1.3.6.1.2.1.1.3.0 10";
+        char bad_oid[] = "-o .1.3.6.1.2.1.1.4.0 \"t_bad_oid\" not.an.oid != 0";
+        char bad_dthresh[] = "\"t_bad_dth\" .1.3.6.1.2.1.1.3.0 1 2 3";
+        char quoted_ev[] = "-e \"my ev\" \"t_ok\" .1.3.6.1.2.1.1.3.0 1 5";
+        char long_doid[] =
+            "-o .1.3.6.1.2.1.1.4.0 -d .1.3.6.1.2.1.1.1.1.1.1.1.1.1.1.1.1.1.1 \"t_d\" .1.3.6.1.2.1.1.3.0 != 0";
+        char dup_bad[] = "-o .1.3.6.1.2.1.1.5.0 \"t_d\" .1.3.6.1.2.1.1.3.0 != 0";
+        struct mteTrigger *de;
+
+        parse_mteMonitor("monitor", oob_thresh);
+        parse_mteMonitor("monitor", bad_oid);
+        parse_mteMonitor("monitor", bad_dthresh);
+        OK(netsnmp_tdata_row_first(trigger_table_data) == NULL &&
+           netsnmp_tdata_row_first(objects_table_data) == NULL,
+           "parse_mteMonitor rejects malformed triggers without leaving rows or objects");
+
+        parse_mteMonitor("monitor", quoted_ev);
+        row = netsnmp_tdata_row_first(trigger_table_data);
+        de = (row && row->data) ? (struct mteTrigger *)row->data : NULL;
+        OK(de != NULL && strcmp(de->mteTThRiseEvent, "my ev") == 0 &&
+           (de->mteTriggerTest & MTE_TRIGGER_THRESHOLD),
+           "parse_mteMonitor scans quoted -e option consistently across both passes");
+
+        parse_mteMonitor("monitor", long_doid);
+        for (row = netsnmp_tdata_row_first(trigger_table_data); row;
+             row = netsnmp_tdata_row_next(trigger_table_data, row)) {
+            de = (struct mteTrigger *)row->data;
+            if (de && strcmp(de->mteTName, "t_d") == 0)
+                break;
+        }
+        OK(row != NULL && de != NULL && de->mteDeltaDiscontID_len == 19,
+           "parse_mteMonitor preserves full discontinuity OID > 31 chars");
+
+        /* Duplicate boolean trigger must not remove objects of existing trigger */
+        parse_mteMonitor("monitor", dup_bad);
+        OK(netsnmp_tdata_row_first(objects_table_data) != NULL,
+           "duplicate monitor preserves existing trigger objects");
+
+        clear_mteTTable(0, 0, NULL, NULL);
+        while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
+            mteObjects_removeEntry(row);
+    }
 
     netsnmp_query_set_default_session(NULL);
     if (cli)

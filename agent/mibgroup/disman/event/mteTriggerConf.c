@@ -165,14 +165,22 @@ parse_mteMonitor(const char *token, const char *line)
     netsnmp_session *sess = NULL;
 
     int    seen_name = 0;
+    int    have_expr = 0;
+    int    dthresh_err = 0;
     char   oid_name_buf[SPRINT_MAX_LEN];
+    char   skipbuf[SPRINT_MAX_LEN];
     oid    name_buf[MAX_OID_LEN];
+    oid    doid[MAX_OID_LEN];
     size_t name_buf_len = 0;
+    size_t doid_len = 0;
     u_char op    = 0;
     long   value = 0;
 
     struct mteObject  *object;
     struct mteTrigger *entry;
+
+    if (!line)
+        return;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing disman monitor config (%s)\n", line));
 
@@ -185,10 +193,13 @@ parse_mteMonitor(const char *token, const char *line)
      * This information will be used both for creating the trigger
      *  entry, and registering any additional payload objects.
      */
-    memset( buf,   0, sizeof(buf));
-    memset( tname, 0, sizeof(tname));
-    memset( ename, 0, sizeof(ename));
-    memset(name_buf, 0, sizeof(name_buf));
+    memset( buf,          0, sizeof(buf));
+    memset( oid_name_buf, 0, sizeof(oid_name_buf));
+    memset( skipbuf,      0, sizeof(skipbuf));
+    memset( tname,        0, sizeof(tname));
+    memset( ename,        0, sizeof(ename));
+    memset( name_buf,     0, sizeof(name_buf));
+    memset( doid,         0, sizeof(doid));
     for (cp = copy_nword_const(line, buf, SPRINT_MAX_LEN);
          ;
          cp = copy_nword_const(cp,   buf, SPRINT_MAX_LEN)) {
@@ -203,8 +214,8 @@ parse_mteMonitor(const char *token, const char *line)
             case 'o':
             case 'r':
             case 'u':
-                /* skip option parameter */
-                cp = skip_token_const( cp );
+                /* skip option parameter (respecting quotes) */
+                cp = copy_nword_const(cp, skipbuf, sizeof(skipbuf));
                 break;
             case 'D':
             case 'I':
@@ -218,21 +229,10 @@ parse_mteMonitor(const char *token, const char *line)
                  *      Handle either case.
                  */
                 if (cp && *cp != '-')
-                    cp = skip_token_const( cp );
+                    cp = copy_nword_const(cp, skipbuf, sizeof(skipbuf));
                 break;
-            case '0':
-            case '1':
-            case '2':
-            case '3':
-            case '4':
-            case '5':
-            case '6':
-            case '7':
-            case '8':
-            case '9':
-                /* accept negative values */
             case '\0':
-                /* and '-' placeholder value */
+                /* '-' placeholder value */
                 break;
             default:
                 config_perror("unrecognised option");
@@ -250,17 +250,23 @@ parse_mteMonitor(const char *token, const char *line)
             if ( !tname[0] ) {
                 tname[0] = '_';
                 tname[1] = '_';   /* Placeholder */
-                memcpy( tname+2, buf, MTE_STR1_LEN-2 );
+                strlcpy(tname + 2, buf, sizeof(tname) - 2);
             } else {
                 /*
                  * This marks the beginning of the monitor expression,
                  *   so we don't need to scan any further
                  */
+                have_expr = 1;
                 break;
             }
         }
         if (!cp)
             break;
+    }
+
+    if (!tname[2] || !have_expr) {
+        config_perror("missing monitor expression");
+        return;
     }
 
     /*
@@ -277,13 +283,13 @@ parse_mteMonitor(const char *token, const char *line)
         *  it must be the first style of existence test.
         */
        test = MTE_TRIGGER_EXISTENCE;
-    } else {
+    } else if (cp) {
        /*
         * Otherwise the first token is the OID to be monitored.
         *   Skip it and look at the next token (if any).
         */
         cp = copy_nword_const(cp,   buf, SPRINT_MAX_LEN);
-        if (cp) {
+        if (buf[0] != '\0') {
             /*
              * If this is a numeric value, then it'll be the MIN
              *   field of a threshold test (the fourth form)
@@ -301,6 +307,8 @@ parse_mteMonitor(const char *token, const char *line)
              */
             test = MTE_TRIGGER_EXISTENCE;
         }
+    } else {
+        test = MTE_TRIGGER_EXISTENCE;
     }
 
     /*
@@ -314,9 +322,32 @@ parse_mteMonitor(const char *token, const char *line)
     case MTE_TRIGGER_EXISTENCE:
         tname[1] = 'X'; break;
     }
-    
- 
-    
+
+    /*
+     * Reject duplicate (name, test) definitions before registering
+     * any payload objects under ("snmpd.conf", tname).
+     */
+    if (trigger_table_data) {
+        netsnmp_variable_list owner_var, tname_var;
+        netsnmp_tdata_row    *dup_row;
+
+        memset(&owner_var, 0, sizeof(owner_var));
+        memset(&tname_var, 0, sizeof(tname_var));
+        snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR,
+                                 "snmpd.conf", 10);
+        snmp_set_var_typed_value(&tname_var, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 tname + 2, strlen(tname + 2));
+        owner_var.next_variable = &tname_var;
+        dup_row = netsnmp_tdata_row_get_byidx(trigger_table_data, &owner_var);
+        if (dup_row && dup_row->data &&
+            (((struct mteTrigger *)dup_row->data)->flags &
+             MTE_TRIGGER_FLAG_VALID) &&
+            (((struct mteTrigger *)dup_row->data)->mteTriggerTest & test)) {
+            config_perror("duplicate trigger name");
+            return;
+        }
+    }
+
     /*
      * Now start parsing again at the beginning of the directive,
      *   extracting the various options...
@@ -336,23 +367,24 @@ parse_mteMonitor(const char *token, const char *line)
                 if (buf[2] != 'i')
                     flags |= MTE_TRIGGER_FLAG_DWILD;
                 memset( oid_name_buf, 0, sizeof(oid_name_buf));
-                memset(     name_buf, 0, sizeof(    name_buf));
-                name_buf_len = MAX_OID_LEN;
-                cp = copy_nword_const(cp, oid_name_buf, MTE_STR1_LEN);
-                if (!snmp_parse_oid(oid_name_buf, name_buf, &name_buf_len)) {
+                memset( doid,         0, sizeof(doid));
+                doid_len = MAX_OID_LEN;
+                cp = copy_nword_const(cp, oid_name_buf, sizeof(oid_name_buf));
+                if (!oid_name_buf[0] ||
+                    !snmp_parse_oid(oid_name_buf, doid, &doid_len)) {
                     snmp_log(LOG_ERR, "discontinuity OID: %s\n", oid_name_buf);
                     config_perror("unknown discontinuity OID");
-                    mteObjects_removeEntries( "snmpd.conf", tname );
-                    return;
+                    goto err;
                 }
-                if ( snmp_oid_compare( name_buf, name_buf_len,
+                if ( snmp_oid_compare( doid, doid_len,
                                        _sysUpTime_instance,
                                        _sysUpTime_inst_len) != 0 )
                     flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
+                oid_name_buf[0] = '\0';
                 break;
     
             case 'e':   /*  event */
-                cp     = copy_nword_const(cp, ename, MTE_STR1_LEN);
+                cp     = copy_nword_const(cp, ename, sizeof(ename));
                 break;
     
             case 'I':   /* value instance */
@@ -374,25 +406,27 @@ parse_mteMonitor(const char *token, const char *line)
                 }
                 idx++;
                 cp     = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                object = mteObjects_addOID( "snmpd.conf", tname, idx, buf, 0 );
+                object = buf[0] ?
+                    mteObjects_addOID("snmpd.conf", tname, idx, buf, 0) : NULL;
                 if (!object) {
                     snmp_log(LOG_ERR, "Unknown payload OID: %s\n", buf);
                     config_perror("Unknown payload OID");
-                    mteObjects_removeEntries( "snmpd.conf", tname );
-                } else
-                    idx = object->mteOIndex;
+                    goto err;
+                }
+                idx = object->mteOIndex;
                 break;
     
             case 'o':   /*  object  */
                 idx++;
                 cp     = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                object = mteObjects_addOID( "snmpd.conf", tname, idx, buf, 1 );
+                object = buf[0] ?
+                    mteObjects_addOID("snmpd.conf", tname, idx, buf, 1) : NULL;
                 if (!object) {
                     snmp_log(LOG_ERR, "Unknown payload OID: %s\n", buf);
                     config_perror("Unknown payload OID");
-                    mteObjects_removeEntries( "snmpd.conf", tname );
-                } else
-                    idx = object->mteOIndex;
+                    goto err;
+                }
+                idx = object->mteOIndex;
                 break;
     
             case 'r':   /*  repeat frequency */
@@ -421,8 +455,7 @@ parse_mteMonitor(const char *token, const char *line)
                 if (NULL == sess) {
                     snmp_log(LOG_ERR, "user name %s not found\n", buf);
                     config_perror("Unknown user name\n");
-                    mteObjects_removeEntries( "snmpd.conf", tname );
-                    return;
+                    goto err;
                 }
                 flags |= MTE_TRIGGER_FLAG_OWN_SESSION;
                 break;
@@ -458,13 +491,21 @@ parse_mteMonitor(const char *token, const char *line)
                        } else {
                            op = MTE_EXIST_ABSENT;
                        }
+                       if (!cp) {
+                           config_perror("missing existence monitor OID");
+                           goto err;
+                       }
                        cp = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
+                    }
+                    if (!buf[0]) {
+                        config_perror("missing existence monitor OID");
+                        goto err;
                     }
                     /*
                      * ... then extract the monitored OID.
                      *     (ignoring anything that remains)
                      */
-                    memcpy(oid_name_buf, buf, SPRINT_MAX_LEN);
+                    strlcpy(oid_name_buf, buf, sizeof(oid_name_buf));
                     cp = NULL;  /* To terminate the processing loop */
                     DEBUGMSGTL(("disman:event:conf", "%s: Exist (%s, %d)\n",
                                                      tname, oid_name_buf, op));
@@ -475,7 +516,11 @@ parse_mteMonitor(const char *token, const char *line)
                      * Extract the monitored OID, and 
                      *   identify the boolean operator ...
                      */
-                    memcpy(oid_name_buf, buf, SPRINT_MAX_LEN);
+                    strlcpy(oid_name_buf, buf, sizeof(oid_name_buf));
+                    if (!cp) {
+                        config_perror("missing boolean operator");
+                        goto err;
+                    }
                     cp = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
                     if (buf[0] == '!') {
                        op = MTE_BOOL_UNEQUAL;
@@ -493,6 +538,13 @@ parse_mteMonitor(const char *token, const char *line)
                        } else {
                            op = MTE_BOOL_GREATER;
                        }
+                    } else {
+                        config_perror("unknown boolean operator");
+                        goto err;
+                    }
+                    if (!cp) {
+                        config_perror("missing boolean comparison value");
+                        goto err;
                     }
                     /*
                      * ... then extract the comparison value.
@@ -510,14 +562,22 @@ parse_mteMonitor(const char *token, const char *line)
                      * Extract the monitored OID, and 
                      *   the first comparison value...
                      */
-                    memcpy(oid_name_buf, buf, SPRINT_MAX_LEN);
-                    memset(         buf,   0, SPRINT_MAX_LEN);
+                    strlcpy(oid_name_buf, buf, sizeof(oid_name_buf));
+                    memset(buf, 0, SPRINT_MAX_LEN);
+                    if (!cp) {
+                        config_perror("missing threshold fall value");
+                        goto err;
+                    }
                     cp  = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
                     value = strtol(buf, NULL, 0);
     
                     /*
                      * ... then save the rest of the line for later.
                      */
+                    if (!cp) {
+                        config_perror("missing threshold rise value");
+                        goto err;
+                    }
                     strlcpy(buf, cp, sizeof(buf));
                     cp = NULL;  /* To terminate the processing loop */
                     DEBUGMSGTL(("disman:event:conf", "%s: Thresh (%s, %ld, %s)\n",
@@ -530,13 +590,42 @@ parse_mteMonitor(const char *token, const char *line)
             break;
     }
 
+    if (!oid_name_buf[0]) {
+        config_perror("missing monitor OID");
+        goto err;
+    }
+    name_buf_len = MAX_OID_LEN;
+    if (!snmp_parse_oid(oid_name_buf, name_buf, &name_buf_len)) {
+        snmp_log(LOG_ERR, "trigger OID: %s\n", oid_name_buf);
+        config_perror("unknown monitor OID");
+        goto err;
+    }
+    if (test == MTE_TRIGGER_THRESHOLD) {
+        const char *dcp = skip_token_const(buf);
+
+        if (dcp && *dcp != '\0') {
+            if (flags & MTE_TRIGGER_FLAG_DELTA) {
+                dthresh_err = 1;
+            } else {
+                dcp = skip_token_const(dcp);
+                if (!dcp || *dcp == '\0')
+                    dthresh_err = 2;
+            }
+        }
+    }
+    if (dthresh_err) {
+        config_perror(dthresh_err == 1 ?
+                      "Delta-threshold on delta-samples not supported" :
+                      "missing delta rise threshold");
+        goto err;
+    }
+
     if (NULL == sess) {
         sess = netsnmp_query_get_default_session();
         if (NULL == sess) {
             config_perror
                 ("You must specify a default user name using the agentSecName token\n");
-            mteObjects_removeEntries( "snmpd.conf", tname );
-            return;
+            goto err;
         }
     }
 
@@ -544,12 +633,8 @@ parse_mteMonitor(const char *token, const char *line)
      *  ... and then create the new trigger entry...
      */
     entry = _find_typed_mteTrigger_entry( "snmpd.conf", tname+2, test );
-    if (!entry) {
-        /* mteObjects_removeEntries( "snmpd.conf", tname ); */
-        if (flags & MTE_TRIGGER_FLAG_OWN_SESSION)
-            netsnmp_iquery_close_session(&sess);
-        return;
-    }
+    if (!entry)
+        goto err;
 
     /*
      *  ... populate the type-independent fields...
@@ -558,17 +643,13 @@ parse_mteMonitor(const char *token, const char *line)
     if ( (flags & MTE_TRIGGER_FLAG_DELTA) &&
         !(flags & MTE_TRIGGER_FLAG_SYSUPT)) {
         memset( entry->mteDeltaDiscontID, 0, sizeof(entry->mteDeltaDiscontID));
-        memcpy( entry->mteDeltaDiscontID, name_buf, name_buf_len*sizeof(oid));
-        entry->mteDeltaDiscontID_len = name_buf_len;
+        memcpy( entry->mteDeltaDiscontID, doid, doid_len*sizeof(oid));
+        entry->mteDeltaDiscontID_len = doid_len;
     }
-    name_buf_len = MAX_OID_LEN;
-    if (!snmp_parse_oid(oid_name_buf, name_buf, &name_buf_len)) {
-        snmp_log(LOG_ERR, "trigger OID: %s\n", oid_name_buf);
-        config_perror("unknown monitor OID");
-        mteObjects_removeEntries( "snmpd.conf", tname );
-        if (flags & MTE_TRIGGER_FLAG_OWN_SESSION)
-            netsnmp_iquery_close_session(&sess);
-        return;
+    if (entry->session && (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION) &&
+        entry->session != sess) {
+        netsnmp_iquery_close_session(&entry->session);
+        entry->flags &= ~MTE_TRIGGER_FLAG_OWN_SESSION;
     }
     entry->session               = sess;
     entry->flags                |= flags;
@@ -696,19 +777,9 @@ parse_mteMonitor(const char *token, const char *line)
          * Parse and set (optional) Delta thresholds & events
          */
         if ( cp && *cp != '\0' ) {
-            if (entry->flags & MTE_TRIGGER_FLAG_DELTA) {
-                config_perror("Delta-threshold on delta-samples not supported");
-                mteObjects_removeEntries( "snmpd.conf", tname );
-                return;
-            }
             value = strtol(cp, NULL, 0);
             entry->mteTThDFallValue  = value;
             cp = skip_token_const(cp);
-            if ( !cp || *cp == '\0' ) {
-                config_perror("missing delta rise threshold");
-                mteObjects_removeEntries( "snmpd.conf", tname );
-                return;
-            }
             value = strtol(cp, NULL, 0);
             entry->mteTThDRiseValue  = value;
             /*
@@ -748,6 +819,11 @@ parse_mteMonitor(const char *token, const char *line)
                                _mteTrigger_callback_enable, entry);
     }
     return;
+
+err:
+    mteObjects_removeEntries("snmpd.conf", tname);
+    if (flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&sess);
 }
 
 void
