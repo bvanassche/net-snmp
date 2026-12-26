@@ -275,19 +275,20 @@ mteTriggerDeltaTable_handler(netsnmp_mib_handler *handler,
 
             switch (tinfo->colnum) {
             case COLUMN_MTETRIGGERDELTADISCONTINUITYID:
-                if ( snmp_oid_compare(
-                       request->requestvb->val.objid,
-                       request->requestvb->val_len/sizeof(oid),
-                       _sysUpTime_instance, _sysUpTime_inst_len) != 0 ) {
-                    memset(entry->mteDeltaDiscontID, 0,
-                           sizeof(entry->mteDeltaDiscontID));
-                    memcpy(entry->mteDeltaDiscontID,
-                           request->requestvb->val.string,
-                           request->requestvb->val_len);
-                    entry->mteDeltaDiscontID_len =
-                        request->requestvb->val_len/sizeof(oid);
+                memset(entry->mteDeltaDiscontID, 0,
+                       sizeof(entry->mteDeltaDiscontID));
+                memcpy(entry->mteDeltaDiscontID,
+                       request->requestvb->val.string,
+                       request->requestvb->val_len);
+                entry->mteDeltaDiscontID_len =
+                    request->requestvb->val_len / sizeof(oid);
+                if (snmp_oid_compare(request->requestvb->val.objid,
+                                     request->requestvb->val_len / sizeof(oid),
+                                     _sysUpTime_instance,
+                                     _sysUpTime_inst_len) != 0)
                     entry->flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
-                }
+                else
+                    entry->flags |= MTE_TRIGGER_FLAG_SYSUPT;
                 break;
             case COLUMN_MTETRIGGERDELTADISCONTINUITYIDWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
