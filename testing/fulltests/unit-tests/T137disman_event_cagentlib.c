@@ -1462,6 +1462,30 @@ test_main(void)
                 OK(!(eentry->flags & MTE_EVENT_FLAG_ACTIVE),
                    "mteEventTable COMMIT RS_NOTINSERVICE clears MTE_EVENT_FLAG_ACTIVE");
 
+                /* 255-byte mteEventComment accepted, 256-byte rejected with wrongLength */
+                {
+                    char cmt[MTE_STR2_LEN + 1];
+
+                    memset(cmt, 'c', sizeof(cmt));
+                    tinfo->colnum = COLUMN_MTEEVENTCOMMENT;
+                    req->processed = 0;
+                    req->status = SNMP_ERR_NOERROR;
+                    snmp_set_var_typed_value(&vb, ASN_OCTET_STR, cmt,
+                                             MTE_STR2_LEN);
+                    reqinfo->mode = MODE_SET_RESERVE1;
+                    mteEventTable_handler(handler, reginfo, reqinfo, req);
+                    OK(req->status == SNMP_ERR_NOERROR,
+                       "mteEventTable RESERVE1 accepts 255-byte mteEventComment");
+
+                    req->processed = 0;
+                    req->status = SNMP_ERR_NOERROR;
+                    snmp_set_var_typed_value(&vb, ASN_OCTET_STR, cmt,
+                                             MTE_STR2_LEN + 1);
+                    mteEventTable_handler(handler, reginfo, reqinfo, req);
+                    OK(req->status == SNMP_ERR_WRONGLENGTH,
+                       "mteEventTable RESERVE1 rejects 256-byte mteEventComment");
+                }
+
                 snmp_reset_var_buffers(&vb);
                 snmp_free_varbind(tinfo->indexes);
                 free(tinfo);

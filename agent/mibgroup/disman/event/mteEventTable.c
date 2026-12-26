@@ -178,7 +178,7 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTCOMMENT:
                 ret = netsnmp_check_vb_type_and_max_size(
-                          request->requestvb, ASN_OCTET_STR, MTE_STR1_LEN);
+                          request->requestvb, ASN_OCTET_STR, MTE_STR2_LEN);
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
