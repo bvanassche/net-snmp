@@ -191,6 +191,19 @@ CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
 capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
 CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 42"
 
+# Single-PDU createAndGo across expExpressionTable and expObjectTable
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."cgo"' s '$1' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."cgo"' = counter32 \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."cgo"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."cgo" = INTEGER: createAndGo(4)'
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expObjectID.'"foo"."cgo".1' = IF-MIB::ifIndex.1 \
+    DISMAN-EXPRESSION-MIB::expObjectEntryStatus.'"foo"."cgo".1' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."cgo".1 = INTEGER: createAndGo(4)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val.'"foo"."cgo".0.0.0'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueCounter32Val."foo"."cgo".0.0.0 = Counter32: 1'
+
 STOPAGENT
 
 CHECKFILECOUNT "$SNMP_SNMPD_LOG_FILE.stdout" 0 "Sanitizer"

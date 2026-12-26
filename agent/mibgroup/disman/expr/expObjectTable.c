@@ -353,7 +353,13 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             tinfo = netsnmp_extract_table_info(request);
             entry = (struct expObject *)
                     netsnmp_tdata_extract_entry(request);
-            if (!entry && (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
+            if (!entry && tinfo && tinfo->indexes) {
+                row = netsnmp_tdata_row_get_byidx(expObject_table_data,
+                                                  tinfo->indexes);
+                entry = (struct expObject *)netsnmp_tdata_row_entry(row);
+            }
+            if (!entry && (!tinfo ||
+                           tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
                            *request->requestvb->val.integer != RS_DESTROY)) {
                 /*
                  * New rows must be created via the RowStatus column
