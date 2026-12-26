@@ -221,6 +221,23 @@ CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."wpx".1 = INTEGER: cre
 capture_snmpget DISMAN-EXPRESSION-MIB::expExpressionPrefix.'"foo"."wpx"'
 CHECK '^DISMAN-EXPRESSION-MIB::expExpressionPrefix."foo"."wpx" = OID: IF-MIB::ifIndex$'
 
+# Trigger division-by-zero error and inspect expErrorTable + expExpressionErrors
+capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" s "1/0"
+CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
+CHECK "No Such Instance currently exists at this OID"
+capture_snmpget \
+    DISMAN-EXPRESSION-MIB::expErrorCode."${on}" \
+    DISMAN-EXPRESSION-MIB::expErrorIndex."${on}" \
+    DISMAN-EXPRESSION-MIB::expExpressionErrors."${on}"
+CHECK "^DISMAN-EXPRESSION-MIB::expErrorCode.${on} = INTEGER: divideByZero(11)$"
+CHECK "^DISMAN-EXPRESSION-MIB::expErrorIndex.${on} = INTEGER: [1-9][0-9]*$"
+CHECK "^DISMAN-EXPRESSION-MIB::expExpressionErrors.${on} = Counter32: [1-9][0-9]*$"
+
+# Resource scalars
+capture_snmpget DISMAN-EXPRESSION-MIB::expResourceDeltaMinimum.0
+CHECK '^DISMAN-EXPRESSION-MIB::expResourceDeltaMinimum\.0 = INTEGER: 1 seconds$'
+
 # Destroying expExpression cleans up child expObjectTable rows
 capture_snmpset DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."cgo"' i $destroy
 CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."cgo" = INTEGER: destroy(6)'

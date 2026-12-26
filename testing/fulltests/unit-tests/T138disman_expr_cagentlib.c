@@ -70,6 +70,9 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
     static const oid cw_pfx[] = { 1, 3, 6, 1, 99, 138, 4 };
     static const oid cw_inst[] = { 1, 3, 6, 1, 99, 138, 4, 1 };
+    static const oid recu_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 2,
+                                    4, 'o', '1', '3', '8',
+                                    4, 'r', 'e', 'c', 'u', 0, 0 };
 
     (void)reqid;
     (void)magic;
@@ -147,6 +150,19 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                     break;
                 }
                 snmp_set_var_typed_integer(vp, ASN_TIMETICKS, 50);
+            } else if (snmp_oid_compare(vp->name, vp->name_length,
+                                        recu_oid, OID_LENGTH(recu_oid)) == 0) {
+                struct expExpression *rexp =
+                    expExpression_getEntry("o138", "recu");
+                netsnmp_variable_list *rval =
+                    rexp ? expValue_evaluateExpression(rexp, NULL, 0) : NULL;
+
+                if (rval && rval->val.integer)
+                    snmp_set_var_typed_integer(vp, ASN_COUNTER,
+                                               (u_long)*rval->val.integer);
+                else
+                    snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
+                snmp_free_varbind(rval);
             } else
                 snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
         }
@@ -709,6 +725,68 @@ test_main(void)
                 snmp_free_varbind(res);
             } else {
                 OK(0, "setup _expValue_evalParam delta tests");
+            }
+        }
+
+        {
+            struct expExpression *exp_err, *exp_rec;
+            struct expObject *obj_rec;
+            static const oid o_self[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 2,
+                                          4, 'o', '1', '3', '8',
+                                          4, 'r', 'e', 'c', 'u',
+                                          0, 0 };
+
+            exp_err = expExpression_createEntry("o138", "err_meta", 0);
+            if (exp_err) {
+                exp_err->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                exp_err->expValueType = EXPVALTYPE_STRING;
+                strlcpy(exp_err->expExpression, "1",
+                        sizeof(exp_err->expExpression));
+                res = expValue_evaluateExpression(exp_err, NULL, 0);
+                OK(res == NULL && exp_err->expErrorCode == EXPERRCODE_TYPE &&
+                   exp_err->expErrorIndex == 0,
+                   "expValue rejects integer result for EXPVALTYPE_STRING");
+
+                exp_err->expValueType = EXPVALTYPE_INTEGER;
+                strlcpy(exp_err->expExpression, "1/0",
+                        sizeof(exp_err->expExpression));
+                res = expValue_evaluateExpression(exp_err, NULL, 0);
+                OK(res == NULL && exp_err->expErrorCode == EXPERRCODE_DIVZERO &&
+                   exp_err->expErrorIndex == 2,
+                   "expValue records 1-based expErrorIndex on division by zero");
+            } else {
+                OK(0, "setup error meta test");
+            }
+
+            exp_rec = expExpression_createEntry("o138", "recu", 0);
+            obj_rec = expObject_createEntry("o138", "recu", 1, 0);
+            if (exp_rec && obj_rec && cli) {
+                exp_rec->session = cli;
+                exp_rec->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                strlcpy(exp_rec->expExpression, "$1",
+                        sizeof(exp_rec->expExpression));
+                memcpy(obj_rec->expObjectID, o_self, sizeof(o_self));
+                obj_rec->expObjectID_len = OID_LENGTH(o_self);
+                obj_rec->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+                res = expValue_evaluateExpression(exp_rec, NULL, 0);
+                OK(res == NULL &&
+                   exp_rec->expErrorCode == EXPERRCODE_RECURSION &&
+                   exp_rec->expErrorCount == 1,
+                   "expValue detects self-recursive expression once in error count");
+
+                exp_rec->expDeltaInterval = 10;
+                exp_rec->alarm = 1;
+                expExpression_getData(exp_rec->alarm, exp_rec);
+                OK(exp_rec->expErrorCode == EXPERRCODE_RECURSION &&
+                   exp_rec->expErrorCount == 2 &&
+                   !(exp_rec->flags & (EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT)),
+                   "expExpression_getData guards periodic expressions against self-recursion");
+                exp_rec->alarm = 0;
+                exp_rec->expDeltaInterval = 0;
+                exp_rec->session = NULL;
+            } else {
+                OK(0, "setup self-recursion guard test");
             }
         }
 

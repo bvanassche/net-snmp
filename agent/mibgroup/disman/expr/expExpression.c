@@ -375,6 +375,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
     netsnmp_variable_list *var;
     long inst_count = 0;
     int ret;
+    int own_eval = 0;
 
     if ( !entry ) {
         if ( reg )
@@ -416,6 +417,15 @@ expExpression_getData( unsigned int reg, void *clientarg )
     if ( !reg && entry->alarm )
         return;
 
+    if (reg && (entry->flags & EXP_FLAG_EVALUATING))
+        return;
+
+    own_eval = !(entry->flags & EXP_FLAG_EVALUATING);
+    if (own_eval) {
+        entry->flags &= ~EXP_FLAG_REC_HIT;
+        entry->flags |= EXP_FLAG_EVALUATING;
+    }
+
     entry->in_use++;
 
     /*
@@ -453,7 +463,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
         snmp_set_var_objid( var, entry->expPrefix, entry->expPrefix_len);
         ret = netsnmp_query_walk( var, entry->session );
         DEBUGMSGTL(("disman:expr:run", "Walk returned %d\n", ret ));
-        if (entry->deleted) {
+        if (entry->deleted || (entry->flags & EXP_FLAG_REC_HIT)) {
             snmp_free_varbind(var);
             goto out;
         }
@@ -484,7 +494,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
             snmp_set_var_objid(var, _expr_sysUT_oid,
                                OID_LENGTH(_expr_sysUT_oid));
             ret = netsnmp_query_get(var, entry->session);
-            if (entry->deleted) {
+            if (entry->deleted || (entry->flags & EXP_FLAG_REC_HIT)) {
                 snmp_free_varbind(var);
                 goto out;
             }
@@ -508,7 +518,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
      *   and retrieve the corresponding values.
      */
     for ( row = expObject_getFirst(  entry->expOwner, entry->expName );
-          row && !entry->deleted; ) {
+          row && !entry->deleted && !(entry->flags & EXP_FLAG_REC_HIT); ) {
         struct expObject *obj = (struct expObject *)row->data;
         u_long cur_idx;
         netsnmp_variable_list owner_var, name_var, idx_var;
@@ -559,12 +569,14 @@ expExpression_getData( unsigned int reg, void *clientarg )
                 row = NULL;
         }
     }
-    if (!entry->deleted) {
+    if (!entry->deleted && !(entry->flags & EXP_FLAG_REC_HIT)) {
         entry->count = inst_count;
         (void)expExpression_getNumEntries(0);
     }
 
 out:
+    if (own_eval)
+        entry->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
     expExpression_release(entry);
 }
 
