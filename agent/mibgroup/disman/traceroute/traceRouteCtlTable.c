@@ -726,14 +726,27 @@ traceRouteProbeHistoryTable_delLast(struct traceRouteCtlTable_data
     struct header_complex_index *hciptr2 = NULL;
     struct header_complex_index *hcilast = NULL;
     struct traceRouteProbeHistoryTable_data *StorageTmp = NULL;
+    struct traceRouteProbeHistoryTable_data *extracted;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
     size_t          newoid_len = 0;
-    time_t          last_time = 2147483647;
+    time_t          last_time = 0;
     time_t          tp;
+    unsigned long   last_index = 0;
+    int             found = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlOperationName */
+    if (!thedata)
+        return;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return;
+    }
 
     memset(newoid, '\0', sizeof(oid) * MAX_OID_LEN);
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
@@ -742,28 +755,47 @@ traceRouteProbeHistoryTable_delLast(struct traceRouteCtlTable_data
     if (newoid_len == 0)
         return;
 
-    for (hcilast = hciptr2 = traceRouteProbeHistoryTableStorage;
+    for (hciptr2 = traceRouteProbeHistoryTableStorage;
          hciptr2 != NULL; hciptr2 = hciptr2->next) {
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
-
             StorageTmp =
-                header_complex_get_from_oid
-                (traceRouteProbeHistoryTableStorage, hciptr2->name,
-                 hciptr2->namelen);
+                (struct traceRouteProbeHistoryTable_data *) hciptr2->data;
+            if (!StorageTmp)
+                continue;
             tp = StorageTmp->traceRouteProbeHistoryTime_time;
 
-            if (last_time > tp) {
+            if (!found || tp < last_time ||
+                (tp == last_time &&
+                 StorageTmp->traceRouteProbeHistoryIndex < last_index)) {
                 last_time = tp;
+                last_index = StorageTmp->traceRouteProbeHistoryIndex;
                 hcilast = hciptr2;
+                found = 1;
             }
-
         }
     }
-    header_complex_extract_entry(&traceRouteProbeHistoryTableStorage, hcilast);
+    if (!hcilast)
+        return;
+
+    extracted =
+        header_complex_extract_entry(&traceRouteProbeHistoryTableStorage,
+                                     hcilast);
+    if (extracted) {
+        struct traceRouteProbeHistoryTable_data **pp;
+
+        for (pp = &thedata->traceRouteProbeHis; *pp != NULL;
+             pp = &(*pp)->next) {
+            if (*pp == extracted) {
+                *pp = extracted->next;
+                break;
+            }
+        }
+        free_traceRouteProbeHistoryTable_data(extracted);
+    }
     DEBUGMSGTL(("traceRouteProbeHistoryTable",
                 "delete the last one success!\n"));
-    vars = NULL;
 }
 
 

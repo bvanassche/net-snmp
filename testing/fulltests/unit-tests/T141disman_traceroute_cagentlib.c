@@ -302,7 +302,8 @@ test_main(void)
     /* Short-prefix OID safety, *_del pointer clearing, and ifaddrlist */
     {
         struct traceRouteCtlTable_data *ctl_short, *ctl_long;
-        struct traceRouteProbeHistoryTable_data *h_short;
+        struct traceRouteProbeHistoryTable_data *h_short, *h_head, *h_mid,
+                                                *h_tail;
         struct traceRouteHopsTable_data *hop_short, *hop_long;
         struct ifaddrlist *al = NULL;
         char errbuf[132];
@@ -325,12 +326,60 @@ test_main(void)
            traceRouteHopsTable_count(ctl_long) == 1,
            "prefix helpers skip shorter-index entries without OOB read");
 
+        traceRouteProbeHistoryTable_delLast(ctl_long);
+        OK(traceRouteProbeHistoryTable_count(ctl_short) == 1 &&
+           traceRouteProbeHistoryTable_count(ctl_long) == 0,
+           "delLast does not evict unrelated row when target has zero history");
+
+        h_head = _t141_make_hist("o141_long", "long_traceroute_name", 1,
+                                 (time_t)2600000000LL);
+        h_mid = _t141_make_hist("o141_long", "long_traceroute_name", 2,
+                                (time_t)2500000000LL);
+        h_tail = _t141_make_hist("o141_long", "long_traceroute_name", 3,
+                                 (time_t)2700000000LL);
+        if (ctl_long && h_head && h_mid && h_tail) {
+            h_head->next = h_mid;
+            h_mid->next = h_tail;
+            h_tail->next = NULL;
+            ctl_long->traceRouteProbeHis = h_head;
+        }
+        traceRouteProbeHistoryTable_delLast(ctl_long);
+        OK(ctl_long && traceRouteProbeHistoryTable_count(ctl_long) == 2 &&
+           traceRouteProbeHistoryTable_count(ctl_short) == 1 &&
+           ctl_long->traceRouteProbeHis == h_head &&
+           h_head->next == h_tail,
+           "delLast handles post-2038 timestamps and unlinks middle node cleanly");
+
         traceRouteProbeHistoryTable_del(ctl_long);
         traceRouteHopsTable_del(ctl_long);
         OK(ctl_long && ctl_long->traceRouteProbeHis == NULL &&
            ctl_long->traceRouteHops == NULL &&
            traceRouteHopsTable_count(ctl_short) == 1,
            "del helpers clear parent list pointers and preserve unrelated rows");
+
+        /* delLast tie-breaks equal timestamps by lowest ProbeHistoryIndex */
+        if (ctl_long) {
+            struct traceRouteProbeHistoryTable_data *t10, *t5, *t20;
+
+            t10 = _t141_make_hist("o141_long", "long_traceroute_name", 10,
+                                  (time_t) 2800000000LL);
+            t5 = _t141_make_hist("o141_long", "long_traceroute_name", 5,
+                                 (time_t) 2800000000LL);
+            t20 = _t141_make_hist("o141_long", "long_traceroute_name", 20,
+                                  (time_t) 2800000000LL);
+            if (t10 && t5 && t20) {
+                t10->next = t5;
+                t5->next = t20;
+                t20->next = NULL;
+                ctl_long->traceRouteProbeHis = t10;
+                traceRouteProbeHistoryTable_delLast(ctl_long);
+                OK(traceRouteProbeHistoryTable_count(ctl_long) == 2 &&
+                   ctl_long->traceRouteProbeHis == t10 &&
+                   t10->next == t20,
+                   "delLast tie-breaks equal timestamps by lowest history index");
+            }
+        }
+
 
         /* ST_VOLATILE skip and ST_PERMANENT round-trip across traceroute tables */
         if (ctl_short) {
