@@ -483,6 +483,8 @@ parse_mteENotTable(const char *token, char *line)
 
     entry->mteEventActions |= MTE_EVENT_NOTIFICATION;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
+    if (!entry->session)
+        entry->flags       |= MTE_EVENT_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -494,6 +496,7 @@ parse_mteESetTable(const char *token, char *line)
     char   owner[MTE_STR1_LEN+1];
     char   ename[MTE_STR1_LEN+1];
     void  *vp;
+    unsigned int tmp = 0;
     size_t len;
     struct mteEvent  *entry;
 
@@ -525,13 +528,20 @@ parse_mteESetTable(const char *token, char *line)
                                      &entry->mteSetOID_len);
     }
     line  = read_config_read_data_long(line, &entry->mteSetValue);
+
     len   = MTE_STR2_LEN; vp = entry->mteSetTarget;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     len   = MTE_STR2_LEN; vp = entry->mteSetContext;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (line) {
+        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
+        entry->flags |= (tmp & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
+    }
 
     entry->mteEventActions |= MTE_EVENT_SET;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
+    if (!entry->session)
+        entry->flags       |= MTE_EVENT_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -551,6 +561,8 @@ store_mteETable(int majorID, int minorID, void *serverarg, void *clientarg)
 
 
     DEBUGMSGTL(("disman:event:conf", "Storing mteEventTable config:\n"));
+    if (!event_table_data)
+        return SNMPERR_SUCCESS;
 
     for (row = netsnmp_tdata_row_first( event_table_data );
          row;
@@ -670,6 +682,9 @@ clear_mteETable(int majorID, int minorID, void *serverarg, void *clientarg)
 {
     netsnmp_tdata_row    *row;
     netsnmp_variable_list owner_var;
+
+    if (!event_table_data)
+        return SNMPERR_SUCCESS;
 
     /*
      * We're only interested in entries set up via the config files

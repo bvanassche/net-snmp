@@ -992,6 +992,40 @@ test_main(void)
         }
     }
 
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+    /*
+     * 11. Persistent _mteENotTable/_mteESetTable restore flags & NO_OWNER fallback.
+     */
+    {
+        char enot_line[] = "\"o137\" \"ev_no_owner\" .1.3.6.1.2.1.1.3.0 \"\" \"\"";
+        char eset_line[256];
+        netsnmp_tdata_row *erow;
+        struct mteEvent *ev;
+
+        parse_mteENotTable("_mteENotTable", enot_line);
+        erow = netsnmp_tdata_row_first(event_table_data);
+        ev = (erow && erow->data) ? (struct mteEvent *)erow->data : NULL;
+        OK(ev != NULL && (ev->flags & MTE_EVENT_FLAG_NO_OWNER),
+           "parse_mteENotTable sets NO_OWNER when session is missing");
+        if (erow)
+            mteEvent_removeEntry(erow);
+
+        snprintf(eset_line, sizeof(eset_line),
+                 "\"o137\" \"ev_set_wild\" .1.3.6.1.2.1.1.4.0 7 \"\" \"\" %u",
+                 (unsigned)(MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
+        parse_mteESetTable("_mteESetTable", eset_line);
+        erow = netsnmp_tdata_row_first(event_table_data);
+        ev = (erow && erow->data) ? (struct mteEvent *)erow->data : NULL;
+        OK(ev != NULL &&
+           (ev->flags & MTE_SET_FLAG_OBJWILD) &&
+           (ev->flags & MTE_SET_FLAG_CTXWILD) &&
+           (ev->flags & MTE_EVENT_FLAG_NO_OWNER),
+           "parse_mteESetTable restores wildcard flags and NO_OWNER fallback");
+        if (erow)
+            mteEvent_removeEntry(erow);
+    }
+#endif
+
     if (cli) {
         static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
         static const oid dis_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 24, 0 };
