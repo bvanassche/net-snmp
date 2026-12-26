@@ -118,6 +118,9 @@ mteObjects_createEntry(const char *owner, const char *oname, int index, int flag
     size_t owner_len = (owner) ? strlen(owner) : 0;
     size_t oname_len = (oname) ? strlen(oname) : 0;
 
+    if (!objects_table_data)
+        return NULL;
+
     /*
      * Create the mteObjects entry, and the
      * (table-independent) row wrapper structure...
@@ -138,12 +141,18 @@ mteObjects_createEntry(const char *owner, const char *oname, int index, int flag
      * ... initialize this row with the indexes supplied
      *     and the default values for the row...
      */
-    if (owner)
+    if (owner) {
+        if (owner_len >= sizeof(entry->mteOwner))
+            owner_len = sizeof(entry->mteOwner) - 1;
         memcpy(entry->mteOwner, owner, owner_len);
+    }
     netsnmp_tdata_row_add_index(row,         ASN_OCTET_STR,
                                 entry->mteOwner, owner_len);
-    if (oname)
+    if (oname) {
+        if (oname_len >= sizeof(entry->mteOName))
+            oname_len = sizeof(entry->mteOName) - 1;
         memcpy(entry->mteOName, oname, oname_len);
+    }
     netsnmp_tdata_row_add_index(row,         ASN_OCTET_STR,
                                 entry->mteOName, oname_len);
     entry->mteOIndex = index;

@@ -11,7 +11,8 @@
     !defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE) || \
     !defined(USING_DISMAN_EVENT_MTEOBJECTS_MODULE) || \
     !defined(USING_DISMAN_EVENT_MTEEVENT_MODULE) || \
-    defined(NETSNMP_FEATURE_REMOVE_MTETRIGGER_REMOVEENTRY)
+    defined(NETSNMP_FEATURE_REMOVE_MTETRIGGER_REMOVEENTRY) || \
+    defined(NETSNMP_FEATURE_REMOVE_MTEEVENT_REMOVEENTRY)
 printf("1..0 # skip DisMan Event modules or callback transport disabled\n");
 __did_plan = 1;
 return 0;
@@ -242,6 +243,44 @@ test_main(void)
             mteObjects_removeEntry(orow_keep);
     }
 #endif
+
+    /*
+     * 5. createEntry functions return NULL on duplicates and clamp oversize names.
+     */
+    {
+        char long_name[48];
+        netsnmp_tdata_row *t1, *t2, *e1, *e2, *o1, *o2;
+
+        memset(long_name, 'z', sizeof(long_name) - 1);
+        long_name[sizeof(long_name) - 1] = '\0';
+
+        t1 = mteTrigger_createEntry(long_name, long_name, 0);
+        t2 = mteTrigger_createEntry(long_name, long_name, 0);
+        OK(t1 != NULL && t1->data != NULL && t2 == NULL &&
+           ((struct mteTrigger *)t1->data)->mteOwner[MTE_STR1_LEN] == '\0' &&
+           ((struct mteTrigger *)t1->data)->mteTName[MTE_STR1_LEN] == '\0',
+           "mteTrigger_createEntry rejects duplicates and NUL-terminates names");
+        if (t1)
+            mteTrigger_removeEntry(t1);
+
+        e1 = mteEvent_createEntry(long_name, long_name, 0);
+        e2 = mteEvent_createEntry(long_name, long_name, 0);
+        OK(e1 != NULL && e1->data != NULL && e2 == NULL &&
+           ((struct mteEvent *)e1->data)->mteOwner[MTE_STR1_LEN] == '\0' &&
+           ((struct mteEvent *)e1->data)->mteEName[MTE_STR1_LEN] == '\0',
+           "mteEvent_createEntry rejects duplicates and NUL-terminates names");
+        if (e1)
+            mteEvent_removeEntry(e1);
+
+        o1 = mteObjects_createEntry(long_name, long_name, 1, 0);
+        o2 = mteObjects_createEntry(long_name, long_name, 1, 0);
+        OK(o1 != NULL && o1->data != NULL && o2 == NULL &&
+           ((struct mteObject *)o1->data)->mteOwner[MTE_STR1_LEN] == '\0' &&
+           ((struct mteObject *)o1->data)->mteOName[MTE_STR1_LEN] == '\0',
+           "mteObjects_createEntry rejects duplicates and NUL-terminates names");
+        if (o1)
+            mteObjects_removeEntry(o1);
+    }
 
     netsnmp_query_set_default_session(NULL);
     if (cli)

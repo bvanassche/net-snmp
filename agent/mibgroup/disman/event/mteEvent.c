@@ -160,8 +160,12 @@ mteEvent_createEntry(const char *mteOwner, const char *mteEName, int fixed)
     size_t mteOwner_len = (mteOwner) ? strlen(mteOwner) : 0;
     size_t mteEName_len = (mteEName) ? strlen(mteEName) : 0;
 
+    if (!event_table_data)
+        return NULL;
+
     DEBUGMSGTL(("disman:event:table", "Create event entry (%s, %s)\n",
-                                       mteOwner, mteEName));
+                                       mteOwner ? mteOwner : "",
+                                       mteEName ? mteEName : ""));
     /*
      * Create the mteEvent entry, and the
      * (table-independent) row wrapper structure...
@@ -181,23 +185,34 @@ mteEvent_createEntry(const char *mteOwner, const char *mteEName, int fixed)
      * ... initialize this row with the indexes supplied
      *     and the default values for the row...
      */
-    if (mteOwner)
+    if (mteOwner) {
+        if (mteOwner_len >= sizeof(entry->mteOwner))
+            mteOwner_len = sizeof(entry->mteOwner) - 1;
         memcpy(entry->mteOwner, mteOwner, mteOwner_len);
+    }
     netsnmp_table_row_add_index(row, ASN_OCTET_STR,
                                 entry->mteOwner, mteOwner_len);
-    if (mteEName)
+    if (mteEName) {
+        if (mteEName_len >= sizeof(entry->mteEName))
+            mteEName_len = sizeof(entry->mteEName) - 1;
         memcpy(entry->mteEName, mteEName, mteEName_len);
+    }
     netsnmp_table_row_add_index(row, ASN_PRIV_IMPLIED_OCTET_STR,
                                 entry->mteEName, mteEName_len);
 
     entry->mteNotification_len = 2;  /* .0.0 */
+    entry->mteSetOID_len       = 2;  /* .0.0 */
     if (fixed)
         entry->flags |= MTE_EVENT_FLAG_FIXED;
 
     /*
      * ... and insert the row into the (common) table container
      */
-    netsnmp_tdata_add_row(event_table_data, row);
+    if (netsnmp_tdata_add_row(event_table_data, row) != SNMPERR_SUCCESS) {
+        netsnmp_tdata_delete_row(row);
+        SNMP_FREE(entry);
+        return NULL;
+    }
     DEBUGMSGTL(("disman:event:table", "Event entry created\n"));
     return row;
 }

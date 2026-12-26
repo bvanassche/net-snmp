@@ -95,8 +95,12 @@ mteTrigger_createEntry(const char *mteOwner, char *mteTName, int fixed)
     size_t mteOwner_len = (mteOwner) ? strlen(mteOwner) : 0;
     size_t mteTName_len = (mteTName) ? strlen(mteTName) : 0;
 
+    if (!trigger_table_data)
+        return NULL;
+
     DEBUGMSGTL(("disman:event:table", "Create trigger entry (%s, %s)\n",
-                                       mteOwner, mteTName));
+                                       mteOwner ? mteOwner : "",
+                                       mteTName ? mteTName : ""));
     /*
      * Create the mteTrigger entry, and the
      * (table-independent) row wrapper structure...
@@ -116,12 +120,18 @@ mteTrigger_createEntry(const char *mteOwner, char *mteTName, int fixed)
      * ... initialize this row with the indexes supplied
      *     and the default values for the row...
      */
-    if (mteOwner)
+    if (mteOwner) {
+        if (mteOwner_len >= sizeof(entry->mteOwner))
+            mteOwner_len = sizeof(entry->mteOwner) - 1;
         memcpy(entry->mteOwner, mteOwner, mteOwner_len);
+    }
     netsnmp_table_row_add_index(row, ASN_OCTET_STR,
                                 entry->mteOwner, mteOwner_len);
-    if (mteTName)
+    if (mteTName) {
+        if (mteTName_len >= sizeof(entry->mteTName))
+            mteTName_len = sizeof(entry->mteTName) - 1;
         memcpy(entry->mteTName, mteTName, mteTName_len);
+    }
     netsnmp_table_row_add_index(row, ASN_PRIV_IMPLIED_OCTET_STR,
                                 entry->mteTName, mteTName_len);
 
@@ -145,7 +155,11 @@ mteTrigger_createEntry(const char *mteOwner, char *mteTName, int fixed)
     /*
      * ... and insert the row into the (common) table container
      */
-    netsnmp_tdata_add_row(trigger_table_data, row);
+    if (netsnmp_tdata_add_row(trigger_table_data, row) != SNMPERR_SUCCESS) {
+        netsnmp_tdata_delete_row(row);
+        SNMP_FREE(entry);
+        return NULL;
+    }
     DEBUGMSGTL(("disman:event:table", "Trigger entry created\n"));
     return row;
 }
