@@ -1678,6 +1678,8 @@ store_mteTTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
 
     DEBUGMSGTL(("disman:event:conf", "Storing mteTriggerTable config:\n"));
+    if (!trigger_table_data)
+        return SNMPERR_SUCCESS;
 
     for (row = netsnmp_tdata_row_first( trigger_table_data );
          row;

@@ -1213,6 +1213,24 @@ test_main(void)
            "standalone mteTriggerBooleanTable shutdown frees shared trigger container");
     }
 #endif /* USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE */
+    /*
+     * 14b. store_mteOTable and store_mteTTable handle NULL containers safely.
+     */
+    {
+        netsnmp_tdata *saved_trig = trigger_table_data;
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+        netsnmp_tdata *saved_obj = objects_table_data;
+
+        objects_table_data = NULL;
+        OK(store_mteOTable(0, 0, NULL, NULL) == SNMPERR_SUCCESS,
+           "store_mteOTable returns SNMPERR_SUCCESS when objects_table_data is NULL");
+        objects_table_data = saved_obj;
+#endif
+        trigger_table_data = NULL;
+        OK(store_mteTTable(0, 0, NULL, NULL) == SNMPERR_SUCCESS,
+           "store_mteTTable returns SNMPERR_SUCCESS when trigger_table_data is NULL");
+        trigger_table_data = saved_trig;
+    }
 
     netsnmp_query_set_default_session(NULL);
     if (cli)

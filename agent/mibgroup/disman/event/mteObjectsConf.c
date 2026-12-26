@@ -192,6 +192,8 @@ store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
 
     DEBUGMSGTL(("disman:event:conf", "Storing mteObjectTable config:\n"));
+    if (!objects_table_data)
+        return SNMPERR_SUCCESS;
 
     for (row = netsnmp_tdata_row_first( objects_table_data );
          row;
