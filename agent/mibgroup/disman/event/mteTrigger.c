@@ -68,6 +68,11 @@ _mteTrigger_dump(void)
     netsnmp_tdata_row *row;
     int i = 0;
 
+    if (!trigger_table_data) {
+        DEBUGMSGTL(("disman:event:dump", "TriggerTable not initialized\n"));
+        return;
+    }
+
     for (row = netsnmp_tdata_row_first(trigger_table_data);
          row;
          row = netsnmp_tdata_row_next(trigger_table_data, row)) {
@@ -1634,11 +1639,15 @@ long _mteTrigger_countEntries(void)
     netsnmp_tdata_row *row;
     long count = 0;
 
+    if (!trigger_table_data)
+        return 0;
+
     for (row = netsnmp_tdata_row_first(trigger_table_data);
          row;
          row = netsnmp_tdata_row_next(trigger_table_data, row)) {
         entry  = (struct mteTrigger *)row->data;
-        count += entry->count;
+        if (entry)
+            count += entry->count;
     }
 
     return count;

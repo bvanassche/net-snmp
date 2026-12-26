@@ -39,11 +39,18 @@ return 0;
 #ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
 #include "disman/event/mteEventConf.h"
 #endif
+#ifdef USING_DISMAN_EVENT_MTESCALARS_MODULE
+#include "disman/event/mteScalars.h"
+#endif
 
 static int _t137_phase = 0;
 static int _t137_set_calls = 0;
 
 void mteTrigger_run(unsigned int reg, void *clientarg);
+#ifndef NETSNMP_FEATURE_REMOVE_DISMAN_DEBUGGING
+void _mteTrigger_dump(void);
+void _mteEvent_dump(void);
+#endif
 
 static int
 _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -1259,6 +1266,59 @@ test_main(void)
 #endif
     }
 
+    {
+#ifndef NETSNMP_FEATURE_REMOVE_DISMAN_DEBUGGING
+        _mteTrigger_dump();
+        _mteEvent_dump();
+        OK(1, "_mteTrigger_dump and _mteEvent_dump handle NULL tables safely");
+#else
+        OK(1, "dump helpers disabled");
+#endif
+        {
+            netsnmp_variable_list head;
+
+            memset(&head, 0, sizeof(head));
+            OK(mteTrigger_getNumEntries(0) == 0,
+               "mteTrigger_getNumEntries returns 0 when trigger_table_data is NULL");
+            OK(mteEvent_fire("o137", "ev", NULL, NULL, 0) == -1,
+               "mteEvent_fire handles NULL event_table_data safely");
+            OK(mteObjects_vblist(&head, "o137", "obj", NULL, 0) == 1,
+               "mteObjects_vblist handles NULL objects_table_data safely");
+        }
+#ifdef USING_DISMAN_EVENT_MTESCALARS_MODULE
+        {
+            static oid res_inst_oid[] = {
+                1, 3, 6, 1, 2, 1, 88, 1, 1, MTE_RESOURCE_SAMPLE_INSTANCES, 0
+            };
+            netsnmp_mib_handler *handler;
+            netsnmp_handler_registration *reginfo;
+            netsnmp_agent_request_info *reqinfo;
+            netsnmp_request_info *req;
+            netsnmp_variable_list vb;
+            int rc;
+
+            handler = netsnmp_create_handler("mteResource",
+                                             handle_mteResourceGroup);
+            reginfo = netsnmp_handler_registration_create(
+                "mteResource", handler, res_inst_oid,
+                OID_LENGTH(res_inst_oid) - 2, HANDLER_CAN_RONLY);
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            memset(&vb, 0, sizeof(vb));
+            snmp_set_var_objid(&vb, res_inst_oid, OID_LENGTH(res_inst_oid));
+            req->requestvb = &vb;
+            reqinfo->mode = MODE_GET;
+            rc = handle_mteResourceGroup(handler, reginfo, reqinfo, req);
+            OK(rc == SNMP_ERR_NOERROR && vb.type == ASN_GAUGE &&
+               *vb.val.integer == 0,
+               "mteScalars MODE_GET after shutdown reports 0 without crash");
+            snmp_reset_var_buffers(&vb);
+            free(req);
+            free(reqinfo);
+            netsnmp_handler_registration_free(reginfo);
+        }
+#endif
+    }
     snmp_shutdown("T137event");
     shutdown_agent();
     SOCK_CLEANUP;

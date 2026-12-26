@@ -307,9 +307,9 @@ mteObjects_vblist( netsnmp_variable_list *vblist,
     oid    name[MAX_OID_LEN];
     size_t name_len;
 
-    if (!oname || !*oname) {
+    if (!objects_table_data || !owner || !oname || !*oname) {
         DEBUGMSGTL(("disman:event:objects", "No objects to add (%s)\n",
-                                         owner));
+                                         owner ? owner : ""));
         return 1;   /* Empty object name means nothing to add */
     }
 

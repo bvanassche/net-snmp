@@ -133,6 +133,11 @@ _mteEvent_dump(void)
     netsnmp_tdata_row *row;
     int i = 0;
 
+    if (!event_table_data) {
+        DEBUGMSGTL(("disman:event:dump", "EventTable not initialized\n"));
+        return;
+    }
+
     for (row = netsnmp_tdata_row_first(event_table_data);
          row;
          row = netsnmp_tdata_row_next(event_table_data, row)) {
@@ -277,7 +282,10 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
     netsnmp_variable_list owner_var, event_var;
 
     DEBUGMSGTL(("disman:event:fire", "Event fired (%s, %s)\n",
-                                      owner, event));
+                                      owner ? owner : "", event ? event : ""));
+
+    if (!event_table_data || !owner || !event)
+        return -1;
 
     /*
      * Retrieve the entry for the specified event
