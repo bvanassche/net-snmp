@@ -462,6 +462,56 @@ init_schedTable();
     }
 #endif
 
+    /* 5. parse_sched_periodic validation, parse_schedTable bounds & NULL container. */
+    {
+        char periodic_no_oid[] = "60";
+        char periodic_neg[] = "-5 .1.3.6.1.2.1.1.4.0 = 1";
+        char periodic_zero[] = "0s .1.3.6.1.2.1.1.4.0 = 1";
+        char periodic_ok[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
+        char empty_sched[] = "";
+        char empty_name_sched[] = "\"o1\" \"\"";
+        char full_sched[1024];
+        char owner32[SCHED_STR1_LEN + 1];
+        char descr255[SCHED_STR2_LEN + 1];
+        netsnmp_tdata_row *crow;
+        struct schedTable_entry *pe;
+
+        free_config();
+        parse_sched_periodic("repeat", periodic_no_oid);
+        parse_sched_periodic("repeat", periodic_neg);
+        parse_sched_periodic("repeat", periodic_zero);
+        OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+           "parse_sched_periodic rejects missing OID, negative, and zero frequencies");
+        parse_sched_periodic("repeat", periodic_ok);
+        crow = netsnmp_tdata_row_first(schedule_table);
+        pe = (crow && crow->data) ? (struct schedTable_entry *)crow->data : NULL;
+        OK(pe != NULL && strcmp(pe->schedName, "_conf001") == 0,
+           "failed parse_sched_periodic does not advance _conf counter");
+        if (crow)
+            schedTable_removeEntry(crow);
+
+        parse_schedTable("_schedTable", empty_sched);
+        parse_schedTable("_schedTable", empty_name_sched);
+        OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+           "parse_schedTable rejects empty line and empty name without creating bogus row");
+
+        memset(owner32, 'a', SCHED_STR1_LEN);
+        owner32[SCHED_STR1_LEN] = '\0';
+        memset(descr255, 'b', SCHED_STR2_LEN);
+        descr255[SCHED_STR2_LEN] = '\0';
+        snprintf(full_sched, sizeof(full_sched),
+                 "\"%s\" \"%s\" \"%s\" 10 0x .1.3.6.1 1 1 3",
+                 owner32, owner32, descr255);
+        parse_schedTable("_schedTable", full_sched);
+        crow = netsnmp_tdata_row_first(schedule_table);
+        OK(crow != NULL && crow->data != NULL &&
+           strlen(((struct schedTable_entry *)crow->data)->schedOwner) == SCHED_STR1_LEN &&
+           strlen(((struct schedTable_entry *)crow->data)->schedDescr) == SCHED_STR2_LEN,
+           "parse_schedTable preserves full 32-byte owner and 255-byte descr");
+        if (crow)
+            schedTable_removeEntry(crow);
+    }
+
     /* Config reload (free_config) frees static rows and resets names. */
     {
         char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";

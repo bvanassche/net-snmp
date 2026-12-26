@@ -104,9 +104,8 @@ parse_sched_periodic( const char *token, char *line )
     long   value = 0;
     oid    variable[ MAX_OID_LEN], *var_ptr = variable;
     size_t var_len = MAX_OID_LEN;
-    
-    schedEntries++;
-    snprintf(buf, sizeof(buf), "_conf%03d", schedEntries);
+
+    memset(variable, 0, sizeof(variable));
 
     DEBUGMSGTL(( "disman:schedule:conf", "periodic: %s %s\n", token, line));
     /*
@@ -114,8 +113,12 @@ parse_sched_periodic( const char *token, char *line )
      */
     line = copy_nword(line, tmpbuf, sizeof(tmpbuf));
     frequency = netsnmp_string_time_to_secs(tmpbuf);
-    if (frequency == -1) {
+    if (frequency <= 0) {
         config_perror("Illegal frequency specified");
+        return;
+    }
+    if (!line) {
+        config_perror("missing specification for schedVariable");
         return;
     }
 
@@ -134,17 +137,23 @@ parse_sched_periodic( const char *token, char *line )
         while (line && isspace((unsigned char)(*line))) {
             line++;
         }
+        if (!line || !*line) {
+            config_perror("missing value after '='");
+            return;
+        }
     }
     line = read_config_read_data_long(line, &value);
     
     /*
      * Create an entry in the schedTable
      */
+    snprintf(buf, sizeof(buf), "_conf%03d", schedEntries + 1);
     row   = schedTable_createEntry( "snmpd.conf", buf );
     if (!row || !row->data) {
         config_perror("create schedule entry failure");
         return;
     }
+    schedEntries++;
     entry = (struct schedTable_entry *)row->data;
 
     entry->schedInterval     = frequency;
@@ -361,10 +370,18 @@ parse_schedTable( const char *token, char *line )
      */
     memset( owner, 0, sizeof(owner));
     memset( name,  0, sizeof(name));
-    len  = SCHED_STR1_LEN; vp = owner;
+    len  = sizeof(owner); vp = owner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len  = SCHED_STR1_LEN; vp = name;
+    if (!line) {
+        config_perror("missing schedule name");
+        return;
+    }
+    len  = sizeof(name); vp = name;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (name[0] == '\0') {
+        config_perror("missing schedule name");
+        return;
+    }
     row  = schedTable_createEntry(owner, name);
     if (!row || !row->data) {
         config_perror("create schedule entry failure");
@@ -376,7 +393,7 @@ parse_schedTable( const char *token, char *line )
     /*
      * Read in the column values.
      */
-    len  = SCHED_STR2_LEN; vp = entry->schedDescr;
+    len  = sizeof(entry->schedDescr); vp = entry->schedDescr;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     line = read_config_read_data_ulong(ASN_UNSIGNED, line,
                                        &entry->schedInterval);
@@ -396,7 +413,7 @@ parse_schedTable( const char *token, char *line )
         }
     }
 
-    len  = SCHED_STR1_LEN; vp = entry->schedContextName;
+    len  = sizeof(entry->schedContextName); vp = entry->schedContextName;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     if (line) {
         len  = MAX_OID_LEN;    vp = entry->schedVariable;
