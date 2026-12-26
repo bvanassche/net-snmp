@@ -224,6 +224,14 @@ CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."wpx".1 = INTEGER: cre
 capture_snmpget DISMAN-EXPRESSION-MIB::expExpressionPrefix.'"foo"."wpx"'
 CHECK '^DISMAN-EXPRESSION-MIB::expExpressionPrefix."foo"."wpx" = OID: IF-MIB::ifIndex$'
 
+# Error table entry with expErrorCount == 0 returns No Such Instance on GET
+capture_snmpget DISMAN-EXPRESSION-MIB::expErrorCode.'"foo"."cgo"'
+CHECK "No Such Instance currently exists at this OID"
+
+# absoluteValue objects must not expose delta discontinuity columns
+capture_snmpget DISMAN-EXPRESSION-MIB::expObjectDeltaDiscontinuityID."${on}".1
+CHECK "No Such Instance currently exists at this OID"
+
 # Trigger division-by-zero error and inspect expErrorTable + expExpressionErrors
 capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" s "1/0"
 CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "

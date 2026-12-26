@@ -132,8 +132,10 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry || !(entry->flags & EXP_FLAG_VALID))
+            if (!entry || !(entry->flags & EXP_FLAG_VALID)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPEXPRESSION:

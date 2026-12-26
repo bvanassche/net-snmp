@@ -1570,6 +1570,14 @@ test_main(void)
                 memset(&vb, 0, sizeof(vb));
                 req->requestvb = &vb;
                 req->agent_req_info = reqinfo;
+                reqinfo->mode = MODE_GET;
+                netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
+                OK(vb.type == SNMP_NOSUCHINSTANCE && req->processed,
+                   "expObjectTable MODE_GET returns NOSUCHINSTANCE for absoluteValue discont");
+
+                req->processed = 0;
+                req->status = 0;
+                snmp_reset_var_buffers(&vb);
                 snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
                                           ASN_OCTET_STR, "o138", 4);
                 snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,

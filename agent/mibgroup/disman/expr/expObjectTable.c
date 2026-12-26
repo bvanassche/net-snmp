@@ -134,8 +134,10 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct expObject *)netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry || !(entry->flags & EXP_OBJ_FLAG_VALID))
+            if (!entry || !(entry->flags & EXP_OBJ_FLAG_VALID)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTID:
@@ -157,22 +159,31 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                  * "This object [and the next two] are instantiated only if
                  *  expObjectSampleType is 'deltaValue' or 'changedValue'"
                  */
-                if ( entry->expObjectSampleType == 1 )
+                if ( entry->expObjectSampleType == EXPSAMPLETYPE_ABSOLUTE ) {
+                    netsnmp_set_request_error(reqinfo, request,
+                                              SNMP_NOSUCHINSTANCE);
                     continue;
+                }
                 snmp_set_var_typed_value(request->requestvb, ASN_OBJECT_ID,
                               (u_char *) entry->expObjDeltaD,
                                          entry->expObjDeltaD_len*sizeof(oid));
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:
-                if ( entry->expObjectSampleType == 1 )
+                if ( entry->expObjectSampleType == EXPSAMPLETYPE_ABSOLUTE ) {
+                    netsnmp_set_request_error(reqinfo, request,
+                                              SNMP_NOSUCHINSTANCE);
                     continue;
+                }
                 ret = (entry->flags & EXP_OBJ_FLAG_DWILD) ?
                            TV_TRUE : TV_FALSE;
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER, ret);
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDTYPE:
-                if ( entry->expObjectSampleType == 1 )
+                if ( entry->expObjectSampleType == EXPSAMPLETYPE_ABSOLUTE ) {
+                    netsnmp_set_request_error(reqinfo, request,
+                                              SNMP_NOSUCHINSTANCE);
                     continue;
+                }
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER,
                                            entry->expObjDiscontinuityType);
                 break;
