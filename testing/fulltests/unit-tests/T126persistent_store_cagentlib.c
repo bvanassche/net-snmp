@@ -2258,7 +2258,7 @@ run_t126(void)
         char            ostrunc[] = "\"o126\" \"objtrunc\" 1 .1.3.6.1 1";
         netsnmp_variable_list ovar, nvar, ivar;
         netsnmp_tdata_row *crow;
-        long            idx = 2;
+        u_long          idx;
 
         init_objects_table_data();
         parse_mteOTable("_mteOTable", obuf1);
@@ -2268,7 +2268,7 @@ run_t126(void)
         idx = 1;
         snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126", 4);
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "ob1", 3);
-        snmp_set_var_typed_value(&ivar, ASN_INTEGER, &idx, sizeof(idx));
+        snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx, sizeof(idx));
         ovar.next_variable = &nvar;
         nvar.next_variable = &ivar;
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
@@ -2280,7 +2280,7 @@ run_t126(void)
 
         idx = 2;
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obtrunc", 7);
-        snmp_set_var_typed_value(&ivar, ASN_INTEGER, &idx, sizeof(idx));
+        snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx, sizeof(idx));
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
         OK(crow && crow->data &&
            ((struct mteObject *)crow->data)->mteObjectID_len != MAX_OID_LEN,
@@ -2288,7 +2288,7 @@ run_t126(void)
 
         idx = 1;
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "ob1", 3);
-        snmp_set_var_typed_value(&ivar, ASN_INTEGER, &idx, sizeof(idx));
+        snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx, sizeof(idx));
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
         OK(crow && crow->data &&
            ((struct mteObject *)crow->data)->mteObjectID_len == 6 &&

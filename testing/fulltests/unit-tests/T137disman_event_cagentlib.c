@@ -1050,6 +1050,24 @@ test_main(void)
     }
 
     /*
+     * 13. mteObjects_createEntry stores unsigned mteOIndex (ASN_UNSIGNED).
+     */
+    {
+        netsnmp_tdata_row *orow;
+        struct mteObject *ob;
+
+        orow = mteObjects_createEntry("o137", "u32_idx", 0x80000001UL, 0);
+        ob = (orow && orow->data) ? (struct mteObject *)orow->data : NULL;
+        OK(ob != NULL && ob->mteOIndex == 0x80000001UL &&
+           orow->indexes && orow->indexes->next_variable &&
+           orow->indexes->next_variable->next_variable &&
+           orow->indexes->next_variable->next_variable->type == ASN_UNSIGNED,
+           "mteObjects_createEntry uses ASN_UNSIGNED for mteOIndex > INT_MAX");
+        if (orow)
+            mteObjects_removeEntry(orow);
+    }
+
+    /*
      * 17. mteObjects_vblist filters invalid/inactive/empty-OID objects,
      *     parse_* rejects empty names/index=0/invalid bool op, setEvent parses
      *     -I carefully, and trigger enable/disable + failed delta queries work.

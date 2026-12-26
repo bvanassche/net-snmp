@@ -45,7 +45,7 @@ init_mteObjects(void)
 
 
 void
-_init_default_mteObject( const char *oname, const char *object, int index, int wcard)
+_init_default_mteObject( const char *oname, const char *object, u_long index, int wcard)
 {
     struct mteObject *entry;
 
@@ -111,7 +111,7 @@ _init_default_mteObject_lists( int majorID, int minorID,
  * Create a new row in the object table 
  */
 netsnmp_tdata_row      *
-mteObjects_createEntry(const char *owner, const char *oname, int index, int flags)
+mteObjects_createEntry(const char *owner, const char *oname, u_long index, int flags)
 {
     struct mteObject   *entry;
     netsnmp_tdata_row  *row, *row2;
@@ -156,8 +156,8 @@ mteObjects_createEntry(const char *owner, const char *oname, int index, int flag
     netsnmp_tdata_row_add_index(row,         ASN_OCTET_STR,
                                 entry->mteOName, oname_len);
     entry->mteOIndex = index;
-    netsnmp_tdata_row_add_index(row, ASN_INTEGER,
-                                &entry->mteOIndex, sizeof(long));
+    netsnmp_tdata_row_add_index(row, ASN_UNSIGNED,
+                                &entry->mteOIndex, sizeof(u_long));
 
     entry->mteObjectID_len = 2;  /* .0.0 */
     if (flags & MTE_OBJECT_FLAG_FIXED)
@@ -209,7 +209,7 @@ mteObjects_createEntry(const char *owner, const char *oname, int index, int flag
  * Add a row to the object table 
  */
 struct mteObject *
-mteObjects_addOID(const char *owner, const char *oname, int index,
+mteObjects_addOID(const char *owner, const char *oname, u_long index,
                   const char *oid_name_buf, int wild )
 {
     netsnmp_tdata_row *row;

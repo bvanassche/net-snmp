@@ -73,14 +73,13 @@ parse_mteOTable(const char *token, char *line)
     row = NULL;
     if (objects_table_data) {
         netsnmp_variable_list owner_var, oname_var, idx_var;
-        long tmp_idx = (long)index;
 
         memset(&owner_var, 0, sizeof(owner_var));
         memset(&oname_var, 0, sizeof(oname_var));
         memset(&idx_var, 0, sizeof(idx_var));
         snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR, owner, strlen(owner));
         snmp_set_var_typed_value(&oname_var, ASN_OCTET_STR, oname, strlen(oname));
-        snmp_set_var_typed_value(&idx_var, ASN_INTEGER, &tmp_idx, sizeof(tmp_idx));
+        snmp_set_var_typed_value(&idx_var, ASN_UNSIGNED, &index, sizeof(u_long));
         owner_var.next_variable = &oname_var;
         oname_var.next_variable = &idx_var;
         row = netsnmp_tdata_row_get_byidx(objects_table_data, &owner_var);
@@ -205,7 +204,7 @@ store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
         if ( entry->flags & MTE_OBJECT_FLAG_FIXED )
             continue;
 
-        DEBUGMSGTL(("disman:event:conf", "  Storing (%s %s %ld)\n",
+        DEBUGMSGTL(("disman:event:conf", "  Storing (%s %s %lu)\n",
                          entry->mteOwner, entry->mteOName, entry->mteOIndex));
         memset(line, 0, sizeof(line));
         strcat(line, "_mteOTable ");

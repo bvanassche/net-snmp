@@ -95,6 +95,7 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
     netsnmp_tdata_row          *row;
     char mteOwner[MTE_STR1_LEN+1];
     char mteOName[MTE_STR1_LEN+1];
+    u_long oindex;
 #endif
     long ret;
 
@@ -241,9 +242,11 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
+                    oindex = (u_long)
+                        *tinfo->indexes->next_variable->next_variable->val.integer;
                     if (tinfo->indexes->val_len > MTE_STR1_LEN ||
                         tinfo->indexes->next_variable->val_len > MTE_STR1_LEN ||
-                        *tinfo->indexes->next_variable->next_variable->val.integer < 1) {
+                        oindex == 0 || oindex > 0xffffffffUL) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -264,9 +267,8 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                                                   SNMP_ERR_NOACCESS);
                         return SNMP_ERR_NOERROR;
                     }
-                    ret = *tinfo->indexes->next_variable->next_variable->val.integer;
 
-                    row = mteObjects_createEntry(mteOwner, mteOName, ret, 0);
+                    row = mteObjects_createEntry(mteOwner, mteOName, oindex, 0);
                     if (!row) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_RESOURCEUNAVAILABLE);

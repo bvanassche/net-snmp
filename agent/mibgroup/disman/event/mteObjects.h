@@ -26,7 +26,7 @@ struct mteObject {
      */
     char            mteOwner[MTE_STR1_LEN+1];
     char            mteOName[MTE_STR1_LEN+1];
-    long            mteOIndex;
+    u_long          mteOIndex;
 
     /*
      * Column values
@@ -50,8 +50,8 @@ void               mteObjects_removeEntry(netsnmp_tdata_row *row);
 void               mteObjects_removeEntries(const char *owner,  char *oname);
 netsnmp_tdata_row *mteObjects_createEntry(  const char *owner,
 					    const char *oname,
-                                            int   oindex,  int  flags);
-struct mteObject * mteObjects_addOID(const char *owner, const char *oname, int index,
+                                            u_long oindex,  int  flags);
+struct mteObject * mteObjects_addOID(const char *owner, const char *oname, u_long index,
                                      const char *oid_name_buf, int wild );
 
 int  mteObjects_vblist(          netsnmp_variable_list *vblist,
