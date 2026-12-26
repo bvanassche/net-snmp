@@ -41,63 +41,70 @@ oid             traceRoutePathChange[] = { 1, 3, 6, 1, 2, 1, 81, 0, 1 };
 oid             traceRouteTestFailed[] = { 1, 3, 6, 1, 2, 1, 81, 0, 2 };
 oid             traceRouteTestCompleted[] = { 1, 3, 6, 1, 2, 1, 81, 0, 3 };
 
+#ifdef NETSNMP_NO_WRITE_SUPPORT
+#define TRACEROUTE_ACCESS NETSNMP_OLDAPI_RONLY
+#else
+#define TRACEROUTE_ACCESS NETSNMP_OLDAPI_RWRITE
+#endif
+
 struct variable2 traceRouteCtlTable_variables[] = {
     /*
      * magic number        , variable type , ro/rw , callback fn  , L, oidsuffix 
      */
 
-    {COLUMN_TRACEROUTECTLTARGETADDRESSTYPE, ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLTARGETADDRESSTYPE, ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 3}},
-    {COLUMN_TRACEROUTECTLTARGETADDRESS,   ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLTARGETADDRESS,   ASN_OCTET_STR, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 4}},
-    {COLUMN_TRACEROUTECTLBYPASSROUTETABLE,  ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLBYPASSROUTETABLE,  ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 5}},
-    {COLUMN_TRACEROUTECTLDATASIZE,     ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLDATASIZE,     ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 6}},
-    {COLUMN_TRACEROUTECTLTIMEOUT,      ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLTIMEOUT,      ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 7}},
-    {COLUMN_TRACEROUTECTLPROBESPERHOP, ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLPROBESPERHOP, ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 8}},
-    {COLUMN_TRACEROUTECTLPORT,         ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLPORT,         ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 9}},
-    {COLUMN_TRACEROUTECTLMAXTTL,       ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLMAXTTL,       ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 10}},
-    {COLUMN_TRACEROUTECTLDSFIELD,      ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLDSFIELD,      ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 11}},
-    {COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE, ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE, ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 12}},
-    {COLUMN_TRACEROUTECTLSOURCEADDRESS,   ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLSOURCEADDRESS,   ASN_OCTET_STR, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 13}},
-    {COLUMN_TRACEROUTECTLIFINDEX,       ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLIFINDEX,       ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 14}},
-    {COLUMN_TRACEROUTECTLMISCOPTIONS, ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLMISCOPTIONS, ASN_OCTET_STR, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 15}},
-    {COLUMN_TRACEROUTECTLMAXFAILURES,  ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLMAXFAILURES,  ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 16}},
-    {COLUMN_TRACEROUTECTLDONTFRAGMENT,  ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLDONTFRAGMENT,  ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 17}},
-    {COLUMN_TRACEROUTECTLINITIALTTL,   ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLINITIALTTL,   ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 18}},
-    {COLUMN_TRACEROUTECTLFREQUENCY,    ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLFREQUENCY,    ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 19}},
-    {COLUMN_TRACEROUTECTLSTORAGETYPE,   ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLSTORAGETYPE,   ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 20}},
-    {COLUMN_TRACEROUTECTLADMINSTATUS,   ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLADMINSTATUS,   ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 21}},
-    {COLUMN_TRACEROUTECTLDESCR,       ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLDESCR,       ASN_OCTET_STR, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 22}},
-    {COLUMN_TRACEROUTECTLMAXROWS,      ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLMAXROWS,      ASN_UNSIGNED, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 23}},
-    {COLUMN_TRACEROUTECTLTRAPGENERATION,  ASN_OCTET_STR, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLTRAPGENERATION,  ASN_OCTET_STR, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 24}},
-    {COLUMN_TRACEROUTECTLCREATEHOPSENTRIES, ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLCREATEHOPSENTRIES, ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 25}},
-    {COLUMN_TRACEROUTECTLTYPE,        ASN_OBJECT_ID, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLTYPE,        ASN_OBJECT_ID, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 26}},
-    {COLUMN_TRACEROUTECTLROWSTATUS,     ASN_INTEGER, NETSNMP_OLDAPI_RWRITE,
+    {COLUMN_TRACEROUTECTLROWSTATUS,     ASN_INTEGER, TRACEROUTE_ACCESS,
      var_traceRouteCtlTable, 2, {1, 27}}
 
 };
+#undef TRACEROUTE_ACCESS
 
 /*
  * global storage of our data, saved in and configured by header_complex() 
@@ -114,6 +121,10 @@ static void
 free_ifaddrlist(void);
 static void
 free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static void
+_traceroute_cleanup_pending_ops(void);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 int
 traceRouteResultsTable_add(struct traceRouteCtlTable_data *thedata);
 int
@@ -163,37 +174,42 @@ init_trResultsTable_ipv4(char *host,
     struct sockaddr whereto;        /* Who to try to reach */
     struct sockaddr_in *to = (struct sockaddr_in *) &whereto;
     struct hostinfo *hi;
+    const char     *addr_str;
+
+    if (!host || !*host) {
+        StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+        StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+        return;
+    }
 
     hi = gethostinfo(host);
-    if (hi == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable", "hi calloc %s\n",
-                    strerror(errno)));
-        exit(1);
+    if (hi == NULL || hi->n <= 0) {
+        DEBUGMSGTL(("traceRouteCtlTable", "init_trResultsTable_ipv4 failed for %s\n",
+                    host));
+        if (hi)
+            freehostinfo(hi);
+        StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+        StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+        return;
     }
 
     setsin(to, hi->addrs[0]);
-    if (inet_ntoa(to->sin_addr) == NULL) {
+    addr_str = inet_ntoa(to->sin_addr);
+    if (addr_str == NULL) {
         StorageTmp->traceRouteResultsIpTgtAddrType = 0;
         StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
         StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
     } else {
-        StorageTmp->traceRouteResultsIpTgtAddrType = 1;
-        StorageTmp->traceRouteResultsIpTgtAddr =
-            (char *) malloc(sizeof(char) *
-                            (strlen(inet_ntoa(to->sin_addr)) + 1));
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup(addr_str);
         if (StorageTmp->traceRouteResultsIpTgtAddr == NULL) {
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "traceRouteResultsIpTgtAddr malloc %s\n",
-                        strerror(errno)));
-            exit(1);
+            StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+            StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+        } else {
+            StorageTmp->traceRouteResultsIpTgtAddrType = 1;
+            StorageTmp->traceRouteResultsIpTgtAddrLen = strlen(addr_str);
         }
-
-        memcpy(StorageTmp->traceRouteResultsIpTgtAddr, inet_ntoa(to->sin_addr),
-               strlen(inet_ntoa(to->sin_addr)) + 1);
-        StorageTmp->traceRouteResultsIpTgtAddr[strlen(inet_ntoa(to->sin_addr))]
-            = '\0';
-        StorageTmp->traceRouteResultsIpTgtAddrLen =
-            strlen(inet_ntoa(to->sin_addr));
     }
     freehostinfo(hi);
 }
@@ -205,59 +221,45 @@ init_trResultsTable_ipv6(char *host,
     struct sockaddr_in6 whereto;    /* Who to try to reach */
     struct sockaddr_in6 *to = (struct sockaddr_in6 *) &whereto;
     struct hostent *hp = NULL;
-    /* struct hostenv hp; */
     char            pa[64];
 
-    memset(pa, '\0', 64);
-
+    memset(pa, '\0', sizeof(pa));
+    memset(&whereto, 0, sizeof(whereto));
     to->sin6_family = AF_INET6;
     to->sin6_port = htons(33434);
 
-    if (inet_pton(AF_INET6, host, &to->sin6_addr) > 0) {
-        StorageTmp->traceRouteResultsIpTgtAddrType = 2;
-        StorageTmp->traceRouteResultsIpTgtAddr =
-            (char *) malloc(sizeof(char) * (strlen(host) + 1));
+    if (host && *host && inet_pton(AF_INET6, host, &to->sin6_addr) > 0) {
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup(host);
         if (StorageTmp->traceRouteResultsIpTgtAddr == NULL) {
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "traceRouteResultsIpTgtAddr malloc %s\n",
-                        strerror(errno)));
-            exit(1);
+            StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+            StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+            return;
         }
-        memset(StorageTmp->traceRouteResultsIpTgtAddr, '\0',
-               sizeof(char) * (strlen(host) + 1));
-        memcpy(StorageTmp->traceRouteResultsIpTgtAddr, host, strlen(host) + 1);
-        StorageTmp->traceRouteResultsIpTgtAddr[strlen(host)] = '\0';
+        StorageTmp->traceRouteResultsIpTgtAddrType = 2;
         StorageTmp->traceRouteResultsIpTgtAddrLen = strlen(host);
     } else {
-        hp = gethostbyname2(host, AF_INET6);
-        if (hp != NULL) {
+        hp = (host && *host) ? gethostbyname2(host, AF_INET6) : NULL;
+        if (hp != NULL && hp->h_addrtype == AF_INET6 &&
+            hp->h_length == 16 && hp->h_addr_list[0] != NULL) {
             const char     *hostname;
 
-            memmove((caddr_t) & to->sin6_addr, hp->h_addr, 16);
-            hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, 64);
-            StorageTmp->traceRouteResultsIpTgtAddrType = 2;
-            StorageTmp->traceRouteResultsIpTgtAddr =
-                (char *) malloc(sizeof(char) * (strlen(hostname) + 1));
-            if (StorageTmp->traceRouteResultsIpTgtAddr == NULL) {
-                DEBUGMSGTL(("traceRouteCtlTable",
-                            "traceRouteResultsIpTgtAddr malloc %s\n",
-                            strerror(errno)));
-                exit(1);
+            memmove(&to->sin6_addr, hp->h_addr_list[0], 16);
+            hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, sizeof(pa));
+            if (hostname != NULL) {
+                StorageTmp->traceRouteResultsIpTgtAddr = strdup(hostname);
+                if (StorageTmp->traceRouteResultsIpTgtAddr != NULL) {
+                    StorageTmp->traceRouteResultsIpTgtAddrType = 2;
+                    StorageTmp->traceRouteResultsIpTgtAddrLen =
+                        strlen(hostname);
+                    return;
+                }
             }
-            memset(StorageTmp->traceRouteResultsIpTgtAddr, '\0',
-                   sizeof(char) * (strlen(hostname) + 1));
-            memcpy(StorageTmp->traceRouteResultsIpTgtAddr, hostname,
-                   strlen(hostname) + 1);
-            StorageTmp->traceRouteResultsIpTgtAddr[strlen(hostname)] = '\0';
-            StorageTmp->traceRouteResultsIpTgtAddrLen = strlen(hostname);
-        } else {
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "traceroute: unknown host %s\n", host));
-
-            StorageTmp->traceRouteResultsIpTgtAddrType = 0;
-            StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
-            StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
         }
+        DEBUGMSGTL(("traceRouteCtlTable",
+                    "traceroute: unknown host %s\n", host ? host : ""));
+        StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+        StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
     }
 }
 
@@ -268,59 +270,51 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
     netsnmp_variable_list *vars = NULL;
     char           *host = NULL;
 
-    host =
-        (char *) malloc(sizeof(char) *
-                        (item->traceRouteCtlTargetAddressLen + 1));
+    if (!item)
+        return;
 
+    host = malloc(item->traceRouteCtlTargetAddressLen + 1);
     if (host == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable", "host calloc %s\n",
-                    strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "host malloc failed\n"));
+        return;
     }
-
-    memset(host, '\0',
-	   sizeof(char) * (item->traceRouteCtlTargetAddressLen + 1));
-    strcpy(host, item->traceRouteCtlTargetAddress);
+    if (item->traceRouteCtlTargetAddressLen > 0 &&
+        item->traceRouteCtlTargetAddress)
+        memcpy(host, item->traceRouteCtlTargetAddress,
+               item->traceRouteCtlTargetAddressLen);
     host[item->traceRouteCtlTargetAddressLen] = '\0';
 
     StorageTmp = SNMP_MALLOC_STRUCT(traceRouteResultsTable_data);
     if (StorageTmp == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable", "StorageTmp malloc %s\n",
-                    strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "StorageTmp malloc failed\n"));
+        free(host);
+        return;
     }
 
     StorageTmp->traceRouteCtlOwnerIndex =
-        (char *) malloc(sizeof(char) *
-                        (item->traceRouteCtlOwnerIndexLen + 1));
-    if (StorageTmp->traceRouteCtlOwnerIndex == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "traceRouteCtlOwnerIndex malloc %s\n",
-                    strerror(errno)));
-        exit(1);
+        malloc(item->traceRouteCtlOwnerIndexLen + 1);
+    StorageTmp->traceRouteCtlTestName =
+        malloc(item->traceRouteCtlTestNameLen + 1);
+    if (!StorageTmp->traceRouteCtlOwnerIndex ||
+        !StorageTmp->traceRouteCtlTestName) {
+        free_traceRouteResultsTable_data(StorageTmp);
+        free(host);
+        return;
     }
 
-    memcpy(StorageTmp->traceRouteCtlOwnerIndex,
-           item->traceRouteCtlOwnerIndex,
-           item->traceRouteCtlOwnerIndexLen + 1);
+    if (item->traceRouteCtlOwnerIndexLen > 0 && item->traceRouteCtlOwnerIndex)
+        memcpy(StorageTmp->traceRouteCtlOwnerIndex,
+               item->traceRouteCtlOwnerIndex,
+               item->traceRouteCtlOwnerIndexLen);
     StorageTmp->traceRouteCtlOwnerIndex[item->traceRouteCtlOwnerIndexLen] =
         '\0';
     StorageTmp->traceRouteCtlOwnerIndexLen =
         item->traceRouteCtlOwnerIndexLen;
 
-    StorageTmp->traceRouteCtlTestName =
-        (char *) malloc(sizeof(char) *
-                        (item->traceRouteCtlTestNameLen + 1));
-    if (StorageTmp->traceRouteCtlTestName == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "traceRouteCtlTestName malloc %s\n", strerror(errno)));
-        exit(1);
-    }
-
-    memcpy(StorageTmp->traceRouteCtlTestName, item->traceRouteCtlTestName,
-           item->traceRouteCtlTestNameLen + 1);
-    StorageTmp->traceRouteCtlTestName[item->traceRouteCtlTestNameLen] =
-        '\0';
+    if (item->traceRouteCtlTestNameLen > 0 && item->traceRouteCtlTestName)
+        memcpy(StorageTmp->traceRouteCtlTestName, item->traceRouteCtlTestName,
+               item->traceRouteCtlTestNameLen);
+    StorageTmp->traceRouteCtlTestName[item->traceRouteCtlTestNameLen] = '\0';
     StorageTmp->traceRouteCtlTestNameLen = item->traceRouteCtlTestNameLen;
 
     StorageTmp->traceRouteResultsOperStatus = 1;
@@ -336,6 +330,11 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
     case 2:
         init_trResultsTable_ipv6(host, StorageTmp);
         break;
+    default:
+        StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+        StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+        break;
     }
 
     StorageTmp->traceRouteResultsCurHopCount = 0;
@@ -345,10 +344,15 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
 
     StorageTmp->traceRouteResultsLastGoodPathLen = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndexLen); /*  traceRouteCtlOwnerIndex  */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlTestName, item->traceRouteCtlTestNameLen);     /*  traceRouteCtlTestName  */
-    if ((header_complex_get(traceRouteResultsTableStorage, vars)) != NULL) {
-        traceRouteResultsTable_del(item);
+    if (snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                  (char *) item->traceRouteCtlOwnerIndex,
+                                  item->traceRouteCtlOwnerIndexLen) &&
+        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                  (char *) item->traceRouteCtlTestName,
+                                  item->traceRouteCtlTestNameLen)) {
+        if ((header_complex_get(traceRouteResultsTableStorage, vars)) != NULL) {
+            traceRouteResultsTable_del(item);
+        }
     }
     snmp_free_varbind(vars);
     vars = NULL;
@@ -357,6 +361,8 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
         if (traceRouteResultsTable_add(item) != SNMPERR_SUCCESS) {
             DEBUGMSGTL(("traceRouteResultsTable",
                         "init an entry error\n"));
+            free_traceRouteResultsTable_data(item->traceRouteResults);
+            item->traceRouteResults = NULL;
         }
     }
     free(host);
@@ -393,10 +399,11 @@ struct traceRouteCtlTable_data *
 create_traceRouteCtlTable_data(void)
 {
     struct traceRouteCtlTable_data *StorageNew = NULL;
+
     StorageNew = SNMP_MALLOC_STRUCT(traceRouteCtlTable_data);
-    if (StorageNew == NULL) {
-        exit(1);
-    }
+    if (StorageNew == NULL)
+        return NULL;
+
     StorageNew->traceRouteCtlTargetAddressType = 1;
     StorageNew->traceRouteCtlTargetAddress = strdup("");
     StorageNew->traceRouteCtlTargetAddressLen = 0;
@@ -419,21 +426,15 @@ create_traceRouteCtlTable_data(void)
     StorageNew->traceRouteCtlFrequency = 0;
     StorageNew->traceRouteCtlStorageType = ST_NONVOLATILE;
     StorageNew->traceRouteCtlAdminStatus = 2;
-    StorageNew->traceRouteCtlDescr = (char *) malloc(strlen("00") + 1);
-    if (StorageNew->traceRouteCtlDescr == NULL) {
-        exit(1);
-    }
-    memcpy(StorageNew->traceRouteCtlDescr, "00", strlen("00") + 1);
-    StorageNew->traceRouteCtlDescr[strlen("00")] = '\0';
-    StorageNew->traceRouteCtlDescrLen =
-        strlen(StorageNew->traceRouteCtlDescr);
+    StorageNew->traceRouteCtlDescr = strdup("00");
+    StorageNew->traceRouteCtlDescrLen = 2;
 
     StorageNew->traceRouteCtlMaxRows = 50;
     StorageNew->traceRouteCtlTrapGeneration = strdup("");
     StorageNew->traceRouteCtlTrapGenerationLen = 0;
     StorageNew->traceRouteCtlCreateHopsEntries = 2;
 
-    StorageNew->traceRouteCtlType = calloc(1, sizeof(oid) * sizeof(2)); /* 0.0 */
+    StorageNew->traceRouteCtlType = calloc(2, sizeof(oid)); /* 0.0 */
     StorageNew->traceRouteCtlTypeLen = 2;
 
     StorageNew->traceRouteResults = NULL;
@@ -441,7 +442,16 @@ create_traceRouteCtlTable_data(void)
     StorageNew->traceRouteHops = NULL;
 
     StorageNew->storageType = ST_NONVOLATILE;
-    /* StorageNew->traceRouteProbeHistoryMaxIndex=0; */
+
+    if (!StorageNew->traceRouteCtlTargetAddress ||
+        !StorageNew->traceRouteCtlSourceAddress ||
+        !StorageNew->traceRouteCtlMiscOptions ||
+        !StorageNew->traceRouteCtlDescr ||
+        !StorageNew->traceRouteCtlTrapGeneration ||
+        !StorageNew->traceRouteCtlType) {
+        free_traceRouteCtlTable_data(StorageNew);
+        return NULL;
+    }
     return StorageNew;
 }
 
@@ -858,6 +868,9 @@ shutdown_traceRouteCtlTable(void)
                                  store_traceRouteCtlTable, NULL, 1);
     }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    _traceroute_cleanup_pending_ops();
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     traceRouteCtlTable_cleaner(traceRouteCtlTableStorage);
     traceRouteCtlTableStorage = NULL;
     free_ifaddrlist();
@@ -1346,6 +1359,67 @@ store_traceRouteCtlTable(int majorID, int minorID, void *serverarg,
  *   Handle this table separately from the scalar value case.
  *   The workings of this are basically the same as for var_mteObjectsTable above.
  */
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static WriteMethod *
+_traceroute_write_method(int magic)
+{
+    switch (magic) {
+    case COLUMN_TRACEROUTECTLTARGETADDRESSTYPE:
+        return write_traceRouteCtlTargetAddressType;
+    case COLUMN_TRACEROUTECTLTARGETADDRESS:
+        return write_traceRouteCtlTargetAddress;
+    case COLUMN_TRACEROUTECTLBYPASSROUTETABLE:
+        return write_traceRouteCtlByPassRouteTable;
+    case COLUMN_TRACEROUTECTLDATASIZE:
+        return write_traceRouteCtlDataSize;
+    case COLUMN_TRACEROUTECTLTIMEOUT:
+        return write_traceRouteCtlTimeOut;
+    case COLUMN_TRACEROUTECTLPROBESPERHOP:
+        return write_traceRouteCtlProbesPerHop;
+    case COLUMN_TRACEROUTECTLPORT:
+        return write_traceRouteCtlPort;
+    case COLUMN_TRACEROUTECTLMAXTTL:
+        return write_traceRouteCtlMaxTtl;
+    case COLUMN_TRACEROUTECTLDSFIELD:
+        return write_traceRouteCtlDSField;
+    case COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE:
+        return write_traceRouteCtlSourceAddressType;
+    case COLUMN_TRACEROUTECTLSOURCEADDRESS:
+        return write_traceRouteCtlSourceAddress;
+    case COLUMN_TRACEROUTECTLIFINDEX:
+        return write_traceRouteCtlIfIndex;
+    case COLUMN_TRACEROUTECTLMISCOPTIONS:
+        return write_traceRouteCtlMiscOptions;
+    case COLUMN_TRACEROUTECTLMAXFAILURES:
+        return write_traceRouteCtlMaxFailures;
+    case COLUMN_TRACEROUTECTLDONTFRAGMENT:
+        return write_traceRouteCtlDontFragment;
+    case COLUMN_TRACEROUTECTLINITIALTTL:
+        return write_traceRouteCtlInitialTtl;
+    case COLUMN_TRACEROUTECTLFREQUENCY:
+        return write_traceRouteCtlFrequency;
+    case COLUMN_TRACEROUTECTLSTORAGETYPE:
+        return write_traceRouteCtlStorageType;
+    case COLUMN_TRACEROUTECTLADMINSTATUS:
+        return write_traceRouteCtlAdminStatus;
+    case COLUMN_TRACEROUTECTLDESCR:
+        return write_traceRouteCtlDescr;
+    case COLUMN_TRACEROUTECTLMAXROWS:
+        return write_traceRouteCtlMaxRows;
+    case COLUMN_TRACEROUTECTLTRAPGENERATION:
+        return write_traceRouteCtlTrapGeneration;
+    case COLUMN_TRACEROUTECTLCREATEHOPSENTRIES:
+        return write_traceRouteCtlCreateHopsEntries;
+    case COLUMN_TRACEROUTECTLTYPE:
+        return write_traceRouteCtlType;
+    case COLUMN_TRACEROUTECTLROWSTATUS:
+        return write_traceRouteCtlRowStatus;
+    default:
+        return NULL;
+    }
+}
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
 unsigned char  *
 var_traceRouteCtlTable(struct variable *vp,
                        oid * name,
@@ -1359,14 +1433,24 @@ var_traceRouteCtlTable(struct variable *vp,
     /*
      * this assumes you have registered all your data properly
      */
+    *write_method = NULL;
+
+    /*
+     * this assumes you have registered all your data properly
+     */
     if ((StorageTmp =
          header_complex(traceRouteCtlTableStorage, vp, name, length, exact,
                         var_len, write_method)) == NULL) {
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         if (vp->magic == COLUMN_TRACEROUTECTLROWSTATUS)
-            *write_method = write_traceRouteCtlRowStatus;
+    #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
         return NULL;
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    *write_method = _traceroute_write_method(vp->magic);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     /*
      * this is where we do the value assignments for the mib results.
@@ -1375,151 +1459,126 @@ var_traceRouteCtlTable(struct variable *vp,
 
 
     case COLUMN_TRACEROUTECTLTARGETADDRESSTYPE:
-        *write_method = write_traceRouteCtlTargetAddressType;
         *var_len = sizeof(StorageTmp->traceRouteCtlTargetAddressType);
 
         return (u_char *) & StorageTmp->traceRouteCtlTargetAddressType;
 
     case COLUMN_TRACEROUTECTLTARGETADDRESS:
-        *write_method = write_traceRouteCtlTargetAddress;
         *var_len = (StorageTmp->traceRouteCtlTargetAddressLen);
 
         return (u_char *) StorageTmp->traceRouteCtlTargetAddress;
 
     case COLUMN_TRACEROUTECTLBYPASSROUTETABLE:
-        *write_method = write_traceRouteCtlByPassRouteTable;
         *var_len = sizeof(StorageTmp->traceRouteCtlByPassRouteTable);
 
         return (u_char *) & StorageTmp->traceRouteCtlByPassRouteTable;
 
     case COLUMN_TRACEROUTECTLDATASIZE:
-        *write_method = write_traceRouteCtlDataSize;
         *var_len = sizeof(StorageTmp->traceRouteCtlDataSize);
 
         return (u_char *) & StorageTmp->traceRouteCtlDataSize;
 
     case COLUMN_TRACEROUTECTLTIMEOUT:
-        *write_method = write_traceRouteCtlTimeOut;
         *var_len = sizeof(StorageTmp->traceRouteCtlTimeOut);
 
         return (u_char *) & StorageTmp->traceRouteCtlTimeOut;
 
     case COLUMN_TRACEROUTECTLPROBESPERHOP:
-        *write_method = write_traceRouteCtlProbesPerHop;
         *var_len = sizeof(StorageTmp->traceRouteCtlProbesPerHop);
 
         return (u_char *) & StorageTmp->traceRouteCtlProbesPerHop;
 
     case COLUMN_TRACEROUTECTLPORT:
-        *write_method = write_traceRouteCtlPort;
         *var_len = sizeof(StorageTmp->traceRouteCtlPort);
 
         return (u_char *) & StorageTmp->traceRouteCtlPort;
 
     case COLUMN_TRACEROUTECTLMAXTTL:
-        *write_method = write_traceRouteCtlMaxTtl;
         *var_len = sizeof(StorageTmp->traceRouteCtlMaxTtl);
 
         return (u_char *) & StorageTmp->traceRouteCtlMaxTtl;
 
     case COLUMN_TRACEROUTECTLDSFIELD:
-        *write_method = write_traceRouteCtlDSField;
         *var_len = sizeof(StorageTmp->traceRouteCtlDSField);
 
         return (u_char *) & StorageTmp->traceRouteCtlDSField;
 
     case COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE:
-        *write_method = write_traceRouteCtlSourceAddressType;
         *var_len = sizeof(StorageTmp->traceRouteCtlSourceAddressType);
 
         return (u_char *) & StorageTmp->traceRouteCtlSourceAddressType;
 
     case COLUMN_TRACEROUTECTLSOURCEADDRESS:
-        *write_method = write_traceRouteCtlSourceAddress;
         *var_len = (StorageTmp->traceRouteCtlSourceAddressLen);
 
         return (u_char *) StorageTmp->traceRouteCtlSourceAddress;
 
     case COLUMN_TRACEROUTECTLIFINDEX:
-        *write_method = write_traceRouteCtlIfIndex;
         *var_len = sizeof(StorageTmp->traceRouteCtlIfIndex);
 
         return (u_char *) & StorageTmp->traceRouteCtlIfIndex;
 
     case COLUMN_TRACEROUTECTLMISCOPTIONS:
-        *write_method = write_traceRouteCtlMiscOptions;
         *var_len = (StorageTmp->traceRouteCtlMiscOptionsLen);
 
         return (u_char *) StorageTmp->traceRouteCtlMiscOptions;
 
     case COLUMN_TRACEROUTECTLMAXFAILURES:
-        *write_method = write_traceRouteCtlMaxFailures;
         *var_len = sizeof(StorageTmp->traceRouteCtlMaxFailures);
 
         return (u_char *) & StorageTmp->traceRouteCtlMaxFailures;
 
     case COLUMN_TRACEROUTECTLDONTFRAGMENT:
-        *write_method = write_traceRouteCtlDontFragment;
         *var_len = sizeof(StorageTmp->traceRouteCtlDontFragment);
 
         return (u_char *) & StorageTmp->traceRouteCtlDontFragment;
 
     case COLUMN_TRACEROUTECTLINITIALTTL:
-        *write_method = write_traceRouteCtlInitialTtl;
         *var_len = sizeof(StorageTmp->traceRouteCtlInitialTtl);
 
         return (u_char *) & StorageTmp->traceRouteCtlInitialTtl;
 
     case COLUMN_TRACEROUTECTLFREQUENCY:
-        *write_method = write_traceRouteCtlFrequency;
         *var_len = sizeof(StorageTmp->traceRouteCtlFrequency);
 
         return (u_char *) & StorageTmp->traceRouteCtlFrequency;
 
     case COLUMN_TRACEROUTECTLSTORAGETYPE:
-        *write_method = write_traceRouteCtlStorageType;
         *var_len = sizeof(StorageTmp->traceRouteCtlStorageType);
 
         return (u_char *) & StorageTmp->traceRouteCtlStorageType;
 
     case COLUMN_TRACEROUTECTLADMINSTATUS:
-        *write_method = write_traceRouteCtlAdminStatus;
         *var_len = sizeof(StorageTmp->traceRouteCtlAdminStatus);
 
         return (u_char *) & StorageTmp->traceRouteCtlAdminStatus;
 
     case COLUMN_TRACEROUTECTLDESCR:
-        *write_method = write_traceRouteCtlDescr;
         *var_len = (StorageTmp->traceRouteCtlDescrLen);
 
         return (u_char *) StorageTmp->traceRouteCtlDescr;
 
     case COLUMN_TRACEROUTECTLMAXROWS:
-        *write_method = write_traceRouteCtlMaxRows;
         *var_len = sizeof(StorageTmp->traceRouteCtlMaxRows);
 
         return (u_char *) & StorageTmp->traceRouteCtlMaxRows;
 
     case COLUMN_TRACEROUTECTLTRAPGENERATION:
-        *write_method = write_traceRouteCtlTrapGeneration;
         *var_len = (StorageTmp->traceRouteCtlTrapGenerationLen);
 
         return (u_char *) StorageTmp->traceRouteCtlTrapGeneration;
 
     case COLUMN_TRACEROUTECTLCREATEHOPSENTRIES:
-        *write_method = write_traceRouteCtlCreateHopsEntries;
         *var_len = sizeof(StorageTmp->traceRouteCtlCreateHopsEntries);
 
         return (u_char *) & StorageTmp->traceRouteCtlCreateHopsEntries;
 
     case COLUMN_TRACEROUTECTLTYPE:
-        *write_method = write_traceRouteCtlType;
         *var_len = (StorageTmp->traceRouteCtlTypeLen) * sizeof(oid);
 
         return (u_char *) StorageTmp->traceRouteCtlType;
 
     case COLUMN_TRACEROUTECTLROWSTATUS:
-        *write_method = write_traceRouteCtlRowStatus;
         *var_len = sizeof(StorageTmp->traceRouteCtlRowStatus);
 
         return (u_char *) & StorageTmp->traceRouteCtlRowStatus;
@@ -1798,2205 +1857,6 @@ send_traceRoute_trap(struct traceRouteCtlTable_data *item,
 }
 
 
-int
-write_traceRouteCtlTargetAddressType(int action,
-                                     u_char * var_val,
-                                     u_char var_val_type,
-                                     size_t var_val_len,
-                                     u_char * statP, oid * name,
-                                     size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlTargetAddressType;
-        StorageTmp->traceRouteCtlTargetAddressType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlTargetAddressType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_traceRouteCtlTargetAddress(int action,
-                                 u_char * var_val,
-                                 u_char var_val_type,
-                                 size_t var_val_len,
-                                 u_char * statP, oid * name,
-                                 size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlTargetAddress;
-        tmplen = StorageTmp->traceRouteCtlTargetAddressLen;
-
-        StorageTmp->traceRouteCtlTargetAddress =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->traceRouteCtlTargetAddress == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->traceRouteCtlTargetAddress, var_val,
-               var_val_len);
-        StorageTmp->traceRouteCtlTargetAddress[var_val_len] = '\0';
-        StorageTmp->traceRouteCtlTargetAddressLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlTargetAddress);
-        StorageTmp->traceRouteCtlTargetAddress = tmpvar;
-        StorageTmp->traceRouteCtlTargetAddressLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlByPassRouteTable(int action,
-                                    u_char * var_val,
-                                    u_char var_val_type,
-                                    size_t var_val_len,
-                                    u_char * statP, oid * name,
-                                    size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlByPassRouteTable;
-        StorageTmp->traceRouteCtlByPassRouteTable = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlByPassRouteTable = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-
-}
-
-int
-write_traceRouteCtlDataSize(int action,
-                            u_char * var_val,
-                            u_char var_val_type,
-                            size_t var_val_len,
-                            u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlDataSize;
-        if ((*((long *) var_val)) >= 0 && (*((long *) var_val)) <= 65507)
-            StorageTmp->traceRouteCtlDataSize = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlDataSize = 56;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlDataSize = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlTimeOut(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlTimeOut;
-
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 60)
-            StorageTmp->traceRouteCtlTimeOut = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlTimeOut = 3;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlTimeOut = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_traceRouteCtlProbesPerHop(int action,
-                                u_char * var_val,
-                                u_char var_val_type,
-                                size_t var_val_len,
-                                u_char * statP, oid * name,
-                                size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlProbesPerHop;
-
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 10)
-            StorageTmp->traceRouteCtlProbesPerHop = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlProbesPerHop = 3;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlProbesPerHop = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_traceRouteCtlPort(int action,
-                        u_char * var_val,
-                        u_char var_val_type,
-                        size_t var_val_len,
-                        u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddressType not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlPort;
-        StorageTmp->traceRouteCtlPort = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlPort = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlMaxTtl(int action,
-                          u_char * var_val,
-                          u_char var_val_type,
-                          size_t var_val_len,
-                          u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlMaxTtl;
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 255)
-            StorageTmp->traceRouteCtlMaxTtl = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlMaxTtl = 30;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlMaxTtl = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_traceRouteCtlDSField(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDataSize not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlDSField;
-        StorageTmp->traceRouteCtlDSField = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlDSField = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlSourceAddressType(int action,
-                                     u_char * var_val,
-                                     u_char var_val_type,
-                                     size_t var_val_len,
-                                     u_char * statP, oid * name,
-                                     size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlMaxRows not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlSourceAddressType;
-        StorageTmp->traceRouteCtlSourceAddressType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlSourceAddressType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlSourceAddress(int action,
-                                 u_char * var_val,
-                                 u_char var_val_type,
-                                 size_t var_val_len,
-                                 u_char * statP, oid * name,
-                                 size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlSourceAddress;
-        tmplen = StorageTmp->traceRouteCtlSourceAddressLen;
-        StorageTmp->traceRouteCtlSourceAddress =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->traceRouteCtlSourceAddress == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->traceRouteCtlSourceAddress, var_val,
-               var_val_len + 1);
-        StorageTmp->traceRouteCtlSourceAddress[var_val_len] = '\0';
-        StorageTmp->traceRouteCtlSourceAddressLen = var_val_len;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlSourceAddress);
-        StorageTmp->traceRouteCtlSourceAddress = tmpvar;
-        StorageTmp->traceRouteCtlSourceAddressLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlIfIndex(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlMaxRows not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlIfIndex;
-        StorageTmp->traceRouteCtlIfIndex = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlIfIndex = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_traceRouteCtlMiscOptions(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlMiscOptions;
-        tmplen = StorageTmp->traceRouteCtlMiscOptionsLen;
-        StorageTmp->traceRouteCtlMiscOptions =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->traceRouteCtlMiscOptions == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->traceRouteCtlMiscOptions, var_val,
-               var_val_len + 1);
-        StorageTmp->traceRouteCtlMiscOptions[var_val_len] = '\0';
-        StorageTmp->traceRouteCtlMiscOptionsLen = var_val_len;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlMiscOptions);
-        StorageTmp->traceRouteCtlMiscOptions = tmpvar;
-        StorageTmp->traceRouteCtlMiscOptionsLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlMaxFailures(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTrapTestFailureFilter not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlMaxFailures;
-        if ((*((long *) var_val)) >= 0 && (*((long *) var_val)) <= 15)
-            StorageTmp->traceRouteCtlMaxFailures = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlMaxFailures = 1;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlMaxFailures = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_traceRouteCtlDontFragment(int action,
-                                u_char * var_val,
-                                u_char var_val_type,
-                                size_t var_val_len,
-                                u_char * statP, oid * name,
-                                size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlMaxRows not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlDontFragment;
-        StorageTmp->traceRouteCtlDontFragment = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlDontFragment = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlInitialTtl(int action,
-                              u_char * var_val,
-                              u_char var_val_type,
-                              size_t var_val_len,
-                              u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTrapTestFailureFilter not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        if (*((long *) var_val) < 1 || *((long *) var_val) > 255)
-            return SNMP_ERR_WRONGVALUE;
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlInitialTtl;
-        if ((*((long *) var_val)) >= 1 && (*((long *) var_val)) <= 255)
-            StorageTmp->traceRouteCtlInitialTtl = *((long *) var_val);
-        else
-            StorageTmp->traceRouteCtlInitialTtl = 1;
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlInitialTtl = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-int
-write_traceRouteCtlFrequency(int action,
-                             u_char * var_val,
-                             u_char var_val_type,
-                             size_t var_val_len,
-                             u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlSourceAddressType not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlFrequency;
-        StorageTmp->traceRouteCtlFrequency = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlFrequency = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlStorageType(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    int             set_value;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-
-    set_value = *((long *) var_val);
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlMaxRows not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-
-        if ((StorageTmp->traceRouteCtlStorageType == 2
-             || StorageTmp->traceRouteCtlStorageType == 3)
-            && (set_value == 4 || set_value == 5)) {
-            return SNMP_ERR_WRONGVALUE;
-        }
-        break;
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlStorageType;
-        StorageTmp->traceRouteCtlStorageType = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlStorageType = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-static int traceroute_rowstatus_destroy_pending(const oid * name,
-                                                size_t name_len);
-
-int
-write_traceRouteCtlAdminStatus(int action,
-                               u_char * var_val,
-                               u_char var_val_type,
-                               size_t var_val_len,
-                               u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    netsnmp_variable_list *vars = NULL;
-    struct traceRouteResultsTable_data *StorageNew = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlIfIndex not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlAdminStatus;
-        StorageTmp->traceRouteCtlAdminStatus = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlAdminStatus = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        if (traceroute_rowstatus_destroy_pending(name, name_len))
-            break;
-
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) StorageTmp->traceRouteCtlOwnerIndex, StorageTmp->traceRouteCtlOwnerIndexLen); /*  traceRouteCtlOwnerIndex  */
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) StorageTmp->traceRouteCtlTestName, StorageTmp->traceRouteCtlTestNameLen);     /*  traceRouteCtlTestName  */
-        StorageNew =
-            header_complex_get(traceRouteResultsTableStorage, vars);
-        snmp_free_varbind(vars);
-
-        if (StorageTmp->traceRouteCtlAdminStatus == 1
-            && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-            if (StorageNew == NULL)
-                init_trResultsTable(StorageTmp);
-            if (StorageTmp->traceRouteResults != NULL) {
-                StorageTmp->traceRouteResults->
-                    traceRouteResultsOperStatus = 1;
-                modify_trResultsOper(StorageTmp, 1);
-            }
-            if (StorageTmp->timer_id) {
-                snmp_alarm_unregister(StorageTmp->timer_id);
-                StorageTmp->timer_id = 0;
-            }
-            if (StorageTmp->traceRouteCtlFrequency != 0)
-                StorageTmp->timer_id =
-                    snmp_alarm_register(StorageTmp->traceRouteCtlFrequency,
-                                        SA_REPEAT, run_traceRoute,
-                                        StorageTmp);
-            else
-                StorageTmp->timer_id = snmp_alarm_register(1, 0, run_traceRoute,
-                                                           StorageTmp);
-
-        } else if (StorageTmp->traceRouteCtlAdminStatus == 2
-                   && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-            if (StorageTmp->timer_id) {
-                snmp_alarm_unregister(StorageTmp->timer_id);
-                StorageTmp->timer_id = 0;
-            }
-            if (StorageNew == NULL)
-                init_trResultsTable(StorageTmp);
-            if (StorageTmp->traceRouteResults != NULL) {
-                StorageTmp->traceRouteResults->
-                    traceRouteResultsOperStatus = 2;
-                modify_trResultsOper(StorageTmp, 2);
-            }
-        }
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-int
-write_traceRouteCtlDescr(int action,
-                         u_char * var_val,
-                         u_char var_val_type,
-                         size_t var_val_len,
-                         u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlDescr;
-        tmplen = StorageTmp->traceRouteCtlDescrLen;
-
-        StorageTmp->traceRouteCtlDescr = (char *) malloc(var_val_len + 1);
-        if (StorageTmp->traceRouteCtlDescr == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->traceRouteCtlDescr, var_val, var_val_len + 1);
-        StorageTmp->traceRouteCtlDescr[var_val_len] = '\0';
-        StorageTmp->traceRouteCtlDescrLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlDescr);
-        StorageTmp->traceRouteCtlDescr = tmpvar;
-        StorageTmp->traceRouteCtlDescrLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-
-
-int
-write_traceRouteCtlMaxRows(int action,
-                           u_char * var_val,
-                           u_char var_val_type,
-                           size_t var_val_len,
-                           u_char * statP, oid * name, size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_UNSIGNED) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDSField not ASN_UNSIGNED\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlMaxRows;
-        StorageTmp->traceRouteCtlMaxRows = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlMaxRows = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlTrapGeneration(int action,
-                                  u_char * var_val,
-                                  u_char var_val_type,
-                                  size_t var_val_len,
-                                  u_char * statP, oid * name,
-                                  size_t name_len)
-{
-    static char    *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlTrapGeneration;
-        tmplen = StorageTmp->traceRouteCtlTrapGenerationLen;
-        StorageTmp->traceRouteCtlTrapGeneration =
-            (char *) malloc(var_val_len + 1);
-        if (StorageTmp->traceRouteCtlTrapGeneration == NULL) {
-            exit(1);
-        }
-
-        memcpy(StorageTmp->traceRouteCtlTrapGeneration, var_val,
-               var_val_len + 1);
-        StorageTmp->traceRouteCtlTrapGeneration[var_val_len] = '\0';
-        StorageTmp->traceRouteCtlTrapGenerationLen = var_val_len;
-
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlTrapGeneration);
-        StorageTmp->traceRouteCtlTrapGeneration = tmpvar;
-        StorageTmp->traceRouteCtlTrapGenerationLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlCreateHopsEntries(int action,
-                                     u_char * var_val,
-                                     u_char var_val_type,
-                                     size_t var_val_len,
-                                     u_char * statP, oid * name,
-                                     size_t name_len)
-{
-    static size_t   tmpvar;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL)
-        return (action == COMMIT) ? SNMP_ERR_NOERROR : SNMP_ERR_NOSUCHNAME;
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlDSField not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlCreateHopsEntries;
-        StorageTmp->traceRouteCtlCreateHopsEntries = *((long *) var_val);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->traceRouteCtlCreateHopsEntries = tmpvar;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-int
-write_traceRouteCtlType(int action,
-                        u_char * var_val,
-                        u_char var_val_type,
-                        size_t var_val_len,
-                        u_char * statP, oid * name, size_t name_len)
-{
-    static oid     *tmpvar;
-    static size_t   tmplen;
-    struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
-
-    if ((StorageTmp =
-         header_complex(traceRouteCtlTableStorage, NULL,
-                        &name[sizeof(traceRouteCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;
-    }
-
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OBJECT_ID) {
-            snmp_log(LOG_ERR,
-                     "write to traceRouteCtlType not ASN_OBJECT_ID\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case 
-         */
-        tmpvar = StorageTmp->traceRouteCtlType;
-        tmplen = StorageTmp->traceRouteCtlTypeLen;
-
-        StorageTmp->traceRouteCtlType = (oid *) malloc(var_val_len);
-        if (StorageTmp->traceRouteCtlType == NULL) {
-            exit(1);
-        }
-        memcpy(StorageTmp->traceRouteCtlType, var_val, var_val_len);
-        StorageTmp->traceRouteCtlTypeLen = var_val_len / sizeof(oid);
-        break;
-
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        SNMP_FREE(StorageTmp->traceRouteCtlType);
-        StorageTmp->traceRouteCtlType = tmpvar;
-        StorageTmp->traceRouteCtlTypeLen = tmplen;
-        break;
-
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-        SNMP_FREE(tmpvar);
-        snmp_store_needed(NULL);
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-struct traceroute_rowstatus_op {
-    oid             name[MAX_OID_LEN];
-    size_t          name_len;
-    struct traceRouteCtlTable_data *storage_new;
-    int             old_value;
-    int             added_to_table;
-    int             modified_existing;
-    int             destroy_pending;
-    struct traceroute_rowstatus_op *next;
-};
-
-static struct traceroute_rowstatus_op *traceroute_rowstatus_ops;
-
 static void
 free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel)
 {
@@ -4011,6 +1871,214 @@ free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel)
     SNMP_FREE(StorageDel->traceRouteCtlTrapGeneration);
     SNMP_FREE(StorageDel->traceRouteCtlType);
     free(StorageDel);
+}
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+struct traceroute_rowstatus_op {
+    oid             name[MAX_OID_LEN];
+    size_t          name_len;
+    struct traceRouteCtlTable_data *storage_new;
+    int             old_value;
+    int             added_to_table;
+    int             modified_existing;
+    int             destroy_pending;
+    struct traceroute_rowstatus_op *next;
+};
+
+static struct traceroute_rowstatus_op *traceroute_rowstatus_ops;
+
+enum traceroute_col_kind {
+    TR_COL_LONG,
+    TR_COL_ULONG,
+    TR_COL_STR,
+    TR_COL_OID
+};
+
+struct traceroute_col_def {
+    int                     magic;
+    enum traceroute_col_kind kind;
+    u_char                  asn_type;
+    size_t                  offset;
+    size_t                  len_offset;
+    long                    min_val;
+    unsigned long           max_val;
+    int                     allow_active;
+    const char             *name;
+    int                   (*validate)(const struct traceRouteCtlTable_data *,
+                                      const u_char *, size_t);
+};
+
+struct traceroute_col_op {
+    oid             name[MAX_OID_LEN];
+    size_t          name_len;
+    int             magic;
+    int             acted;
+    long            old_long;
+    unsigned long   old_ulong;
+    long            new_long;
+    unsigned long   new_ulong;
+    int             old_storage_type;
+    char           *old_str;
+    size_t          old_len;
+    char           *new_str;
+    size_t          new_str_len;
+    oid            *old_oid;
+    size_t          old_oid_len;
+    oid            *new_oid;
+    size_t          new_oid_len;
+    struct traceroute_col_op *next;
+};
+
+static struct traceroute_col_op *traceroute_col_ops;
+
+static int
+_validate_inet_addr_type(const struct traceRouteCtlTable_data *row,
+                         const u_char *var_val, size_t var_val_len)
+{
+    long            val;
+
+    (void) row;
+    (void) var_val_len;
+    memcpy(&val, var_val, sizeof(val));
+    if (val != 0 && val != 1 && val != 2 && val != 3 && val != 4 &&
+        val != 16)
+        return SNMP_ERR_WRONGVALUE;
+    return SNMP_ERR_NOERROR;
+}
+
+static int
+_validate_storage_type(const struct traceRouteCtlTable_data *row,
+                       const u_char *var_val, size_t var_val_len)
+{
+    long            val, cur;
+
+    (void) var_val_len;
+    memcpy(&val, var_val, sizeof(val));
+    if (val < ST_VOLATILE || val > ST_READONLY)
+        return SNMP_ERR_WRONGVALUE;
+    cur = row ? row->traceRouteCtlStorageType : ST_NONVOLATILE;
+    if ((cur == ST_VOLATILE || cur == ST_NONVOLATILE) &&
+        (val == ST_PERMANENT || val == ST_READONLY))
+        return SNMP_ERR_WRONGVALUE;
+    if ((cur == ST_PERMANENT || cur == ST_READONLY) &&
+        (val == ST_VOLATILE || val == ST_NONVOLATILE))
+        return SNMP_ERR_WRONGVALUE;
+    return SNMP_ERR_NOERROR;
+}
+
+static int
+_validate_trap_generation(const struct traceRouteCtlTable_data *row,
+                          const u_char *var_val, size_t var_val_len)
+{
+    const u_char    valid_bits = TRACEROUTETRAPGENERATION_PATHCHANGE |
+                                 TRACEROUTETRAPGENERATION_TESTFAILED |
+                                 TRACEROUTETRAPGENERATION_TESTCOMPLETED;
+
+    (void) row;
+    if (var_val_len > 0 && (var_val[0] & ~valid_bits) != 0)
+        return SNMP_ERR_WRONGVALUE;
+    return SNMP_ERR_NOERROR;
+}
+
+static const struct traceroute_col_def traceroute_col_defs[] = {
+    {COLUMN_TRACEROUTECTLTARGETADDRESSTYPE, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data,
+              traceRouteCtlTargetAddressType),
+     0, 0, 16, 0, "traceRouteCtlTargetAddressType",
+     _validate_inet_addr_type},
+    {COLUMN_TRACEROUTECTLTARGETADDRESS, TR_COL_STR, ASN_OCTET_STR,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlTargetAddress),
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlTargetAddressLen),
+     0, 255, 0, "traceRouteCtlTargetAddress", NULL},
+    {COLUMN_TRACEROUTECTLBYPASSROUTETABLE, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlByPassRouteTable),
+     0, 1, 2, 0, "traceRouteCtlByPassRouteTable", NULL},
+    {COLUMN_TRACEROUTECTLDATASIZE, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlDataSize),
+     0, 0, 65507UL, 0, "traceRouteCtlDataSize", NULL},
+    {COLUMN_TRACEROUTECTLTIMEOUT, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlTimeOut),
+     0, 1, 60UL, 0, "traceRouteCtlTimeOut", NULL},
+    {COLUMN_TRACEROUTECTLPROBESPERHOP, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlProbesPerHop),
+     0, 1, 10UL, 0, "traceRouteCtlProbesPerHop", NULL},
+    {COLUMN_TRACEROUTECTLPORT, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlPort),
+     0, 1, 65535UL, 0, "traceRouteCtlPort", NULL},
+    {COLUMN_TRACEROUTECTLMAXTTL, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlMaxTtl),
+     0, 1, 255UL, 0, "traceRouteCtlMaxTtl", NULL},
+    {COLUMN_TRACEROUTECTLDSFIELD, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlDSField),
+     0, 0, 255UL, 0, "traceRouteCtlDSField", NULL},
+    {COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data,
+              traceRouteCtlSourceAddressType),
+     0, 0, 16, 0, "traceRouteCtlSourceAddressType",
+     _validate_inet_addr_type},
+    {COLUMN_TRACEROUTECTLSOURCEADDRESS, TR_COL_STR, ASN_OCTET_STR,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlSourceAddress),
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlSourceAddressLen),
+     0, 255, 0, "traceRouteCtlSourceAddress", NULL},
+    {COLUMN_TRACEROUTECTLIFINDEX, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlIfIndex),
+     0, 0, 2147483647UL, 0, "traceRouteCtlIfIndex", NULL},
+    {COLUMN_TRACEROUTECTLMISCOPTIONS, TR_COL_STR, ASN_OCTET_STR,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlMiscOptions),
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlMiscOptionsLen),
+     0, 255, 0, "traceRouteCtlMiscOptions", NULL},
+    {COLUMN_TRACEROUTECTLMAXFAILURES, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlMaxFailures),
+     0, 0, 255UL, 0, "traceRouteCtlMaxFailures", NULL},
+    {COLUMN_TRACEROUTECTLDONTFRAGMENT, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlDontFragment),
+     0, 1, 2, 0, "traceRouteCtlDontFragment", NULL},
+    {COLUMN_TRACEROUTECTLINITIALTTL, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlInitialTtl),
+     0, 1, 255UL, 0, "traceRouteCtlInitialTtl", NULL},
+    {COLUMN_TRACEROUTECTLFREQUENCY, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlFrequency),
+     0, 0, 0xffffffffUL, 0, "traceRouteCtlFrequency", NULL},
+    {COLUMN_TRACEROUTECTLSTORAGETYPE, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlStorageType),
+     0, ST_VOLATILE, ST_READONLY, 0, "traceRouteCtlStorageType",
+     _validate_storage_type},
+    {COLUMN_TRACEROUTECTLADMINSTATUS, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlAdminStatus),
+     0, 1, 2, 1, "traceRouteCtlAdminStatus", NULL},
+    {COLUMN_TRACEROUTECTLDESCR, TR_COL_STR, ASN_OCTET_STR,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlDescr),
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlDescrLen),
+     0, 255, 0, "traceRouteCtlDescr", NULL},
+    {COLUMN_TRACEROUTECTLMAXROWS, TR_COL_ULONG, ASN_UNSIGNED,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlMaxRows),
+     0, 0, 0xffffffffUL, 0, "traceRouteCtlMaxRows", NULL},
+    {COLUMN_TRACEROUTECTLTRAPGENERATION, TR_COL_STR, ASN_OCTET_STR,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlTrapGeneration),
+     offsetof(struct traceRouteCtlTable_data,
+              traceRouteCtlTrapGenerationLen),
+     0, 1, 0, "traceRouteCtlTrapGeneration", _validate_trap_generation},
+    {COLUMN_TRACEROUTECTLCREATEHOPSENTRIES, TR_COL_LONG, ASN_INTEGER,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlCreateHopsEntries),
+     0, 1, 2, 0, "traceRouteCtlCreateHopsEntries", NULL},
+    {COLUMN_TRACEROUTECTLTYPE, TR_COL_OID, ASN_OBJECT_ID,
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlType),
+     offsetof(struct traceRouteCtlTable_data, traceRouteCtlTypeLen),
+     0, MAX_OID_LEN * sizeof(oid), 0, "traceRouteCtlType", NULL}
+};
+
+static const struct traceroute_col_def *
+_traceroute_find_col_def(int magic)
+{
+    size_t          i;
+
+    for (i = 0;
+         i < sizeof(traceroute_col_defs) / sizeof(traceroute_col_defs[0]);
+         i++) {
+        if (traceroute_col_defs[i].magic == magic)
+            return &traceroute_col_defs[i];
+    }
+    return NULL;
 }
 
 static struct traceroute_rowstatus_op *
@@ -4059,6 +2127,413 @@ traceroute_rowstatus_destroy_pending(const oid * name, size_t name_len)
     }
     return 0;
 }
+
+static void
+_traceroute_col_op_append(struct traceroute_col_op *op)
+{
+    struct traceroute_col_op **pp;
+
+    for (pp = &traceroute_col_ops; *pp != NULL; pp = &(*pp)->next)
+        ;
+    *pp = op;
+}
+
+static struct traceroute_col_op *
+_traceroute_col_op_take(const oid * name, size_t name_len, int magic,
+                        int want_acted, int from_tail)
+{
+    struct traceroute_col_op **pp, **best = NULL;
+    struct traceroute_col_op *res;
+
+    for (pp = &traceroute_col_ops; *pp != NULL; pp = &(*pp)->next) {
+        struct traceroute_col_op *cur = *pp;
+
+        if (cur->magic != magic || cur->name_len != name_len)
+            continue;
+        if (want_acted >= 0 && cur->acted != want_acted)
+            continue;
+        if (snmp_oid_compare(cur->name, cur->name_len, name, name_len) != 0)
+            continue;
+        best = pp;
+        if (!from_tail)
+            break;
+    }
+    if (!best)
+        return NULL;
+    res = *best;
+    *best = res->next;
+    res->next = NULL;
+    return res;
+}
+
+static struct traceroute_col_op *
+_traceroute_col_op_find_unacted(const oid * name, size_t name_len, int magic)
+{
+    struct traceroute_col_op *cur;
+
+    for (cur = traceroute_col_ops; cur != NULL; cur = cur->next) {
+        if (!cur->acted && cur->magic == magic && cur->name_len == name_len &&
+            snmp_oid_compare(cur->name, cur->name_len, name, name_len) == 0)
+            return cur;
+    }
+    return NULL;
+}
+
+static void
+_traceroute_cleanup_pending_ops(void)
+{
+    while (traceroute_rowstatus_ops) {
+        struct traceroute_rowstatus_op *op = traceroute_rowstatus_ops;
+
+        traceroute_rowstatus_ops = op->next;
+        if (!op->added_to_table && op->storage_new)
+            free_traceRouteCtlTable_data(op->storage_new);
+        free(op);
+    }
+    while (traceroute_col_ops) {
+        struct traceroute_col_op *cop = traceroute_col_ops;
+
+        traceroute_col_ops = cop->next;
+        SNMP_FREE(cop->old_str);
+        SNMP_FREE(cop->new_str);
+        SNMP_FREE(cop->old_oid);
+        SNMP_FREE(cop->new_oid);
+        free(cop);
+    }
+}
+
+static int
+_traceroute_write_col_handle(int action,
+                             u_char * var_val,
+                             u_char var_val_type,
+                             size_t var_val_len,
+                             u_char * statP, oid * name, size_t name_len,
+                             int magic)
+{
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
+    const struct traceroute_col_def *def = _traceroute_find_col_def(magic);
+    struct traceRouteCtlTable_data *StorageTmp = NULL;
+    struct traceRouteCtlTable_data *row = NULL;
+    struct traceroute_col_op *op = NULL;
+    size_t          newlen;
+
+    (void) statP;
+
+    if (!def || name_len <= prefix_len || name_len > MAX_OID_LEN)
+        return SNMP_ERR_NOSUCHNAME;
+
+    newlen = name_len - prefix_len;
+    StorageTmp = header_complex(traceRouteCtlTableStorage, NULL,
+                                &name[prefix_len], &newlen, 1, NULL, NULL);
+    row = StorageTmp;
+    if (row == NULL && (action == RESERVE1 || action == RESERVE2 || action == ACTION))
+        return SNMP_ERR_NOSUCHNAME;
+
+    if (row && row->storageType == ST_READONLY)
+        return SNMP_ERR_NOTWRITABLE;
+    if (row && !def->allow_active && row->traceRouteCtlRowStatus == RS_ACTIVE)
+        return SNMP_ERR_NOTWRITABLE;
+
+    switch (action) {
+    case RESERVE1:
+        if (var_val_type != def->asn_type) {
+            snmp_log(LOG_ERR, "write to %s wrong ASN type %u\n",
+                     def->name, var_val_type);
+            return SNMP_ERR_WRONGTYPE;
+        }
+        if (var_val_len > 0 && !var_val)
+            return SNMP_ERR_WRONGLENGTH;
+        break;
+
+    case RESERVE2:
+        op = calloc(1, sizeof(*op));
+        if (!op)
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        memcpy(op->name, name, name_len * sizeof(oid));
+        op->name_len = name_len;
+        op->magic = magic;
+
+        switch (def->kind) {
+        case TR_COL_LONG:
+            memcpy(&op->new_long, var_val, sizeof(op->new_long));
+            break;
+        case TR_COL_ULONG:
+            memcpy(&op->new_ulong, var_val, sizeof(op->new_ulong));
+            break;
+        case TR_COL_STR:
+            op->new_str = malloc(var_val_len + 1);
+            if (!op->new_str) {
+                free(op);
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
+            }
+            if (var_val_len > 0)
+                memcpy(op->new_str, var_val, var_val_len);
+            op->new_str[var_val_len] = '\0';
+            op->new_str_len = var_val_len;
+            break;
+        case TR_COL_OID:
+            op->new_oid = malloc(var_val_len);
+            if (!op->new_oid) {
+                free(op);
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
+            }
+            memcpy(op->new_oid, var_val, var_val_len);
+            op->new_oid_len = var_val_len / sizeof(oid);
+            break;
+        }
+
+        _traceroute_col_op_append(op);
+        break;
+
+    case FREE:
+        op = _traceroute_col_op_take(name, name_len, magic, 0, 1);
+        if (op) {
+            SNMP_FREE(op->old_str);
+            SNMP_FREE(op->new_str);
+            SNMP_FREE(op->old_oid);
+            SNMP_FREE(op->new_oid);
+            free(op);
+        }
+        break;
+
+    case ACTION:
+        if (!row)
+            return SNMP_ERR_NOSUCHNAME;
+        op = _traceroute_col_op_find_unacted(name, name_len, magic);
+        if (!op)
+            return SNMP_ERR_GENERR;
+
+        switch (def->kind) {
+        case TR_COL_LONG: {
+            long           *dst = (long *) ((char *) row + def->offset);
+
+            op->old_long = *dst;
+            op->old_storage_type = row->storageType;
+            *dst = op->new_long;
+            if (magic == COLUMN_TRACEROUTECTLSTORAGETYPE)
+                row->storageType = (int) op->new_long;
+            break;
+        }
+        case TR_COL_ULONG: {
+            unsigned long  *dst =
+                (unsigned long *) ((char *) row + def->offset);
+
+            op->old_ulong = *dst;
+            *dst = op->new_ulong;
+            break;
+        }
+        case TR_COL_STR: {
+            char          **dst = (char **) ((char *) row + def->offset);
+            size_t         *dlen = (size_t *) ((char *) row + def->len_offset);
+
+            op->old_str = *dst;
+            op->old_len = *dlen;
+            *dst = op->new_str;
+            *dlen = op->new_str_len;
+            op->new_str = NULL;
+            op->new_str_len = 0;
+            break;
+        }
+        case TR_COL_OID: {
+            oid           **dst = (oid **) ((char *) row + def->offset);
+            size_t         *dlen = (size_t *) ((char *) row + def->len_offset);
+
+            op->old_oid = *dst;
+            op->old_oid_len = *dlen;
+            *dst = op->new_oid;
+            *dlen = op->new_oid_len;
+            op->new_oid = NULL;
+            op->new_oid_len = 0;
+            break;
+        }
+        }
+        op->acted = 1;
+        break;
+
+    case UNDO:
+        op = _traceroute_col_op_take(name, name_len, magic, -1, 1);
+        if (!op)
+            break;
+        if (row && op->acted) {
+            switch (def->kind) {
+            case TR_COL_LONG: {
+                long           *dst = (long *) ((char *) row + def->offset);
+
+                *dst = op->old_long;
+                if (magic == COLUMN_TRACEROUTECTLSTORAGETYPE)
+                    row->storageType = op->old_storage_type;
+                break;
+            }
+            case TR_COL_ULONG: {
+                unsigned long  *dst =
+                    (unsigned long *) ((char *) row + def->offset);
+
+                *dst = op->old_ulong;
+                break;
+            }
+            case TR_COL_STR: {
+                char          **dst = (char **) ((char *) row + def->offset);
+                size_t         *dlen =
+                    (size_t *) ((char *) row + def->len_offset);
+
+                SNMP_FREE(*dst);
+                *dst = op->old_str;
+                *dlen = op->old_len;
+                op->old_str = NULL;
+                break;
+            }
+            case TR_COL_OID: {
+                oid           **dst = (oid **) ((char *) row + def->offset);
+                size_t         *dlen =
+                    (size_t *) ((char *) row + def->len_offset);
+
+                SNMP_FREE(*dst);
+                *dst = op->old_oid;
+                *dlen = op->old_oid_len;
+                op->old_oid = NULL;
+                break;
+            }
+            }
+        }
+        SNMP_FREE(op->old_str);
+        SNMP_FREE(op->new_str);
+        SNMP_FREE(op->old_oid);
+        SNMP_FREE(op->new_oid);
+        free(op);
+        break;
+
+    case COMMIT:
+        op = _traceroute_col_op_take(name, name_len, magic, 1, 0);
+        if (op) {
+            SNMP_FREE(op->old_str);
+            SNMP_FREE(op->new_str);
+            SNMP_FREE(op->old_oid);
+            SNMP_FREE(op->new_oid);
+            free(op);
+        }
+        if (StorageTmp && magic == COLUMN_TRACEROUTECTLADMINSTATUS &&
+            !traceroute_rowstatus_destroy_pending(name, name_len)) {
+            netsnmp_variable_list *vars = NULL;
+            struct traceRouteResultsTable_data *StorageNew = NULL;
+
+            if (snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          (char *) StorageTmp->
+                                          traceRouteCtlOwnerIndex,
+                                          StorageTmp->
+                                          traceRouteCtlOwnerIndexLen) &&
+                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          (char *) StorageTmp->
+                                          traceRouteCtlTestName,
+                                          StorageTmp->
+                                          traceRouteCtlTestNameLen)) {
+                StorageNew =
+                    header_complex_get(traceRouteResultsTableStorage, vars);
+            }
+            snmp_free_varbind(vars);
+
+            if (StorageTmp->traceRouteCtlAdminStatus == 1 &&
+                StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
+                if (StorageNew == NULL)
+                    init_trResultsTable(StorageTmp);
+                if (StorageTmp->traceRouteResults != NULL) {
+                    StorageTmp->traceRouteResults->
+                        traceRouteResultsOperStatus = 1;
+                    modify_trResultsOper(StorageTmp, 1);
+                }
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageTmp->traceRouteCtlFrequency != 0)
+                    StorageTmp->timer_id =
+                        snmp_alarm_register(StorageTmp->traceRouteCtlFrequency,
+                                            SA_REPEAT, run_traceRoute,
+                                            StorageTmp);
+                else
+                    StorageTmp->timer_id =
+                        snmp_alarm_register(1, 0, run_traceRoute, StorageTmp);
+            } else if (StorageTmp->traceRouteCtlAdminStatus == 2 &&
+                       StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageNew == NULL)
+                    init_trResultsTable(StorageTmp);
+                if (StorageTmp->traceRouteResults != NULL) {
+                    StorageTmp->traceRouteResults->
+                        traceRouteResultsOperStatus = 2;
+                    modify_trResultsOper(StorageTmp, 2);
+                }
+            }
+        }
+        if (StorageTmp)
+            snmp_store_needed(NULL);
+        break;
+    }
+
+    return SNMP_ERR_NOERROR;
+}
+
+#define DEFINE_TRACEROUTE_COL_WRITER(fn, col) \
+int \
+fn(int action, u_char * var_val, u_char var_val_type, size_t var_val_len, \
+   u_char * statP, oid * name, size_t name_len) \
+{ \
+    return _traceroute_write_col_handle(action, var_val, var_val_type, \
+                                        var_val_len, statP, name, \
+                                        name_len, (col)); \
+}
+
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlTargetAddressType,
+                             COLUMN_TRACEROUTECTLTARGETADDRESSTYPE)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlTargetAddress,
+                             COLUMN_TRACEROUTECTLTARGETADDRESS)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlByPassRouteTable,
+                             COLUMN_TRACEROUTECTLBYPASSROUTETABLE)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlDataSize,
+                             COLUMN_TRACEROUTECTLDATASIZE)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlTimeOut,
+                             COLUMN_TRACEROUTECTLTIMEOUT)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlProbesPerHop,
+                             COLUMN_TRACEROUTECTLPROBESPERHOP)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlPort,
+                             COLUMN_TRACEROUTECTLPORT)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlMaxTtl,
+                             COLUMN_TRACEROUTECTLMAXTTL)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlDSField,
+                             COLUMN_TRACEROUTECTLDSFIELD)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlSourceAddressType,
+                             COLUMN_TRACEROUTECTLSOURCEADDRESSTYPE)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlSourceAddress,
+                             COLUMN_TRACEROUTECTLSOURCEADDRESS)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlIfIndex,
+                             COLUMN_TRACEROUTECTLIFINDEX)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlMiscOptions,
+                             COLUMN_TRACEROUTECTLMISCOPTIONS)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlMaxFailures,
+                             COLUMN_TRACEROUTECTLMAXFAILURES)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlDontFragment,
+                             COLUMN_TRACEROUTECTLDONTFRAGMENT)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlInitialTtl,
+                             COLUMN_TRACEROUTECTLINITIALTTL)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlFrequency,
+                             COLUMN_TRACEROUTECTLFREQUENCY)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlStorageType,
+                             COLUMN_TRACEROUTECTLSTORAGETYPE)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlAdminStatus,
+                             COLUMN_TRACEROUTECTLADMINSTATUS)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlDescr,
+                             COLUMN_TRACEROUTECTLDESCR)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlMaxRows,
+                             COLUMN_TRACEROUTECTLMAXROWS)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlTrapGeneration,
+                             COLUMN_TRACEROUTECTLTRAPGENERATION)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlCreateHopsEntries,
+                             COLUMN_TRACEROUTECTLCREATEHOPSENTRIES)
+DEFINE_TRACEROUTE_COL_WRITER(write_traceRouteCtlType,
+                             COLUMN_TRACEROUTECTLTYPE)
 
 int
 write_traceRouteCtlRowStatus(int action,
@@ -4457,7 +2932,7 @@ write_traceRouteCtlRowStatus(int action,
     }
     return SNMP_ERR_NOERROR;
 }
-
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 static int
 _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,

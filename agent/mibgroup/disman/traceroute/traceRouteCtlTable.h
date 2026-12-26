@@ -183,6 +183,7 @@ void            parse_traceRouteCtlTable(const char *, char *);
 SNMPCallback    store_traceRouteCtlTable;
 void            init_trResultsTable(struct traceRouteCtlTable_data *);
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
 WriteMethod     write_traceRouteCtlTargetAddressType;
 WriteMethod     write_traceRouteCtlTargetAddress;
 WriteMethod     write_traceRouteCtlByPassRouteTable;
@@ -209,6 +210,7 @@ WriteMethod     write_traceRouteCtlCreateHopsEntries;
 WriteMethod     write_traceRouteCtlType;
 
 WriteMethod     write_traceRouteCtlRowStatus;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 
 
