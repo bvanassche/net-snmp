@@ -372,10 +372,11 @@ parse_expression(const char *token, char *line)
     }
     *cp2 = '\0';
 
-    if (sess)
-        entry->session      = sess;
-    else
-        entry->session      = netsnmp_query_get_default_session();
+    if (sess) {
+        entry->session = sess;
+        entry->flags  |= EXP_FLAG_OWN_SESSION;
+    } else
+        entry->session = netsnmp_query_get_default_session();
     entry->expDeltaInterval = 10;
     entry->expValueType     = type;
     entry->flags |= EXP_FLAG_VALID

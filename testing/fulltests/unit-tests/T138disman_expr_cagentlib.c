@@ -26,6 +26,7 @@ return 0;
 }
 
 #include <net-snmp/library/snmpCallbackDomain.h>
+#include "utilities/iquery.h"
 #include "disman/expr/expExpression.h"
 #include "disman/expr/expExpressionTable.h"
 #include "disman/expr/expExpressionConf.h"
@@ -520,6 +521,46 @@ test_main(void)
             free(reqinfo);
             expExpression_removeEntry(er_di);
         }
+    }
+#endif
+
+#ifndef NETSNMP_DISABLE_SNMPV3
+    /* parse_expression "-u ..." tracks EXP_FLAG_OWN_SESSION cleanly */
+    {
+        netsnmp_session *borrowed =
+            netsnmp_iquery_session("bor_u", SNMP_VERSION_3,
+                                   SNMP_SEC_MODEL_USM, SNMP_SEC_LEVEL_NOAUTH,
+                                   NULL, 0);
+        char e_u_line[] = "-u own_u exp_u_sess 1 + 2";
+        struct expExpression *eu;
+        netsnmp_tdata_row *ru, *rbor;
+
+        parse_expression("expression", e_u_line);
+        eu = expExpression_getEntry("snmpd.conf", "exp_u_sess");
+        OK(eu != NULL && (eu->flags & EXP_FLAG_OWN_SESSION) &&
+           eu->session != NULL,
+           "parse_expression -u records EXP_FLAG_OWN_SESSION");
+        for (ru = netsnmp_tdata_row_first(expr_table_data); ru;
+             ru = netsnmp_tdata_row_next(expr_table_data, ru)) {
+            if (ru->data == eu)
+                break;
+        }
+        if (ru)
+            expExpression_removeEntry(ru);
+
+        rbor = expExpression_createRow("o138", "bor_row", 0);
+        if (rbor && rbor->data && borrowed) {
+            struct expExpression *eb = (struct expExpression *)rbor->data;
+            eb->session = borrowed;
+            eb->flags &= ~EXP_FLAG_OWN_SESSION;
+            expExpression_removeEntry(rbor);
+            OK(borrowed->version == SNMP_VERSION_3,
+               "expExpression_removeEntry preserves borrowed !EXP_FLAG_OWN_SESSION");
+        } else if (rbor) {
+            expExpression_removeEntry(rbor);
+        }
+        if (borrowed)
+            snmp_close(borrowed);
     }
 #endif
 
