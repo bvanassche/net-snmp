@@ -1317,15 +1317,18 @@ test_main(void)
                            MTE_TRIGGER_FLAG_VALID | MTE_TRIGGER_FLAG_BSTART;
 
             ev = (struct mteEvent *)erow->data;
-            ev->mteEventActions = MTE_EVENT_NOTIFICATION | MTE_EVENT_SET;
+            ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            ev->mteEventActions |= MTE_EVENT_SET;
+            memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+            ev->mteSetOID_len = OID_LENGTH(set_oid);
+            ev->mteSetValue = 1;
+#endif
             memcpy(ev->mteNotification, trap_oid, sizeof(trap_oid));
             ev->mteNotification_len = OID_LENGTH(trap_oid);
             strlcpy(ev->mteNotifyOwner, "_snmpd", sizeof(ev->mteNotifyOwner));
             strlcpy(ev->mteNotifyObjects, "_linkUpDown",
                     sizeof(ev->mteNotifyObjects));
-            memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
-            ev->mteSetOID_len = OID_LENGTH(set_oid);
-            ev->mteSetValue = 1;
             ev->session = cli_ss;
             ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
                          MTE_EVENT_FLAG_VALID;
@@ -1333,13 +1336,17 @@ test_main(void)
             memset(&ctx, 0, sizeof(ctx));
             ctx.trig_row = trow;
             ctx.ev_row = erow;
+#ifdef NETSNMP_NO_WRITE_SUPPORT
+            ctx.del_at_call = 2;
+#else
             ctx.del_at_call = 3;
+#endif
             _t131_srv_calls = 0;
 
             mteTrigger_enable(trig);
             saved_alarm = trig->alarm;
             _t131_wait_and_run_alarms();
-            OK(_t131_srv_calls == 3 && ctx.ev_row == NULL &&
+            OK(_t131_srv_calls == ctx.del_at_call && ctx.ev_row == NULL &&
                ctx.trig_row == NULL && saved_alarm != 0 &&
                snmp_alarm_reset(saved_alarm) != 0,
                "mteTrigger_run and mteEvent_fire survive nested delete");
@@ -2387,6 +2394,12 @@ test_main(void)
                                      SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
                                      clear_mteOTable, NULL, 1);
             shutdown_mteTriggerTable();
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+            shutdown_mteTriggerDeltaTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+            shutdown_mteTriggerExistenceTable();
+#endif
 #ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
             shutdown_mteTriggerBooleanTable();
 #endif
@@ -2401,6 +2414,9 @@ test_main(void)
             shutdown_mteEventSetTable();
 #endif
             shutdown_mteObjectsTable();
+            OK(trigger_table_data == NULL && event_table_data == NULL &&
+               objects_table_data == NULL,
+               "DisMan Event table shutdown frees shared and object containers");
         }
 #endif
 

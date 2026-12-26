@@ -194,8 +194,12 @@ struct mteTrigger {
 extern long mteTriggerFailures;
 extern netsnmp_tdata *trigger_table_data;
 extern void      init_trigger_table_data(void);
+void             mteTrigger_register_table(void);
+void             mteTrigger_unregister_table(void);
+void             mteTrigger_cleanup_table(void);
 
 void          init_mteTrigger(void);
+void          shutdown_mteTrigger(void);
 void               mteTrigger_removeEntry(netsnmp_tdata_row *row);
 netsnmp_tdata_row *mteTrigger_createEntry(const char *mteOwner,
                                           char *mteTriggerName, int fixed);

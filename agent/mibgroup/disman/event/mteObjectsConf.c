@@ -4,6 +4,7 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include <net-snmp/agent/agent_callbacks.h>
@@ -15,12 +16,18 @@
 #include "disman/event/mteObjectsConf.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(snmpd_unregister_config_handler);
+
+static int _mteObjectsConf_init;
 
 /** Initializes the mteObjectsConf module */
 void
 init_mteObjectsConf(void)
 {
     init_objects_table_data();
+    if (_mteObjectsConf_init)
+        return;
+    _mteObjectsConf_init = 1;
 
     /*
      * Register config handlers for current and previous style
@@ -38,6 +45,24 @@ init_mteObjectsConf(void)
     snmp_register_callback(SNMP_CALLBACK_APPLICATION,
                            SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
                            clear_mteOTable, NULL);
+}
+
+void
+shutdown_mteObjectsConf(void)
+{
+    if (!_mteObjectsConf_init)
+        return;
+    _mteObjectsConf_init = 0;
+
+    snmpd_unregister_config_handler("_mteOTable");
+    snmpd_unregister_config_handler("mteObjectsTable");
+
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
+                             store_mteOTable, NULL, 1);
+    snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                             SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
+                             clear_mteOTable, NULL, 1);
+    mteObjects_cleanup_table();
 }
 
 

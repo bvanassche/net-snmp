@@ -4,13 +4,17 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(table_tdata_delete_table);
+
 netsnmp_tdata *objects_table_data;
+static int     _objects_table_refs;
 
     /*
      * Initialize the container for the object table
@@ -26,6 +30,9 @@ init_objects_table_data(void)
 
 
 
+static int _defaults_init = 0;
+static int _callbacks_init = 0;
+
 SNMPCallback _init_default_mteObject_lists;
 
 /** Initializes the mteObjects module */
@@ -38,9 +45,54 @@ init_mteObjects(void)
      * Insert fixed object lists for the default trigger
      * notifications, once the MIB files have been read in.
      */
-    snmp_register_callback(SNMP_CALLBACK_LIBRARY, 
-                           SNMP_CALLBACK_POST_READ_CONFIG,
-                           _init_default_mteObject_lists, NULL);
+    if (!_callbacks_init) {
+        snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                               SNMP_CALLBACK_POST_READ_CONFIG,
+                               _init_default_mteObject_lists, NULL);
+        _callbacks_init = 1;
+    }
+}
+
+void
+mteObjects_register_table(void)
+{
+    _objects_table_refs++;
+}
+
+void
+mteObjects_cleanup_table(void)
+{
+    if (_objects_table_refs == 0) {
+        if (_callbacks_init) {
+            snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                     SNMP_CALLBACK_POST_READ_CONFIG,
+                                     _init_default_mteObject_lists, NULL, 0);
+            _callbacks_init = 0;
+        }
+        _defaults_init = 0;
+        if (objects_table_data) {
+            netsnmp_tdata_row *row;
+
+            while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
+                mteObjects_removeEntry(row);
+            netsnmp_tdata_delete_table(objects_table_data);
+            objects_table_data = NULL;
+        }
+    }
+}
+
+void
+mteObjects_unregister_table(void)
+{
+    if (_objects_table_refs > 0)
+        _objects_table_refs--;
+    mteObjects_cleanup_table();
+}
+
+void
+shutdown_mteObjects(void)
+{
+    mteObjects_cleanup_table();
 }
 
 
@@ -63,8 +115,6 @@ int
 _init_default_mteObject_lists( int majorID, int minorID,
                                void *serverargs, void *clientarg)
 {
-    static int _defaults_init = 0;
-
     if (_defaults_init)
         return 0;
                                                    /* mteHotTrigger     */

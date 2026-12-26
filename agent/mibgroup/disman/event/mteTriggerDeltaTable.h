@@ -9,6 +9,7 @@
  * function declarations 
  */
 void            init_mteTriggerDeltaTable(void);
+void            shutdown_mteTriggerDeltaTable(void);
 Netsnmp_Node_Handler mteTriggerDeltaTable_handler;
 
 /*

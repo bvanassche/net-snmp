@@ -9,6 +9,7 @@
  * function declarations 
  */
 void            init_mteTriggerExistenceTable(void);
+void            shutdown_mteTriggerExistenceTable(void);
 Netsnmp_Node_Handler mteTriggerExistenceTable_handler;
 
 /*

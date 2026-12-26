@@ -15,11 +15,15 @@
 #include "disman/event/mteTriggerDeltaTable.h"
 
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(mtetrigger_removeentry);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
+
+static netsnmp_handler_registration *mteTDelta_reg;
 
 /** Initializes the mteTriggerDeltaTable module */
 void
@@ -31,10 +35,15 @@ init_mteTriggerDeltaTable(void)
     netsnmp_table_registration_info *table_info;
     int         rc;
 
+    if (mteTDelta_reg)
+        return;
+
     /*
      * Ensure the (combined) table container is available...
      */
     init_trigger_table_data();
+    if (!trigger_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the mteTriggerDeltaTable slice
@@ -52,8 +61,14 @@ init_mteTriggerDeltaTable(void)
                                             mteTDeltaTable_oid_len,
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR, /* index: mteOwner       */
                                                     /* index: mteTriggerName */
@@ -66,12 +81,26 @@ init_mteTriggerDeltaTable(void)
     /* Register this using the (common) trigger_table_data container */
     rc = netsnmp_tdata_register(reg, trigger_table_data, table_info);
     if (rc != SNMPERR_SUCCESS) {
-        snmp_log(LOG_ERR, "%s: netsnmp_tdata_register() returned %d\n",
-                 __func__, rc);
+        snmp_log(LOG_ERR,
+                 "init_mteTriggerDeltaTable: netsnmp_tdata_register() "
+                 "returned %d\n", rc);
+        netsnmp_table_registration_info_free(table_info);
         return;
     }
     netsnmp_handler_owns_table_info(reg->handler->next);
+    mteTDelta_reg = reg;
+    mteTrigger_register_table();
     DEBUGMSGTL(("disman:event:init", "Trigger Delta Table\n"));
+}
+
+void
+shutdown_mteTriggerDeltaTable(void)
+{
+    if (mteTDelta_reg) {
+        netsnmp_unregister_table(mteTDelta_reg);
+        mteTDelta_reg = NULL;
+        mteTrigger_unregister_table();
+    }
 }
 
 

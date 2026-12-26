@@ -15,8 +15,11 @@
 netsnmp_feature_child_of(disman_debugging, libnetsnmpmibs);
 netsnmp_feature_child_of(mtetrigger, libnetsnmpmibs);
 netsnmp_feature_child_of(mtetrigger_removeentry, mtetrigger);
+netsnmp_feature_require(mtetrigger_removeentry);
+netsnmp_feature_require(table_tdata_delete_table);
 
 netsnmp_tdata *trigger_table_data;
+static int     _trigger_table_refs;
 
 oid    _sysUpTime_instance[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
 size_t _sysUpTime_inst_len   = OID_LENGTH(_sysUpTime_instance);
@@ -51,6 +54,39 @@ init_mteTrigger(void)
 {
     init_trigger_table_data();
 
+}
+
+void
+mteTrigger_register_table(void)
+{
+    _trigger_table_refs++;
+}
+
+void
+mteTrigger_cleanup_table(void)
+{
+    if (_trigger_table_refs == 0 && trigger_table_data) {
+        netsnmp_tdata_row *row;
+
+        while ((row = netsnmp_tdata_row_first(trigger_table_data)) != NULL)
+            mteTrigger_removeEntry(row);
+        netsnmp_tdata_delete_table(trigger_table_data);
+        trigger_table_data = NULL;
+    }
+}
+
+void
+mteTrigger_unregister_table(void)
+{
+    if (_trigger_table_refs > 0)
+        _trigger_table_refs--;
+    mteTrigger_cleanup_table();
+}
+
+void
+shutdown_mteTrigger(void)
+{
+    mteTrigger_cleanup_table();
 }
 
     /* ===================================================

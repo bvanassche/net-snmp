@@ -15,12 +15,14 @@
 #include "disman/event/mteTriggerThresholdTable.h"
 
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(mtetrigger_removeentry);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_type_and_max_size);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
-static netsnmp_table_registration_info *table_info;
+static netsnmp_handler_registration *mteTThresh_reg;
 
 /** Initializes the mteTriggerThresholdTable module */
 void
@@ -29,11 +31,18 @@ init_mteTriggerThresholdTable(void)
     static oid mteTThreshTable_oid[]   = { 1, 3, 6, 1, 2, 1, 88, 1, 2, 6 };
     size_t     mteTThreshTable_oid_len = OID_LENGTH(mteTThreshTable_oid);
     netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
+    int        rc;
+
+    if (mteTThresh_reg)
+        return;
 
     /*
      * Ensure the (combined) table container is available...
      */
     init_trigger_table_data();
+    if (!trigger_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the mteTriggerThresholdTable slice
@@ -51,8 +60,14 @@ init_mteTriggerThresholdTable(void)
                                             mteTThreshTable_oid_len,
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR, /* index: mteOwner       */
                                                     /* index: mteTriggerName */
@@ -63,16 +78,27 @@ init_mteTriggerThresholdTable(void)
     table_info->max_column = COLUMN_MTETRIGGERTHRESHOLDDELTAFALLINGEVENT;
 
     /* Register this using the (common) trigger_table_data container */
-    netsnmp_tdata_register(reg, trigger_table_data, table_info);
+    rc = netsnmp_tdata_register(reg, trigger_table_data, table_info);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_mteTriggerThresholdTable: netsnmp_tdata_register() "
+                 "returned %d\n", rc);
+        netsnmp_table_registration_info_free(table_info);
+        return;
+    }
+    netsnmp_handler_owns_table_info(reg->handler->next);
+    mteTThresh_reg = reg;
+    mteTrigger_register_table();
     DEBUGMSGTL(("disman:event:init", "Trigger Threshold Table\n"));
 }
 
 void
 shutdown_mteTriggerThresholdTable(void)
 {
-    if (table_info) {
-	netsnmp_table_registration_info_free(table_info);
-	table_info = NULL;
+    if (mteTThresh_reg) {
+        netsnmp_unregister_table(mteTThresh_reg);
+        mteTThresh_reg = NULL;
+        mteTrigger_unregister_table();
     }
 }
 

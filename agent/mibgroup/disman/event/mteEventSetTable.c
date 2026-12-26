@@ -15,6 +15,8 @@
 #include "disman/event/mteEventSetTable.h"
 
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(mteevent_removeentry);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_type_and_max_size);
@@ -22,7 +24,7 @@ netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
-static netsnmp_table_registration_info *table_info;
+static netsnmp_handler_registration *mteESet_reg;
 
 /* Initializes the mteEventSetTable module */
 void
@@ -31,11 +33,18 @@ init_mteEventSetTable(void)
     static oid  mteEventSetTable_oid[]   = { 1, 3, 6, 1, 2, 1, 88, 1, 4, 4 };
     size_t      mteEventSetTable_oid_len = OID_LENGTH(mteEventSetTable_oid);
     netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
+    int         rc;
+
+    if (mteESet_reg)
+        return;
 
     /*
      * Ensure the (combined) table container is available...
      */
     init_event_table_data();
+    if (!event_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the mteEventSetTable slice
@@ -53,8 +62,14 @@ init_mteEventSetTable(void)
                                             mteEventSetTable_oid_len,
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR,   /* index: mteOwner     */
                                                       /* index: mteEventName */
@@ -65,7 +80,17 @@ init_mteEventSetTable(void)
     table_info->max_column = COLUMN_MTEEVENTSETCONTEXTNAMEWILDCARD;
 
     /* Register this using the (common) event_table_data container */
-    netsnmp_tdata_register(reg, event_table_data, table_info);
+    rc = netsnmp_tdata_register(reg, event_table_data, table_info);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_mteEventSetTable: netsnmp_tdata_register() returned %d\n",
+                 rc);
+        netsnmp_table_registration_info_free(table_info);
+        return;
+    }
+    netsnmp_handler_owns_table_info(reg->handler->next);
+    mteESet_reg = reg;
+    mteEvent_register_table();
     DEBUGMSGTL(("disman:event:init", "Event Set Table container (%p)\n",
                                       event_table_data));
 }
@@ -73,9 +98,10 @@ init_mteEventSetTable(void)
 void
 shutdown_mteEventSetTable(void)
 {
-    if (table_info) {
-	netsnmp_table_registration_info_free(table_info);
-	table_info = NULL;
+    if (mteESet_reg) {
+        netsnmp_unregister_table(mteESet_reg);
+        mteESet_reg = NULL;
+        mteEvent_unregister_table();
     }
 }
 

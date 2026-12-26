@@ -7,6 +7,7 @@ config_require(utilities/iquery);
  * function declarations 
  */
 void            init_mteTriggerConf(void);
+void            shutdown_mteTriggerConf(void);
 void            parse_mteMonitor( const char *, const char *);
 void            parse_default_mteMonitors( const char *, const char *);
 void            parse_linkUpDown_traps(const char *, const char *);

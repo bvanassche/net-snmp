@@ -17,12 +17,18 @@
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(mtetrigger_removeentry);
+netsnmp_feature_require(snmpd_unregister_config_handler);
+
+static int _mteTriggerConf_init;
 
 /** Initializes the mteTriggerConf module */
 void
 init_mteTriggerConf(void)
 {
     init_trigger_table_data();
+    if (_mteTriggerConf_init)
+        return;
+    _mteTriggerConf_init = 1;
 
     /*
      * Register config handler for user-level (fixed) triggers ...
@@ -66,6 +72,31 @@ init_mteTriggerConf(void)
     snmp_register_callback(SNMP_CALLBACK_APPLICATION,
                            SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
                            clear_mteTTable, NULL);
+}
+
+void
+shutdown_mteTriggerConf(void)
+{
+    if (!_mteTriggerConf_init)
+        return;
+    _mteTriggerConf_init = 0;
+
+    snmpd_unregister_config_handler("monitor");
+    snmpd_unregister_config_handler("defaultMonitors");
+    snmpd_unregister_config_handler("linkUpDownNotifications");
+    snmpd_unregister_config_handler("_mteTTable");
+    snmpd_unregister_config_handler("_mteTDTable");
+    snmpd_unregister_config_handler("_mteTExTable");
+    snmpd_unregister_config_handler("_mteTBlTable");
+    snmpd_unregister_config_handler("_mteTThTable");
+    snmpd_unregister_config_handler("mteTriggerTable");
+
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
+                             store_mteTTable, NULL, 1);
+    snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                             SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
+                             clear_mteTTable, NULL, 1);
+    mteTrigger_cleanup_table();
 }
 
 /* ==============================

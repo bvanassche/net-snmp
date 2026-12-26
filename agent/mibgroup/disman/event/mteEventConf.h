@@ -7,6 +7,7 @@ config_require(utilities/iquery);
  * function declarations 
  */
 void            init_mteEventConf(void);
+void            shutdown_mteEventConf(void);
 
 void            parse_notificationEvent(const char *, char *);
 void            parse_setEvent(         const char *, char *);

@@ -15,12 +15,14 @@
 #include "disman/event/mteTriggerExistenceTable.h"
 
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
+netsnmp_feature_require(mtetrigger_removeentry);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_type_and_max_size);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
-static netsnmp_table_registration_info *table_info;
+static netsnmp_handler_registration *mteTExist_reg;
 
 /* Initializes the mteTriggerExistenceTable module */
 void
@@ -29,12 +31,18 @@ init_mteTriggerExistenceTable(void)
     static oid mteTExistTable_oid[]   = { 1, 3, 6, 1, 2, 1, 88, 1, 2, 4 };
     size_t     mteTExistTable_oid_len = OID_LENGTH(mteTExistTable_oid);
     netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
     int        rc;
+
+    if (mteTExist_reg)
+        return;
 
     /*
      * Ensure the (combined) table container is available...
      */
     init_trigger_table_data();
+    if (!trigger_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the mteTriggerExistenceTable slice
@@ -52,8 +60,14 @@ init_mteTriggerExistenceTable(void)
                                             mteTExistTable_oid_len,
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR, /* index: mteOwner       */
                                                     /* index: mteTriggerName */
@@ -66,12 +80,26 @@ init_mteTriggerExistenceTable(void)
     /* Register this using the (common) trigger_table_data container */
     rc = netsnmp_tdata_register(reg, trigger_table_data, table_info);
     if (rc != SNMPERR_SUCCESS) {
-        snmp_log(LOG_ERR, "%s: netsnmp_tdata_register() returned %d\n",
-                 __func__, rc);
+        snmp_log(LOG_ERR,
+                 "init_mteTriggerExistenceTable: netsnmp_tdata_register() "
+                 "returned %d\n", rc);
+        netsnmp_table_registration_info_free(table_info);
         return;
     }
     netsnmp_handler_owns_table_info(reg->handler->next);
+    mteTExist_reg = reg;
+    mteTrigger_register_table();
     DEBUGMSGTL(("disman:event:init", "Trigger Exist Table\n"));
+}
+
+void
+shutdown_mteTriggerExistenceTable(void)
+{
+    if (mteTExist_reg) {
+        netsnmp_unregister_table(mteTExist_reg);
+        mteTExist_reg = NULL;
+        mteTrigger_unregister_table();
+    }
 }
 
 

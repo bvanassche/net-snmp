@@ -16,6 +16,7 @@
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
@@ -23,21 +24,27 @@ netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
-static netsnmp_table_registration_info *table_info;
+static netsnmp_handler_registration *mteObjects_reg;
 
 /** Initializes the mteObjectsTable module */
 void
 init_mteObjectsTable(void)
-
 {
     static oid mteObjectsTable_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1, 3, 1 };
     size_t     mteObjectsTable_oid_len = OID_LENGTH(mteObjectsTable_oid);
     netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
+    int        rc;
+
+    if (mteObjects_reg)
+        return;
 
     /*
      * Ensure the object table container is available...
      */
     init_objects_table_data();
+    if (!objects_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to this table
@@ -55,8 +62,14 @@ init_mteObjectsTable(void)
                                             mteObjectsTable_oid_len,
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    if (!reg)
+        return;
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
     netsnmp_table_helper_add_indexes(table_info,
                                      ASN_OCTET_STR, /* index: mteOwner */
                                      ASN_OCTET_STR, /* index: mteObjectsName */
@@ -67,15 +80,26 @@ init_mteObjectsTable(void)
     table_info->max_column = COLUMN_MTEOBJECTSENTRYSTATUS;
 
 
-    netsnmp_tdata_register(reg, objects_table_data, table_info);
+    rc = netsnmp_tdata_register(reg, objects_table_data, table_info);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_mteObjectsTable: netsnmp_tdata_register() returned %d\n",
+                 rc);
+        netsnmp_table_registration_info_free(table_info);
+        return;
+    }
+    netsnmp_handler_owns_table_info(reg->handler->next);
+    mteObjects_reg = reg;
+    mteObjects_register_table();
 }
 
 void
 shutdown_mteObjectsTable(void)
 {
-    if (table_info) {
-	netsnmp_table_registration_info_free(table_info);
-	table_info = NULL;
+    if (mteObjects_reg) {
+        netsnmp_unregister_table(mteObjects_reg);
+        mteObjects_reg = NULL;
+        mteObjects_unregister_table();
     }
 }
 

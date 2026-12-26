@@ -46,6 +46,10 @@ extern netsnmp_tdata *objects_table_data;
 extern void      init_objects_table_data(void);
 
 void          init_mteObjects(void);
+void          shutdown_mteObjects(void);
+void          mteObjects_register_table(void);
+void          mteObjects_unregister_table(void);
+void          mteObjects_cleanup_table(void);
 void               mteObjects_removeEntry(netsnmp_tdata_row *row);
 void               mteObjects_removeEntries(const char *owner,  char *oname);
 netsnmp_tdata_row *mteObjects_createEntry(  const char *owner,

@@ -60,11 +60,11 @@ return 0;
 #ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
 #include "disman/event/mteEventTable.h"
 #endif
-#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
-#include "disman/event/mteEventSetTable.h"
-#endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
 #include "disman/event/mteEventNotificationTable.h"
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+#include "disman/event/mteEventSetTable.h"
 #endif
 #ifdef USING_DISMAN_EVENT_MTESCALARS_MODULE
 #include "disman/event/mteScalars.h"
@@ -1850,12 +1850,16 @@ test_main(void)
 #endif
     }
     if (event_table_data) {
+        while ((row = netsnmp_tdata_row_first(event_table_data)) != NULL)
+            mteEvent_removeEntry(row);
 #ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(event_table_data);
         event_table_data = NULL;
 #endif
     }
     if (objects_table_data) {
+        while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
+            mteObjects_removeEntry(row);
 #ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(objects_table_data);
         objects_table_data = NULL;
@@ -1914,6 +1918,143 @@ test_main(void)
             netsnmp_handler_registration_free(reginfo);
         }
 #endif
+    }
+#if defined(USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE) && \
+    defined(USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE) && \
+    defined(USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE)
+    {
+        init_mteEvent();
+        init_mteTriggerTable();
+        init_mteTriggerTable();
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+        init_mteTriggerDeltaTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+        init_mteTriggerExistenceTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+        init_mteTriggerBooleanTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
+        init_mteTriggerThresholdTable();
+#endif
+        init_mteEventTable();
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+        init_mteEventNotificationTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+        init_mteEventSetTable();
+#endif
+        init_mteObjectsTable();
+
+        row = mteTrigger_createEntry("o137_sd", "t1", 0);
+        mteObjects_createEntry("o137_sd", "obj1", 1, 0);
+        OK(row != NULL && event_table_data != NULL &&
+           netsnmp_tdata_row_first(event_table_data) != NULL &&
+           objects_table_data != NULL &&
+           netsnmp_tdata_row_first(objects_table_data) != NULL,
+           "DisMan Event tables and built-in events initialize cleanly");
+
+        shutdown_mteTriggerTable();
+        shutdown_mteTriggerTable();
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+        shutdown_mteTriggerDeltaTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+        shutdown_mteTriggerExistenceTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+        shutdown_mteTriggerBooleanTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
+        OK(trigger_table_data != NULL &&
+           netsnmp_tdata_row_first(trigger_table_data) != NULL,
+           "shared trigger container stays alive until last sharer shuts down");
+        shutdown_mteTriggerThresholdTable();
+#endif
+        shutdown_mteEventTable();
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+        shutdown_mteEventNotificationTable();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+        shutdown_mteEventSetTable();
+#endif
+        shutdown_mteObjectsTable();
+        OK(trigger_table_data == NULL && event_table_data == NULL &&
+           objects_table_data == NULL,
+           "shutdown frees shared trigger/event and object containers");
+
+        init_mteEvent();
+        init_mteTriggerTable();
+        init_mteEventTable();
+        init_mteObjects();
+        snmp_call_callbacks(SNMP_CALLBACK_LIBRARY,
+                            SNMP_CALLBACK_POST_READ_CONFIG, NULL);
+        init_mteObjectsTable();
+        OK(trigger_table_data != NULL && event_table_data != NULL &&
+           netsnmp_tdata_row_first(event_table_data) != NULL &&
+           objects_table_data != NULL &&
+           netsnmp_tdata_row_first(objects_table_data) != NULL,
+           "DisMan Event tables and built-in events/objects re-initialize after shutdown");
+        shutdown_mteTriggerTable();
+        shutdown_mteEventTable();
+        shutdown_mteObjectsTable();
+
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+        init_mteTriggerDeltaTable();
+        OK(trigger_table_data != NULL,
+           "standalone mteTriggerDeltaTable initializes shared trigger container");
+        shutdown_mteTriggerDeltaTable();
+        OK(trigger_table_data == NULL,
+           "standalone mteTriggerDeltaTable shutdown frees shared trigger container");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+        init_mteTriggerExistenceTable();
+        OK(trigger_table_data != NULL,
+           "standalone mteTriggerExistenceTable initializes shared trigger container");
+        shutdown_mteTriggerExistenceTable();
+        OK(trigger_table_data == NULL,
+           "standalone mteTriggerExistenceTable shutdown frees shared trigger container");
+#endif
+    }
+#endif
+    {
+        init_mteTrigger();
+        init_mteEvent();
+        init_mteObjects();
+#ifdef USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE
+        init_mteTriggerConf();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+        init_mteEventConf();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+        init_mteObjectsConf();
+#endif
+        OK(trigger_table_data != NULL && event_table_data != NULL &&
+           objects_table_data != NULL,
+           "Event core and conf init create containers without tables");
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
+        shutdown_mteObjectsTable();
+        shutdown_mteObjectsTable();
+        OK(objects_table_data != NULL,
+           "unregistered shutdown_mteObjectsTable keeps conf object container intact");
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE
+        shutdown_mteTriggerConf();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+        shutdown_mteEventConf();
+#endif
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+        shutdown_mteObjectsConf();
+#endif
+        shutdown_mteTrigger();
+        shutdown_mteEvent();
+        shutdown_mteObjects();
+        OK(trigger_table_data == NULL && event_table_data == NULL &&
+           objects_table_data == NULL,
+           "Event core and conf shutdown free unused containers cleanly");
     }
     snmp_shutdown("T137event");
     shutdown_agent();

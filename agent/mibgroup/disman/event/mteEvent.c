@@ -17,8 +17,12 @@
 netsnmp_feature_child_of(disman_debugging, libnetsnmpmibs);
 netsnmp_feature_child_of(mteevent, libnetsnmpmibs);
 netsnmp_feature_child_of(mteevent_removeentry, mteevent);
+netsnmp_feature_require(mteevent_removeentry);
+netsnmp_feature_require(table_tdata_delete_table);
 
 netsnmp_tdata *event_table_data;
+static int     _event_table_refs;
+static int     _defaults_init;
 
     /*
      * Initialize the container for the (combined) mteEvent*Table,
@@ -31,9 +35,47 @@ init_event_table_data(void)
     DEBUGMSGTL(("disman:event:init", "init event container\n"));
     if (!event_table_data) {
         event_table_data = netsnmp_tdata_create_table("mteEventTable", 0);
+        if (!event_table_data) {
+            snmp_log(LOG_ERR, "failed to create mteEventTable\n");
+            return;
+        }
         DEBUGMSGTL(("disman:event:init", "create event container (%p)\n",
                                       event_table_data));
     }
+}
+
+void
+mteEvent_register_table(void)
+{
+    _event_table_refs++;
+}
+
+void
+mteEvent_cleanup_table(void)
+{
+    if (_event_table_refs == 0 && event_table_data) {
+        netsnmp_tdata_row *row;
+
+        while ((row = netsnmp_tdata_row_first(event_table_data)) != NULL)
+            mteEvent_removeEntry(row);
+        netsnmp_tdata_delete_table(event_table_data);
+        event_table_data = NULL;
+        _defaults_init = 0;
+    }
+}
+
+void
+mteEvent_unregister_table(void)
+{
+    if (_event_table_refs > 0)
+        _event_table_refs--;
+    mteEvent_cleanup_table();
+}
+
+void
+shutdown_mteEvent(void)
+{
+    mteEvent_cleanup_table();
 }
 
 void _init_default_mteEvent( const char *event, const char *oname, int specific );
@@ -46,8 +88,9 @@ void _init_builtin_mteEvent( const char *event, const char *oname,
 void
 init_mteEvent(void)
 {
-    static int _defaults_init = 0;
     init_event_table_data();
+    if (!event_table_data)
+        return;
 
     /*
      * Insert fixed events for the default trigger notifications

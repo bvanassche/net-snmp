@@ -79,8 +79,12 @@ struct mteEvent {
    */
 extern netsnmp_tdata *event_table_data;
 extern void      init_event_table_data(void);
+void             mteEvent_register_table(void);
+void             mteEvent_unregister_table(void);
+void             mteEvent_cleanup_table(void);
 
 void          init_mteEvent(void);
+void          shutdown_mteEvent(void);
 void               mteEvent_removeEntry(netsnmp_tdata_row *row);
 netsnmp_tdata_row *mteEvent_createEntry(const char *mteOwner,
                                         const char *mteEventName, int fixed);

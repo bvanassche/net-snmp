@@ -18452,8 +18452,6 @@ test_main(void)
             'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x',
             'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'
         };
-        static const oid tr_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1, 2, 2 };
-        static const oid tr_bool_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1, 2, 5 };
         char tname[] = "row";
         netsnmp_tdata_row *trow;
         netsnmp_pdu *tpdu;
@@ -18543,10 +18541,6 @@ test_main(void)
             OK(0, "setup failed mteTrigger createAndWait SET");
         }
 
-        unregister_mib(NETSNMP_REMOVE_CONST(oid *, tr_tbl_oid),
-                       OID_LENGTH(tr_tbl_oid));
-        unregister_mib(NETSNMP_REMOVE_CONST(oid *, tr_bool_tbl_oid),
-                       OID_LENGTH(tr_bool_tbl_oid));
         shutdown_mteTriggerTable();
         shutdown_mteTriggerBooleanTable();
         if (trigger_table_data) {

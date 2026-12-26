@@ -16,12 +16,18 @@
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(mteevent_removeentry);
+netsnmp_feature_require(snmpd_unregister_config_handler);
+
+static int _mteEventConf_init;
 
 /** Initializes the mteEventsConf module */
 void
 init_mteEventConf(void)
 {
     init_event_table_data();
+    if (_mteEventConf_init)
+        return;
+    _mteEventConf_init = 1;
 
     /*
      * Register config handlers for user-level (fixed) events....
@@ -60,6 +66,27 @@ init_mteEventConf(void)
     snmp_register_callback(SNMP_CALLBACK_APPLICATION,
                            SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
                            clear_mteETable, NULL);
+}
+
+void
+shutdown_mteEventConf(void)
+{
+    if (!_mteEventConf_init)
+        return;
+    _mteEventConf_init = 0;
+
+    snmpd_unregister_config_handler("notificationEvent");
+    snmpd_unregister_config_handler("setEvent");
+    snmpd_unregister_config_handler("_mteETable");
+    snmpd_unregister_config_handler("_mteENotTable");
+    snmpd_unregister_config_handler("_mteESetTable");
+
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
+                             store_mteETable, NULL, 1);
+    snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                             SNMPD_CALLBACK_PRE_UPDATE_CONFIG,
+                             clear_mteETable, NULL, 1);
+    mteEvent_cleanup_table();
 }
 
 
