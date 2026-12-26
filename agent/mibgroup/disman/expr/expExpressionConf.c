@@ -199,6 +199,73 @@ _parse_expECols( char *line, struct expExpression *entry )
 }
 
 
+/* Returns 1 if [name, name + len) is a defined RFC 2982 expression function. */
+static int
+_is_expr_func(const char *name, size_t len)
+{
+    static const char *const funcs[] = {
+        "arraySection",
+        "average",
+        "counter32",
+        "counter64",
+        "exists",
+        "maximum",
+        "minimum",
+        "oidBegins",
+        "oidContains",
+        "oidEnds",
+        "stringBegins",
+        "stringContains",
+        "stringEnds",
+        "sum",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(funcs) / sizeof(funcs[0]); i++) {
+        if (strlen(funcs[i]) == len && strncmp(name, funcs[i], len) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* Copies one MIB object token into buf up to an expression delimiter. */
+static char *
+_copy_expr_oid_token(char *cp, char *buf, size_t buf_size)
+{
+    size_t i = 0;
+    int allow_dash = 0;
+    const char *p;
+
+    for (p = cp; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+
+        if (isspace(c) || strchr("(),;\"+*/%&|^~!=<>", c))
+            break;
+        if (p[0] == ':' && p[1] == ':') {
+            allow_dash = 1;
+            break;
+        }
+    }
+
+    while (*cp) {
+        unsigned char c = (unsigned char)*cp;
+
+        if (isspace(c) || strchr("(),;\"+*/%&|^~!=<>", c))
+            break;
+        if (c == '-') {
+            if (!allow_dash)
+                break;
+        }
+        if (cp[0] == ':' && cp[1] == ':')
+            allow_dash = 0;
+        if (i + 1 >= buf_size)
+            return NULL;
+        buf[i++] = *cp++;
+    }
+    buf[i] = '\0';
+    return cp;
+}
+
 void
 parse_expression(const char *token, char *line)
 {
@@ -222,9 +289,9 @@ parse_expression(const char *token, char *line)
     memset(buf,   0, sizeof(buf));
     memset(ename, 0, sizeof(ename));
 
-    for (cp = copy_nword(line, buf, SPRINT_MAX_LEN);
+    for (cp = copy_nword(line, buf, sizeof(buf));
          buf[0] == '-';
-         buf[0] = '\0', cp = copy_nword(cp, buf, SPRINT_MAX_LEN)) {
+         buf[0] = '\0', cp = copy_nword(cp, buf, sizeof(buf))) {
 
         switch (buf[1]) {
         case 't':   /*  type */
@@ -256,7 +323,7 @@ parse_expression(const char *token, char *line)
                 goto err;
             }
             buf[0] = '\0';
-            cp = copy_nword(cp, buf, SPRINT_MAX_LEN);
+            cp = copy_nword(cp, buf, sizeof(buf));
             if (buf[0] == '\0') {
                 config_perror("missing user for expression");
                 goto err;
@@ -301,11 +368,53 @@ parse_expression(const char *token, char *line)
     cp2 = entry->expExpression;
     end = entry->expExpression + sizeof(entry->expExpression) - 1;
     while (cp && *cp) {
+        if (*cp == '"' || *cp == '\'') {
+            char quote = *cp;
+
+            do {
+                if (cp2 >= end) {
+                    config_perror("expression too long");
+                    goto fail;
+                }
+                if (*cp == '\\' && cp[1] != '\0') {
+                    *cp2++ = *cp++;
+                    if (cp2 >= end) {
+                        config_perror("expression too long");
+                        goto fail;
+                    }
+                }
+                *cp2++ = *cp++;
+            } while (*cp && *cp != quote);
+            if (*cp == quote) {
+                if (cp2 >= end) {
+                    config_perror("expression too long");
+                    goto fail;
+                }
+                *cp2++ = *cp++;
+            }
+            continue;
+        }
+        if (cp[0] == '0' && (cp[1] == 'x' || cp[1] == 'X') &&
+            isxdigit((unsigned char)cp[2])) {
+            if (end - cp2 < 2) {
+                config_perror("expression too long");
+                goto fail;
+            }
+            *cp2++ = *cp++;
+            *cp2++ = *cp++;
+            while (*cp && isxdigit((unsigned char)*cp)) {
+                if (cp2 >= end) {
+                    config_perror("expression too long");
+                    goto fail;
+                }
+                *cp2++ = *cp++;
+            }
+            continue;
+        }
         /*
          * Copy everything that can't possibly be a MIB
          * object name into the expression field...
          */
-        /*   XXX - TODO - Handle string literals */
         if (!isalpha(*cp & 0xFF)) {
             if (cp2 >= end) {
                 config_perror("expression too long");
@@ -314,10 +423,28 @@ parse_expression(const char *token, char *line)
             *cp2++ = *cp++;
             continue;
         }
-        /*
-         * ... and copy the defined functions across as well
-         *   XXX - TODO
-         */
+        {
+            const char *tok_end = cp;
+            const char *after_ws;
+            size_t tok_len;
+
+            while (isalnum((unsigned char)*tok_end) || *tok_end == '_')
+                tok_end++;
+            tok_len = (size_t)(tok_end - cp);
+            after_ws = tok_end;
+            while (*after_ws && isspace((unsigned char)*after_ws))
+                after_ws++;
+            if (_is_expr_func(cp, tok_len) && *after_ws == '(') {
+                if (tok_len > (size_t)(end - cp2)) {
+                    config_perror("expression too long");
+                    goto fail;
+                }
+                memcpy(cp2, cp, tok_len);
+                cp2 += tok_len;
+                cp += tok_len;
+                continue;
+            }
+        }
 
         /*
          * Anything else is presumably a MIB object (or instance).
@@ -325,8 +452,8 @@ parse_expression(const char *token, char *line)
          *   corresponding parameter in the expression itself.
          */
         name_len = MAX_OID_LEN;
-        cp = copy_nword(cp, buf, SPRINT_MAX_LEN);
-        if (!snmp_parse_oid(buf, name_buf, &name_len)) {
+        cp = _copy_expr_oid_token(cp, buf, sizeof(buf));
+        if (!cp || !snmp_parse_oid(buf, name_buf, &name_len)) {
             config_perror("unknown expression object");
             goto fail;
         }

@@ -267,6 +267,27 @@ test_main(void)
         parse_expOTable("_expOTable", line_o);
         OK(expObject_getFirst("o138", "u32z") == NULL,
            "parse_expOTable rejects zero expObjectIndex");
+
+#ifndef NETSNMP_DISABLE_MIB_LOADING
+        strlcpy(line_e, "-ts fn_str stringContains(iso.3.6.1.2.1.1.1.0,\"eth\")",
+                sizeof(line_e));
+        parse_expression("expression", line_e);
+        exp = expExpression_getEntry("snmpd.conf", "fn_str");
+        OK(exp != NULL && strcmp(exp->expExpression, "stringContains($1,\"eth\")") == 0 &&
+           exp->expValueType == EXPVALTYPE_STRING &&
+           !(exp->flags & EXP_FLAG_OWN_SESSION),
+           "parse_expression preserves function names and string literals");
+        if (exp)
+            expExpression_disable(exp);
+
+        strlcpy(line_e, "fn_sum sum(iso.3.6.1.2.1.1.3.0)-iso.3.6.1.2.1.1.3.0",
+                sizeof(line_e));
+        parse_expression("expression", line_e);
+        exp = expExpression_getEntry("snmpd.conf", "fn_sum");
+        OK(exp != NULL && strcmp(exp->expExpression, "sum($1)-$2") == 0,
+           "parse_expression tokenizes MIB OIDs delimited by ) and -");
+        if (exp)
+            expExpression_disable(exp);
     }
 
     {
@@ -563,6 +584,26 @@ test_main(void)
             snmp_close(borrowed);
     }
 #endif
+
+    /* parse_expression handles 0x hex constants and '\'' char literals including '"' */
+    {
+        char e_lit[] = "exp_lit 0x1f + '\"' + 'a'";
+        struct expExpression *el;
+        netsnmp_tdata_row *rl;
+
+        parse_expression("expression", e_lit);
+        el = expExpression_getEntry("snmpd.conf", "exp_lit");
+        OK(el != NULL &&
+           strcmp(el->expExpression, "0x1f + '\"' + 'a'") == 0,
+           "parse_expression preserves 0x hex and char constants cleanly");
+        for (rl = netsnmp_tdata_row_first(expr_table_data); rl;
+             rl = netsnmp_tdata_row_next(expr_table_data, rl)) {
+            if (rl->data == el) {
+                expExpression_removeEntry(rl);
+                break;
+            }
+        }
+    }
 
     shutdown_expExpression();
     shutdown_expObject();
