@@ -93,7 +93,6 @@ sched_callback( unsigned int reg, void *magic )
 {
     struct schedTable_entry *entry = (struct schedTable_entry *)magic;
     int ret;
-    netsnmp_variable_list assign;
 
     if ( !entry ) {
         DEBUGMSGTL(("disman:schedule:callback", "missing entry\n"));
@@ -114,14 +113,43 @@ sched_callback( unsigned int reg, void *magic )
                                              entry->schedVariable_len));
     DEBUGMSG((   "disman:schedule:callback", " = %ld\n", entry->schedValue));
 
-    memset(&assign, 0, sizeof(netsnmp_variable_list));
-    snmp_set_var_objid(&assign, entry->schedVariable, entry->schedVariable_len);
-    snmp_set_var_typed_value(&assign, ASN_INTEGER,
-                                     (u_char *)&entry->schedValue,
-                                         sizeof(entry->schedValue));
+    {
+        netsnmp_session *sess;
+        netsnmp_pdu     *pdu, *response = NULL;
 
-    ret = netsnmp_query_set( &assign, entry->session );
-    snmp_reset_var_buffers(&assign);
+        sess = entry->session ? entry->session :
+            netsnmp_query_get_default_session_unchecked();
+        pdu = sess ? snmp_pdu_create(SNMP_MSG_SET) : NULL;
+        if (!pdu) {
+            ret = SNMP_ERR_GENERR;
+        } else {
+            pdu->contextName = strdup(entry->schedContextName);
+            if (!pdu->contextName) {
+                snmp_free_pdu(pdu);
+                ret = SNMP_ERR_GENERR;
+            } else {
+                pdu->contextNameLen = strlen(entry->schedContextName);
+                if (!snmp_varlist_add_variable(&pdu->variables,
+                                               entry->schedVariable,
+                                               entry->schedVariable_len,
+                                               ASN_INTEGER,
+                                               &entry->schedValue,
+                                               sizeof(entry->schedValue))) {
+                    snmp_free_pdu(pdu);
+                    ret = SNMP_ERR_GENERR;
+                } else {
+                    ret = snmp_synch_response(sess, pdu, &response);
+                    if (ret == STAT_SUCCESS)
+                        ret = response ? response->errstat : SNMP_ERR_GENERR;
+                    else if (ret == STAT_TIMEOUT)
+                        ret = -1;       /* SnmpPduErrorStatus noResponse(-1) */
+                    else
+                        ret = SNMP_ERR_GENERR;
+                    snmp_free_pdu(response);
+                }
+            }
+        }
+    }
     if (!entry->deleted) {
         if ( ret != SNMP_ERR_NOERROR ) {
             DEBUGMSGTL(( "disman:schedule:callback",

@@ -19,6 +19,47 @@ return 0;
 #include "disman/schedule/schedCore.h"
 #include "disman/schedule/schedConf.h"
 #include "disman/schedule/schedTable.h"
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+#include <net-snmp/library/snmpCallbackDomain.h>
+#endif
+
+#if defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && \
+    (!defined(NETSNMP_DISABLE_SNMPV2C) || !defined(NETSNMP_DISABLE_SNMPV1))
+static char _t136_last_ctx[SCHED_STR1_LEN + 1];
+static int  _t136_cb_calls;
+static int  _t136_drop_resp;
+
+static int
+_t136_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
+             void *magic)
+{
+    netsnmp_pdu *resp;
+
+    (void)reqid;
+    (void)magic;
+    if (op != NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE || !pdu)
+        return 1;
+
+    _t136_cb_calls++;
+    memset(_t136_last_ctx, 0, sizeof(_t136_last_ctx));
+    if (pdu->contextName && pdu->contextNameLen > 0) {
+        size_t clen = pdu->contextNameLen < sizeof(_t136_last_ctx) - 1 ?
+                      pdu->contextNameLen : sizeof(_t136_last_ctx) - 1;
+        memcpy(_t136_last_ctx, pdu->contextName, clen);
+    }
+    if (_t136_drop_resp)
+        return 1;
+    resp = snmp_clone_pdu(pdu);
+    if (resp) {
+        resp->command = SNMP_MSG_RESPONSE;
+        resp->errstat = SNMP_ERR_NOERROR;
+        resp->errindex = 0;
+        if (!snmp_send(sess, resp))
+            snmp_free_pdu(resp);
+    }
+    return 1;
+}
+#endif
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 static int
@@ -313,7 +354,7 @@ init_schedTable();
         }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-        /* 8. schedTable_handler MODE_SET_RESERVE2 index checks. */
+        /* 7b. schedTable_handler MODE_SET_RESERVE2 index checks. */
         {
             oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 63, 1, 2 };
             netsnmp_mib_handler *handler;
@@ -342,6 +383,84 @@ init_schedTable();
             netsnmp_handler_registration_free(reginfo);
         }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
+    /* 8. sched_callback honors non-empty schedContextName. */
+#if defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && \
+    (!defined(NETSNMP_DISABLE_SNMPV2C) || !defined(NETSNMP_DISABLE_SNMPV1))
+    {
+#ifdef EIGHTBIT_SUBIDS
+        static const oid target_oid[] = { 1, 3, 6, 1, 4, 1, 200, 99, 1, 0 };
+#else
+        static const oid target_oid[] = { 1, 3, 6, 1, 4, 1, 8072, 99, 1, 0 };
+#endif
+        netsnmp_session *srv, *cli;
+        netsnmp_tdata_row *crow;
+        struct schedTable_entry *ce;
+
+        srv = netsnmp_callback_open(0, _t136_srv_cb, NULL, NULL);
+        cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL)
+                  : NULL;
+        crow = schedTable_createEntry("o136", "ctx_test");
+        OK(srv != NULL && cli != NULL && crow != NULL && crow->data != NULL,
+           "created callback session and schedTable row for context test");
+        if (cli && crow && crow->data) {
+#ifndef NETSNMP_DISABLE_SNMPV2C
+            cli->version = SNMP_VERSION_2c;
+#else
+            cli->version = SNMP_VERSION_1;
+#endif
+            free(cli->community);
+            cli->community = (u_char *)strdup("public");
+            cli->community_len = 6;
+            cli->timeout = 50000;
+            cli->retries = 0;
+
+            ce = (struct schedTable_entry *)crow->data;
+            ce->schedType = SCHED_TYPE_PERIODIC;
+            ce->schedInterval = 60;
+            ce->schedStorageType = ST_VOLATILE;
+            ce->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                        SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_OWN_SESSION;
+            strlcpy(ce->schedContextName, "testctx",
+                    sizeof(ce->schedContextName));
+            memcpy(ce->schedVariable, target_oid, sizeof(target_oid));
+            ce->schedVariable_len = OID_LENGTH(target_oid);
+            ce->schedValue = 7;
+            ce->session = cli;
+            cli = NULL;
+
+            _t136_cb_calls = 0;
+            memset(_t136_last_ctx, 0, sizeof(_t136_last_ctx));
+            sched_callback(0, ce);
+            OK(_t136_cb_calls == 1 && strcmp(_t136_last_ctx, "testctx") == 0,
+               "sched_callback sends schedContextName on SET PDU");
+
+            free(ce->session->contextName);
+            ce->session->contextName = strdup("altctx");
+            ce->session->contextNameLen = 6;
+            memset(ce->schedContextName, 0, sizeof(ce->schedContextName));
+            _t136_cb_calls = 0;
+            memset(_t136_last_ctx, 0, sizeof(_t136_last_ctx));
+            sched_callback(0, ce);
+            OK(_t136_cb_calls == 1 && _t136_last_ctx[0] == '\0',
+               "sched_callback sends explicit empty context instead of inheriting session context");
+
+            ce->session->timeout = 1000;
+            ce->session->retries = 0;
+            _t136_drop_resp = 1;
+            sched_callback(0, ce);
+            _t136_drop_resp = 0;
+            OK(ce->schedFailures == 1 && ce->schedLastFailure == -1,
+               "sched_callback maps STAT_TIMEOUT to noResponse(-1) in schedLastFailure");
+        }
+        if (cli)
+            snmp_close(cli);
+        if (crow)
+            schedTable_removeEntry(crow);
+        if (srv)
+            snmp_close(srv);
+    }
+#endif
 
     /* Config reload (free_config) frees static rows and resets names. */
     {
