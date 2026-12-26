@@ -101,10 +101,8 @@ CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 15"
 capture_snmpset DISMAN-EXPRESSION-MIB::expErrorCode."${on}" i 1
 CHECK "notWritable"
 
-# Valid OID comparison and unary minus expressions. Note: the OID
-# comparison only verifies that OID constants are tokenized correctly.
-# The binary operators currently compare only the first sub-identifier
-# of OID operands.
+# Valid OID comparison and unary minus expressions.
+# Binary comparison operators compare full OID values.
 capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" \
     s "1.3.6.1.2.1.1.0==1.3.6.1.2.1.1.0"
 CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "

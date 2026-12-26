@@ -871,6 +871,151 @@ test_main(void)
         }
         }
 
+        {
+            struct expExpression *exp_ty;
+            struct expObject *obj_s, *obj_ip;
+            static const oid o_str[] = { 1, 3, 6, 1, 99, 138, 12, 1 };
+            static const oid o_ip[]  = { 1, 3, 6, 1, 99, 138, 13, 1 };
+            u_char ip_bytes[4] = { 10, 1, 2, 3 };
+
+            exp_ty = expExpression_createEntry("o138", "types", 0);
+            obj_s = expObject_createEntry("o138", "types", 1, 0);
+            obj_ip = expObject_createEntry("o138", "types", 2, 0);
+            if (exp_ty && obj_s && obj_ip) {
+                exp_ty->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                obj_s->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+                memcpy(obj_s->expObjectID, o_str, sizeof(o_str));
+                obj_s->expObjectID_len = OID_LENGTH(o_str);
+                snmp_varlist_add_variable(&obj_s->vars, o_str, OID_LENGTH(o_str),
+                                          ASN_OCTET_STR, "foo", 3);
+
+                obj_ip->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+                memcpy(obj_ip->expObjectID, o_ip, sizeof(o_ip));
+                obj_ip->expObjectID_len = OID_LENGTH(o_ip);
+                snmp_varlist_add_variable(&obj_ip->vars, o_ip, OID_LENGTH(o_ip),
+                                          ASN_IPADDRESS, ip_bytes, 4);
+
+                exp_ty->expValueType = EXPVALTYPE_STRING;
+                strlcpy(exp_ty->expExpression, "$1 + \"bar\"",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 6 && res->val.string &&
+                   memcmp(res->val.string, "foobar", 6) == 0,
+                   "expValue concatenates OCTET STRING operands with +");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_ty->expExpression, "\"ab\" & \"bc\"",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 2 && res->val.string &&
+                   res->val.string[0] == ('a' & 'b') &&
+                   res->val.string[1] == ('b' & 'c'),
+                   "expValue computes bitwise & on equal-length OCTET STRING");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_ty->expExpression, "\"foobar\" == \"foobar\"",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expValueType = EXPVALTYPE_UNSIGNED;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue compares OCTET STRING equality");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_ty->expExpression, "$1 + 1",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expErrorCode = 0;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res == NULL && exp_ty->expErrorCode == EXPERRCODE_TYPE,
+                   "expValue rejects incompatible OCTET STRING + integer operands");
+
+                strlcpy(exp_ty->expExpression, "1.3.6 + 1.2",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expValueType = EXPVALTYPE_OID;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_OBJECT_ID &&
+                   res->val_len == 5 * sizeof(oid) && res->val.objid &&
+                   res->val.objid[4] == 2,
+                   "expValue concatenates OBJECT IDENTIFIER operands with +");
+                snmp_free_varbind(res);
+
+                exp_ty->expValueType = EXPVALTYPE_IPADDRESS;
+                strlcpy(exp_ty->expExpression, "$2 & 16711680",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_IPADDRESS &&
+                   res->val_len == 4 && res->val.string &&
+                   res->val.string[0] == 0 && res->val.string[1] == 1 &&
+                   res->val.string[2] == 0 && res->val.string[3] == 0,
+                   "expValue promotes IpAddress & integer mask in 4-byte network order");
+                snmp_free_varbind(res);
+
+                /* LP64 narrowing, shift left-type, Unsigned32 relations, unary - on u32 */
+                exp_ty->expValueType = EXPVALTYPE_INTEGER;
+                strlcpy(exp_ty->expExpression, "2147483647 + 1",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer &&
+                   *res->val.integer == (-2147483647L - 1),
+                   "expValue wraps signed Integer32 addition to 32-bit range on LP64");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_ty->expExpression, "(-2147483647 - 1) / -1",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer &&
+                   *res->val.integer == (-2147483647L - 1),
+                   "expValue wraps INT32_MIN / -1 cleanly on LP64");
+                snmp_free_varbind(res);
+
+                exp_ty->expValueType = EXPVALTYPE_UNSIGNED;
+                strlcpy(exp_ty->expExpression, "(1 == 1) - 2",
+                        sizeof(exp_ty->expExpression));
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_UNSIGNED &&
+                   res->val.integer &&
+                   (uint32_t)*res->val.integer == 0xffffffffU,
+                   "expValue relational op returns Unsigned32 per RFC 2982");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_s->vars, ASN_UNSIGNED, 2);
+                strlcpy(exp_ty->expExpression, "1 << $1",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expValueType = EXPVALTYPE_INTEGER;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer && *res->val.integer == 4,
+                   "expValue shift << preserves left Integer32 operand type");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_s->vars, ASN_UNSIGNED, 8);
+                strlcpy(exp_ty->expExpression, "$1 >> 1",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expValueType = EXPVALTYPE_UNSIGNED;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_UNSIGNED &&
+                   res->val.integer && *res->val.integer == 4,
+                   "expValue shift >> preserves left Unsigned32 operand type");
+                snmp_free_varbind(res);
+
+                snmp_set_var_typed_integer(obj_s->vars, ASN_UNSIGNED,
+                                           0xffffffffUL);
+                strlcpy(exp_ty->expExpression, "-$1",
+                        sizeof(exp_ty->expExpression));
+                exp_ty->expValueType = EXPVALTYPE_INTEGER;
+                res = expValue_evaluateExpression(exp_ty, NULL, 0);
+                OK(res != NULL && res->type == ASN_INTEGER &&
+                   res->val.integer && *res->val.integer == 1,
+                   "expValue unary - wraps Unsigned32 to 32-bit Integer32 on LP64");
+                snmp_free_varbind(res);
+            } else {
+                OK(0, "setup operator types tests");
+            }
+        }
+
         if (exp_empty)
             exp_empty->session = NULL;
         if (exp_inact)
@@ -1348,6 +1493,25 @@ test_main(void)
                    "expValue parses INT32_MIN -2147483648 accurately");
                 snmp_free_varbind(res);
 
+                strlcpy(ep->expExpression,
+                        "(4294967295 == 0xffffffff) && "
+                        "(3000000000 > 2147483647) && "
+                        "(5000000000 == 0x12a05f200) && "
+                        "(18446744073709551615 == 0xffffffffffffffff) && "
+                        "(- 2147483648 == -2147483648)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue supports decimal constants above INT32_MAX");
+                snmp_free_varbind(res);
+
+                strlcpy(ep->expExpression, "1 + 18446744073709551616",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX,
+                   "expValue rejects constants that do not fit in 64 bits");
+                snmp_free_varbind(res);
+
                 strlcpy(ep->expExpression, "1 + -", sizeof(ep->expExpression));
                 res = expValue_evaluateExpression(ep, NULL, 0);
                 OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX &&
@@ -1355,7 +1519,15 @@ test_main(void)
                    "expValue final stack drain reports trailing unary - at index 5");
                 snmp_free_varbind(res);
 
-
+                ep->expValueType = EXPVALTYPE_STRING;
+                strlcpy(ep->expExpression, "\"ab\" << 0xffffffff",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 2 && res->val.string[0] == 0 &&
+                   res->val.string[1] == 0,
+                   "OCTET STRING << large uint32 zeroes cleanly instead of ILP32 wrap");
+                snmp_free_varbind(res);
             }
         }
     }

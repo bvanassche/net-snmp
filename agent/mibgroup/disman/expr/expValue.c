@@ -587,6 +587,19 @@ _expParse_escape(const char *start, const char **end, u_char *ch_out)
     return 1;
 }
 
+static int
+_expValue_numRank(u_char type)
+{
+    switch (type) {
+    case ASN_INTEGER:   return 0;
+    case ASN_UNSIGNED:  return 1;
+    case ASN_COUNTER:   return 2;
+    case ASN_TIMETICKS: return 3;
+    case ASN_IPADDRESS: return 4;
+    case ASN_COUNTER64: return 5;
+    default:            return -1;
+    }
+}
 
 static int
 _expValue_extractU32(const netsnmp_variable_list *vp, uint32_t *out)
@@ -605,6 +618,32 @@ _expValue_extractU32(const netsnmp_variable_list *vp, uint32_t *out)
     if (!vp->val.integer)
         return 0;
     *out = (uint32_t)*vp->val.integer;
+    return 1;
+}
+
+static int
+_expValue_extractU64(const netsnmp_variable_list *vp, uint64_t *out)
+{
+    uint32_t u32;
+
+    if (!vp)
+        return 0;
+    if (vp->type == ASN_COUNTER64) {
+        if (!vp->val.counter64)
+            return 0;
+        *out = ((uint64_t)vp->val.counter64->high << 32) |
+               vp->val.counter64->low;
+        return 1;
+    }
+    if (vp->type == ASN_INTEGER) {
+        if (!vp->val.integer)
+            return 0;
+        *out = (uint64_t)(int64_t)*vp->val.integer;
+        return 1;
+    }
+    if (!_expValue_extractU32(vp, &u32))
+        return 0;
+    *out = (uint64_t)u32;
     return 1;
 }
 
@@ -672,103 +711,463 @@ _expValue_evalOperator(netsnmp_variable_list *left,
                        netsnmp_variable_list *op, 
                        netsnmp_variable_list *right) {
     void *pos = op ? op->data : NULL;
-    long lval, rval, n;
+    long op_code;
+    int lrank, rrank;
 
     if (!left || !op || !right || !op->val.integer ||
+        !left->type || !right->type ||
         left->type == ASN_NULL || right->type == ASN_NULL ||
-        left->val.integer == NULL || right->val.integer == NULL) {
+        left->type >= SNMP_NOSUCHOBJECT || right->type >= SNMP_NOSUCHOBJECT) {
         _expValue_freeOperands(left, op);
         return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
     }
-    lval = *left->val.integer;
-    rval = *right->val.integer;
-    switch( *op->val.integer ) {
-    case EXP_OPERATOR_ADD:
-        n = (long)((u_long)lval + (u_long)rval); break;
-    case EXP_OPERATOR_SUBTRACT:
-        n = (long)((u_long)lval - (u_long)rval); break;
-    case EXP_OPERATOR_MULTIPLY:
-        n = (long)((u_long)lval * (u_long)rval); break;
-    case EXP_OPERATOR_DIVIDE:
-        if (rval == 0) {
-            left->next_variable = NULL;
-            _expValue_freeVarbind(left);
-            op->next_variable = NULL;
-            _expValue_freeVarbind(op);
-            return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+    op_code = *op->val.integer;
+
+    if (left->type == ASN_OCTET_STR && right->type == ASN_OCTET_STR) {
+        size_t llen = left->val_len;
+        size_t rlen = right->val_len;
+        size_t minlen = llen < rlen ? llen : rlen;
+        int cmp;
+
+        switch (op_code) {
+        case EXP_OPERATOR_ADD: {
+            size_t total;
+            u_char *buf;
+
+            if (llen > SIZE_MAX - rlen) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_RESOURCE, pos);
+            }
+            total = llen + rlen;
+            buf = (u_char *)malloc(total > 0 ? total : 1);
+            if (!buf) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_RESOURCE, pos);
+            }
+            if (llen > 0 && left->val.string)
+                memcpy(buf, left->val.string, llen);
+            if (rlen > 0 && right->val.string)
+                memcpy(buf + llen, right->val.string, rlen);
+            _expValue_freeOperands(left, op);
+            right->data = NULL;
+            snmp_set_var_typed_value(right, ASN_OCTET_STR, buf, total);
+            free(buf);
+            return right;
         }
-        if (lval == LONG_MIN && rval == -1)
-            n = LONG_MIN;
-        else
-            n = lval / rval;
-        break;
-    case EXP_OPERATOR_REMAINDER:
-        if (rval == 0) {
-            left->next_variable = NULL;
-            _expValue_freeVarbind(left);
-            op->next_variable = NULL;
-            _expValue_freeVarbind(op);
-            return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+        case EXP_OPERATOR_BITAND:
+        case EXP_OPERATOR_BITOR:
+        case EXP_OPERATOR_BITXOR: {
+            u_char *buf;
+            size_t i;
+
+            if (llen != rlen) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_TYPE, pos);
+            }
+            buf = (u_char *)malloc(llen > 0 ? llen : 1);
+            if (!buf) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_RESOURCE, pos);
+            }
+            for (i = 0; i < llen; i++) {
+                u_char lb = left->val.string ? left->val.string[i] : 0;
+                u_char rb = right->val.string ? right->val.string[i] : 0;
+                if (op_code == EXP_OPERATOR_BITAND)
+                    buf[i] = (u_char)(lb & rb);
+                else if (op_code == EXP_OPERATOR_BITOR)
+                    buf[i] = (u_char)(lb | rb);
+                else
+                    buf[i] = (u_char)(lb ^ rb);
+            }
+            _expValue_freeOperands(left, op);
+            right->data = NULL;
+            snmp_set_var_typed_value(right, ASN_OCTET_STR, buf, llen);
+            free(buf);
+            return right;
         }
-        if (lval == LONG_MIN && rval == -1)
-            n = 0;
-        else
-            n = lval % rval;
-        break;
-    case EXP_OPERATOR_BITXOR:
-        n = lval ^ rval; break;
-    case EXP_OPERATOR_BITNEGATE:
-        n = 99; /* *left->val.integer ~ *right->val.integer; */ break;
-    case EXP_OPERATOR_BITOR:
-        n = lval | rval; break;
-    case EXP_OPERATOR_BITAND:
-        n = lval & rval; break;
-    case EXP_OPERATOR_NOT:
-        n = 99; /* *left->val.integer ! *right->val.integer; */ break;
-    case EXP_OPERATOR_LESS:
-        n = lval < rval; break;
-    case EXP_OPERATOR_GREAT:
-        n = lval > rval; break;
-    case EXP_OPERATOR_EQUAL:
-        n = lval == rval; break;
-    case EXP_OPERATOR_NOTEQ:
-        n = lval != rval; break;
-    case EXP_OPERATOR_LESSEQ:
-        n = lval <= rval; break;
-    case EXP_OPERATOR_GREATEQ:
-        n = lval >= rval; break;
-    case EXP_OPERATOR_OR:
-        n = lval || rval; break;
-    case EXP_OPERATOR_AND:
-        n = lval && rval; break;
-    case EXP_OPERATOR_LSHIFT:
-        if (rval < 0 || rval >= (long)(sizeof(u_long) * 8))
-            n = 0;
-        else
-            n = (long)((u_long)lval << rval);
-        break;
-    case EXP_OPERATOR_RSHIFT:
-        if (rval < 0 || rval >= (long)(sizeof(u_long) * 8))
-            n = 0;
-        else
-            n = (long)((u_long)lval >> rval);
-        break;
-    default:
-        left->next_variable = NULL;
-        _expValue_freeVarbind(left);
-        right->next_variable = NULL;
-        _expValue_freeVarbind(right);
-        return _expValue_errorVar(op, EXPERRCODE_OPERATOR, pos);
+        case EXP_OPERATOR_EQUAL:
+        case EXP_OPERATOR_NOTEQ:
+        case EXP_OPERATOR_LESS:
+        case EXP_OPERATOR_LESSEQ:
+        case EXP_OPERATOR_GREAT:
+        case EXP_OPERATOR_GREATEQ:
+            if (minlen > 0 && (!left->val.string || !right->val.string)) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+            }
+            cmp = (minlen > 0) ?
+                  memcmp(left->val.string, right->val.string, minlen) : 0;
+            if (cmp == 0)
+                cmp = (llen < rlen) ? -1 : (llen > rlen ? 1 : 0);
+            _expValue_freeOperands(left, op);
+            right->data = NULL;
+            if (op_code == EXP_OPERATOR_EQUAL)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp == 0);
+            else if (op_code == EXP_OPERATOR_NOTEQ)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp != 0);
+            else if (op_code == EXP_OPERATOR_LESS)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp < 0);
+            else if (op_code == EXP_OPERATOR_LESSEQ)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp <= 0);
+            else if (op_code == EXP_OPERATOR_GREAT)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp > 0);
+            else
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp >= 0);
+            return right;
+        default:
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_TYPE, pos);
+        }
     }
 
-    /* XXX */
-    left->next_variable = NULL;
-    _expValue_freeVarbind(left);
-    op->next_variable = NULL;
-    _expValue_freeVarbind(op);
-    right->data = NULL;
-    snmp_set_var_typed_integer( right, ASN_INTEGER, n );
-    return right;
+    if (left->type == ASN_OCTET_STR &&
+        (op_code == EXP_OPERATOR_LSHIFT || op_code == EXP_OPERATOR_RSHIFT) &&
+        _expValue_numRank(right->type) >= 0 &&
+        right->type != ASN_IPADDRESS &&
+        (right->type == ASN_COUNTER64 ? right->val.counter64 != NULL :
+                                        right->val.integer != NULL)) {
+        size_t llen = left->val_len;
+        uint64_t shift = 0;
+        u_char *buf;
+        size_t byte_shift, bit_shift, i;
+
+        if ((right->type == ASN_INTEGER && *right->val.integer < 0) ||
+            !_expValue_extractU64(right, &shift)) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_TYPE, pos);
+        }
+        buf = (u_char *)calloc(llen > 0 ? llen : 1, 1);
+        if (!buf) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_RESOURCE, pos);
+        }
+        if (llen > 0 && left->val.string && shift / 8 < llen) {
+            byte_shift = (size_t)(shift / 8);
+            bit_shift  = (size_t)(shift % 8);
+            if (op_code == EXP_OPERATOR_LSHIFT) {
+                for (i = 0; i + byte_shift < llen; i++) {
+                    u_char hi = left->val.string[i + byte_shift];
+                    u_char lo = (i + byte_shift + 1 < llen) ?
+                                left->val.string[i + byte_shift + 1] : 0;
+                    buf[i] = (u_char)((hi << bit_shift) |
+                                      (bit_shift ? (lo >> (8 - bit_shift)) : 0));
+                }
+            } else {
+                for (i = byte_shift; i < llen; i++) {
+                    u_char cur = left->val.string[i - byte_shift];
+                    u_char prev = (i > byte_shift) ?
+                                  left->val.string[i - byte_shift - 1] : 0;
+                    buf[i] = (u_char)((cur >> bit_shift) |
+                                      (bit_shift ? (prev << (8 - bit_shift)) : 0));
+                }
+            }
+        }
+        _expValue_freeOperands(left, op);
+        right->data = NULL;
+        snmp_set_var_typed_value(right, ASN_OCTET_STR, buf, llen);
+        free(buf);
+        return right;
+    }
+
+    if (left->type == ASN_OBJECT_ID && right->type == ASN_OBJECT_ID) {
+        size_t llen = left->val_len / sizeof(oid);
+        size_t rlen = right->val_len / sizeof(oid);
+        int cmp;
+
+        if ((llen > 0 && !left->val.objid) || (rlen > 0 && !right->val.objid)) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+        }
+        switch (op_code) {
+        case EXP_OPERATOR_ADD: {
+            oid oidbuf[MAX_OID_LEN];
+
+            if (llen > MAX_OID_LEN || rlen > MAX_OID_LEN - llen) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_RESOURCE, pos);
+            }
+            if (llen > 0)
+                memcpy(oidbuf, left->val.objid, llen * sizeof(oid));
+            if (rlen > 0)
+                memcpy(oidbuf + llen, right->val.objid, rlen * sizeof(oid));
+            _expValue_freeOperands(left, op);
+            right->data = NULL;
+            snmp_set_var_typed_value(right, ASN_OBJECT_ID, oidbuf,
+                                     (llen + rlen) * sizeof(oid));
+            return right;
+        }
+        case EXP_OPERATOR_EQUAL:
+        case EXP_OPERATOR_NOTEQ:
+        case EXP_OPERATOR_LESS:
+        case EXP_OPERATOR_LESSEQ:
+        case EXP_OPERATOR_GREAT:
+        case EXP_OPERATOR_GREATEQ:
+            cmp = snmp_oid_compare(left->val.objid, llen,
+                                   right->val.objid, rlen);
+            _expValue_freeOperands(left, op);
+            right->data = NULL;
+            if (op_code == EXP_OPERATOR_EQUAL)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp == 0);
+            else if (op_code == EXP_OPERATOR_NOTEQ)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp != 0);
+            else if (op_code == EXP_OPERATOR_LESS)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp < 0);
+            else if (op_code == EXP_OPERATOR_LESSEQ)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp <= 0);
+            else if (op_code == EXP_OPERATOR_GREAT)
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp > 0);
+            else
+                snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmp >= 0);
+            return right;
+        default:
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_TYPE, pos);
+        }
+    }
+
+    lrank = _expValue_numRank(left->type);
+    rrank = _expValue_numRank(right->type);
+    if (lrank < 0 || rrank < 0) {
+        _expValue_freeOperands(left, op);
+        return _expValue_errorVar(right, EXPERRCODE_TYPE, pos);
+    }
+
+    if (lrank == 5 || rrank == 5) {
+        uint64_t l64, r64, res64 = 0;
+        uint32_t lu32 = 0;
+        int lneg = (left->type == ASN_INTEGER && left->val.integer &&
+                    *left->val.integer < 0);
+        int rneg = (right->type == ASN_INTEGER && right->val.integer &&
+                    *right->val.integer < 0);
+        int is_shift32 = (op_code == EXP_OPERATOR_LSHIFT ||
+                          op_code == EXP_OPERATOR_RSHIFT) &&
+                         left->type != ASN_COUNTER64;
+        u_char ltype = (u_char)left->type;
+        struct counter64 c64;
+        long cmpval = 0;
+        int is_bool = 0;
+
+        if (!_expValue_extractU64(left, &l64) ||
+            !_expValue_extractU64(right, &r64) ||
+            (is_shift32 && !_expValue_extractU32(left, &lu32))) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+        }
+        switch (op_code) {
+        case EXP_OPERATOR_ADD:       res64 = l64 + r64; break;
+        case EXP_OPERATOR_SUBTRACT:  res64 = l64 - r64; break;
+        case EXP_OPERATOR_MULTIPLY:  res64 = l64 * r64; break;
+        case EXP_OPERATOR_DIVIDE:
+        case EXP_OPERATOR_REMAINDER:
+            if (r64 == 0) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+            }
+            res64 = (op_code == EXP_OPERATOR_DIVIDE) ? (l64 / r64) : (l64 % r64);
+            break;
+        case EXP_OPERATOR_BITXOR:    res64 = l64 ^ r64; break;
+        case EXP_OPERATOR_BITOR:     res64 = l64 | r64; break;
+        case EXP_OPERATOR_BITAND:    res64 = l64 & r64; break;
+        case EXP_OPERATOR_LSHIFT:
+            res64 = (!rneg && r64 < 64) ? (l64 << r64) : 0;
+            break;
+        case EXP_OPERATOR_RSHIFT:
+            res64 = (!rneg && r64 < 64) ? (l64 >> r64) : 0;
+            break;
+        case EXP_OPERATOR_OR:
+            is_bool = 1; cmpval = (l64 != 0 || r64 != 0); break;
+        case EXP_OPERATOR_AND:
+            is_bool = 1; cmpval = (l64 != 0 && r64 != 0); break;
+        case EXP_OPERATOR_EQUAL:
+            is_bool = 1;
+            cmpval = (!lneg && !rneg && l64 == r64);
+            break;
+        case EXP_OPERATOR_NOTEQ:
+            is_bool = 1;
+            cmpval = (lneg || rneg || l64 != r64);
+            break;
+        case EXP_OPERATOR_LESS:
+            is_bool = 1;
+            cmpval = lneg ? 1 : (rneg ? 0 : (l64 < r64));
+            break;
+        case EXP_OPERATOR_LESSEQ:
+            is_bool = 1;
+            cmpval = lneg ? 1 : (rneg ? 0 : (l64 <= r64));
+            break;
+        case EXP_OPERATOR_GREAT:
+            is_bool = 1;
+            cmpval = rneg ? 1 : (lneg ? 0 : (l64 > r64));
+            break;
+        case EXP_OPERATOR_GREATEQ:
+            is_bool = 1;
+            cmpval = rneg ? 1 : (lneg ? 0 : (l64 >= r64));
+            break;
+        default:
+            _expValue_freeOperands(left, right);
+            return _expValue_errorVar(op, EXPERRCODE_OPERATOR, pos);
+        }
+        _expValue_freeOperands(left, op);
+        right->data = NULL;
+        if (is_bool) {
+            snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmpval);
+        } else if (is_shift32) {
+            uint32_t sres = (!rneg && r64 < 32) ?
+                            ((op_code == EXP_OPERATOR_LSHIFT) ?
+                             (lu32 << r64) : (lu32 >> r64)) : 0;
+            _expValue_storeU32(right, ltype, sres);
+        } else {
+            c64.high = (u_long)(res64 >> 32);
+            c64.low  = (u_long)(res64 & 0xffffffffUL);
+            snmp_set_var_typed_value(right, ASN_COUNTER64, &c64, sizeof(c64));
+        }
+        return right;
+    }
+
+    if (lrank == 0 && rrank == 0) {
+        int32_t lval, rval;
+        long n = 0;
+        u_char rtype = ASN_INTEGER;
+
+        if (!left->val.integer || !right->val.integer) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+        }
+        lval = (int32_t)*left->val.integer;
+        rval = (int32_t)*right->val.integer;
+        switch (op_code) {
+        case EXP_OPERATOR_ADD:
+            n = (long)(int32_t)((uint32_t)lval + (uint32_t)rval); break;
+        case EXP_OPERATOR_SUBTRACT:
+            n = (long)(int32_t)((uint32_t)lval - (uint32_t)rval); break;
+        case EXP_OPERATOR_MULTIPLY:
+            n = (long)(int32_t)((uint32_t)lval * (uint32_t)rval); break;
+        case EXP_OPERATOR_DIVIDE:
+            if (rval == 0) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+            }
+            n = (lval == INT32_MIN && rval == -1) ? (long)INT32_MIN :
+                                                    (long)(lval / rval);
+            break;
+        case EXP_OPERATOR_REMAINDER:
+            if (rval == 0) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+            }
+            n = (lval == INT32_MIN && rval == -1) ? 0L : (long)(lval % rval);
+            break;
+        case EXP_OPERATOR_BITXOR:
+            n = (long)(int32_t)((uint32_t)lval ^ (uint32_t)rval); break;
+        case EXP_OPERATOR_BITOR:
+            n = (long)(int32_t)((uint32_t)lval | (uint32_t)rval); break;
+        case EXP_OPERATOR_BITAND:
+            n = (long)(int32_t)((uint32_t)lval & (uint32_t)rval); break;
+        case EXP_OPERATOR_LESS:
+            rtype = ASN_UNSIGNED; n = lval < rval; break;
+        case EXP_OPERATOR_GREAT:
+            rtype = ASN_UNSIGNED; n = lval > rval; break;
+        case EXP_OPERATOR_EQUAL:
+            rtype = ASN_UNSIGNED; n = lval == rval; break;
+        case EXP_OPERATOR_NOTEQ:
+            rtype = ASN_UNSIGNED; n = lval != rval; break;
+        case EXP_OPERATOR_LESSEQ:
+            rtype = ASN_UNSIGNED; n = lval <= rval; break;
+        case EXP_OPERATOR_GREATEQ:
+            rtype = ASN_UNSIGNED; n = lval >= rval; break;
+        case EXP_OPERATOR_OR:
+            rtype = ASN_UNSIGNED; n = (lval || rval); break;
+        case EXP_OPERATOR_AND:
+            rtype = ASN_UNSIGNED; n = (lval && rval); break;
+        case EXP_OPERATOR_LSHIFT:
+            n = (rval >= 0 && rval < 32) ?
+                (long)(int32_t)((uint32_t)lval << rval) : 0L;
+            break;
+        case EXP_OPERATOR_RSHIFT:
+            n = (rval >= 0 && rval < 32) ?
+                (long)(int32_t)((uint32_t)lval >> rval) : 0L;
+            break;
+        default:
+            _expValue_freeOperands(left, right);
+            return _expValue_errorVar(op, EXPERRCODE_OPERATOR, pos);
+        }
+        _expValue_freeOperands(left, op);
+        right->data = NULL;
+        snmp_set_var_typed_integer(right, rtype, n);
+        return right;
+    }
+
+    {
+        uint32_t lu, ru, res = 0;
+        int64_t lcmp, rcmp;
+        u_char rtype = (op_code == EXP_OPERATOR_LSHIFT ||
+                        op_code == EXP_OPERATOR_RSHIFT) ?
+                       (u_char)left->type :
+                       (u_char)(lrank >= rrank ? left->type : right->type);
+        long cmpval = 0;
+        int is_bool = 0;
+
+        if (!_expValue_extractU32(left, &lu) ||
+            !_expValue_extractU32(right, &ru)) {
+            _expValue_freeOperands(left, op);
+            return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+        }
+        lcmp = (left->type == ASN_INTEGER) ?
+               (int64_t)(int32_t)*left->val.integer : (int64_t)lu;
+        rcmp = (right->type == ASN_INTEGER) ?
+               (int64_t)(int32_t)*right->val.integer : (int64_t)ru;
+        switch (op_code) {
+        case EXP_OPERATOR_ADD:       res = lu + ru; break;
+        case EXP_OPERATOR_SUBTRACT:  res = lu - ru; break;
+        case EXP_OPERATOR_MULTIPLY:  res = lu * ru; break;
+        case EXP_OPERATOR_DIVIDE:
+        case EXP_OPERATOR_REMAINDER:
+            if (ru == 0) {
+                _expValue_freeOperands(left, op);
+                return _expValue_errorVar(right, EXPERRCODE_DIVZERO, pos);
+            }
+            res = (op_code == EXP_OPERATOR_DIVIDE) ? (lu / ru) : (lu % ru);
+            break;
+        case EXP_OPERATOR_BITXOR:    res = lu ^ ru; break;
+        case EXP_OPERATOR_BITOR:     res = lu | ru; break;
+        case EXP_OPERATOR_BITAND:    res = lu & ru; break;
+        case EXP_OPERATOR_LSHIFT:
+            res = (right->type == ASN_INTEGER &&
+                   (int32_t)*right->val.integer < 0) ||
+                  ru >= 32 ? 0 : (lu << ru);
+            break;
+        case EXP_OPERATOR_RSHIFT:
+            res = (right->type == ASN_INTEGER &&
+                   (int32_t)*right->val.integer < 0) ||
+                  ru >= 32 ? 0 : (lu >> ru);
+            break;
+        case EXP_OPERATOR_OR:
+            is_bool = 1; cmpval = (lcmp != 0 || rcmp != 0); break;
+        case EXP_OPERATOR_AND:
+            is_bool = 1; cmpval = (lcmp != 0 && rcmp != 0); break;
+        case EXP_OPERATOR_EQUAL:
+            is_bool = 1; cmpval = (lcmp == rcmp); break;
+        case EXP_OPERATOR_NOTEQ:
+            is_bool = 1; cmpval = (lcmp != rcmp); break;
+        case EXP_OPERATOR_LESS:
+            is_bool = 1; cmpval = (lcmp < rcmp); break;
+        case EXP_OPERATOR_LESSEQ:
+            is_bool = 1; cmpval = (lcmp <= rcmp); break;
+        case EXP_OPERATOR_GREAT:
+            is_bool = 1; cmpval = (lcmp > rcmp); break;
+        case EXP_OPERATOR_GREATEQ:
+            is_bool = 1; cmpval = (lcmp >= rcmp); break;
+        default:
+            _expValue_freeOperands(left, right);
+            return _expValue_errorVar(op, EXPERRCODE_OPERATOR, pos);
+        }
+        _expValue_freeOperands(left, op);
+        right->data = NULL;
+        if (is_bool)
+            snmp_set_var_typed_integer(right, ASN_UNSIGNED, cmpval);
+        else
+            _expValue_storeU32(right, rtype, res);
+        return right;
+    }
 }
 
 static int
