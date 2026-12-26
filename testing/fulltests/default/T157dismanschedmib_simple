@@ -118,6 +118,29 @@ CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
 
 CHECK "No Such Instance"
 
+# Verify same-PDU RS_DESTROY followed by sibling column succeeds cleanly without UAF
+IDX3="3.111.119.110.2.99.51"
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedInterval.$IDX3 u 60 \
+         $schedVariable.$IDX3 o .1.3.6.1.2.1.1.4.0 \
+         $schedRowStatus.$IDX3 i 4"
+
+CHECK "^$schedRowStatus.$IDX3 = INTEGER: 4"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedRowStatus.$IDX3 i $destroy \
+         $schedInterval.$IDX3 u 30"
+
+CHECK "^$schedRowStatus.$IDX3 = INTEGER: $destroy"
+
+CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedRowStatus.$IDX3"
+
+CHECK "No Such Instance"
+
 STOPAGENT
 
 FINISHED

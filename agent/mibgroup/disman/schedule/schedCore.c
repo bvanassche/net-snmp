@@ -724,10 +724,14 @@ schedTable_createEntry(const char *schedOwner, const char *schedName)
 {
     struct schedTable_entry *entry;
     netsnmp_tdata_row *row;
-    int len;
+    size_t len;
+
+    if (!schedName || !schedule_table)
+        return NULL;
 
     DEBUGMSGTL(("disman:schedule:entry", "creating entry (%s, %s)\n",
-                                          schedOwner, schedName));
+                                          schedOwner ? schedOwner : "",
+                                          schedName));
     entry = SNMP_MALLOC_TYPEDEF(struct schedTable_entry);
     if (!entry)
         return NULL;
@@ -744,17 +748,17 @@ schedTable_createEntry(const char *schedOwner, const char *schedName)
      */
     if (schedOwner) {
         len = strlen(schedOwner);
-        if (len > sizeof(entry->schedOwner))
-            len = sizeof(entry->schedOwner);
+        if (len >= sizeof(entry->schedOwner))
+            len = sizeof(entry->schedOwner) - 1;
         memcpy(entry->schedOwner, schedOwner, len);
         netsnmp_tdata_row_add_index(row, ASN_OCTET_STR, entry->schedOwner, len);
+    } else {
+        netsnmp_tdata_row_add_index(row, ASN_OCTET_STR, "", 0);
     }
-    else
-        netsnmp_tdata_row_add_index(row, ASN_OCTET_STR, "", 0 );
 
     len = strlen(schedName);
-    if (len > sizeof(entry->schedName))
-        len = sizeof(entry->schedName);
+    if (len >= sizeof(entry->schedName))
+        len = sizeof(entry->schedName) - 1;
     memcpy(entry->schedName, schedName, len);
     netsnmp_tdata_row_add_index(row, ASN_OCTET_STR, entry->schedName, len);
     /*
@@ -763,7 +767,11 @@ schedTable_createEntry(const char *schedOwner, const char *schedName)
     entry->schedType         = SCHED_TYPE_PERIODIC;
     entry->schedVariable_len = 2;   /* .0.0 */
 
-    netsnmp_tdata_add_row(schedule_table, row);
+    if (netsnmp_tdata_add_row(schedule_table, row) != SNMPERR_SUCCESS) {
+        netsnmp_tdata_delete_row(row);
+        SNMP_FREE(entry);
+        return NULL;
+    }
     return row;
 }
 

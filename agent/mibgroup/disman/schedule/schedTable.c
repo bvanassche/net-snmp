@@ -252,6 +252,10 @@ schedTable_handler(netsnmp_mib_handler *handler,
             entry = (struct schedTable_entry *)
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info( request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
 
             if (entry && entry->schedStorageType == ST_READONLY) {
                 netsnmp_set_request_error(reqinfo, request,
@@ -389,6 +393,10 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_SCHEDROWSTATUS:
@@ -397,8 +405,18 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
-                    if (tinfo->indexes->val_len > SCHED_STR1_LEN ||
-                        tinfo->indexes->next_variable->val_len > SCHED_STR1_LEN) {
+                    if (!tinfo || !tinfo->indexes ||
+                        !tinfo->indexes->next_variable ||
+                        tinfo->indexes->val_len > SCHED_STR1_LEN ||
+                        tinfo->indexes->next_variable->val_len == 0 ||
+                        tinfo->indexes->next_variable->val_len > SCHED_STR1_LEN ||
+                        (tinfo->indexes->val_len > 0 &&
+                         (!tinfo->indexes->val.string ||
+                          memchr(tinfo->indexes->val.string, '\0',
+                                 tinfo->indexes->val_len) != NULL)) ||
+                        !tinfo->indexes->next_variable->val.string ||
+                        memchr(tinfo->indexes->next_variable->val.string, '\0',
+                               tinfo->indexes->next_variable->val_len) != NULL) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -408,8 +426,9 @@ schedTable_handler(netsnmp_mib_handler *handler,
                      */
                     memset(owner, 0, SCHED_STR1_LEN+1);
                     memset(name,  0, SCHED_STR1_LEN+1);
-                    memcpy(owner, tinfo->indexes->val.string,
-                                  tinfo->indexes->val_len);
+                    if (tinfo->indexes->val_len > 0)
+                        memcpy(owner, tinfo->indexes->val.string,
+                                      tinfo->indexes->val_len);
                     memcpy(name,  tinfo->indexes->next_variable->val.string,
                                   tinfo->indexes->next_variable->val_len);
                     row = schedTable_createEntry(owner, name);
@@ -491,11 +510,13 @@ schedTable_handler(netsnmp_mib_handler *handler,
             if (request->processed)
                 continue;
 
-            entry = (struct schedTable_entry *)
-                    netsnmp_tdata_extract_entry(request);
+            tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo || !tinfo->indexes)
+                continue;
+            row = netsnmp_tdata_row_get_byidx(schedule_table, tinfo->indexes);
+            entry = (struct schedTable_entry *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
-            tinfo = netsnmp_extract_table_info( request);
 
             if (entry->schedStorageType != ST_READONLY &&
                 (tinfo->colnum != COLUMN_SCHEDROWSTATUS ||
@@ -548,15 +569,19 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_SCHEDCONTEXTNAME:
                 memset(entry->schedContextName, 0, sizeof(entry->schedContextName));
-                memcpy(entry->schedContextName,
-                                           request->requestvb->val.string,
-                                           request->requestvb->val_len);
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedContextName,
+                                               request->requestvb->val.string,
+                                               request->requestvb->val_len);
                 break;
             case COLUMN_SCHEDVARIABLE:
                 memset(entry->schedVariable, 0, sizeof(entry->schedVariable));
-                memcpy(entry->schedVariable,
-                                           request->requestvb->val.string,
-                                           request->requestvb->val_len);
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedVariable,
+                                               request->requestvb->val.string,
+                                               request->requestvb->val_len);
                 entry->schedVariable_len =
                                   request->requestvb->val_len/sizeof(oid);
                 break;
@@ -598,8 +623,6 @@ schedTable_handler(netsnmp_mib_handler *handler,
                     break;
 
                 case RS_DESTROY:
-                    row = (netsnmp_tdata_row *)
-                               netsnmp_tdata_extract_row(request);
                     netsnmp_remove_tdata_row(request, row);
                     schedTable_removeEntry(row);
                     entry = NULL;
@@ -607,8 +630,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 }
                 break;
             }
-            if (recalculate) {
-                netsnmp_assert(entry);
+            if (recalculate && entry) {
                 sched_nextTime(entry);
             }
         }

@@ -20,6 +20,56 @@ return 0;
 #include "disman/schedule/schedConf.h"
 #include "disman/schedule/schedTable.h"
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static int
+_t136_call_reserve2(netsnmp_mib_handler *handler,
+                    netsnmp_handler_registration *reginfo,
+                    const char *owner, size_t owner_len,
+                    const char *name, size_t name_len, int add_second,
+                    int *created_out)
+{
+    netsnmp_agent_request_info *reqinfo;
+    netsnmp_request_info *req;
+    netsnmp_table_request_info *tinfo;
+    netsnmp_tdata_row *created;
+    netsnmp_variable_list vb;
+    long val = RS_CREATEANDWAIT;
+    int status;
+
+    reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+    req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+    tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+    tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                              owner, owner_len);
+    if (add_second)
+        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                                  name, name_len);
+    netsnmp_request_add_list_data(
+        req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+    memset(&vb, 0, sizeof(vb));
+    snmp_set_var_typed_value(&vb, ASN_INTEGER, &val, sizeof(val));
+    req->requestvb = &vb;
+    reqinfo->mode = MODE_SET_RESERVE2;
+    schedTable_handler(handler, reginfo, reqinfo, req);
+    status = req->status;
+    created = (netsnmp_tdata_row *)netsnmp_tdata_extract_row(req);
+    if (created_out)
+        *created_out = (created != NULL);
+    if (created) {
+        netsnmp_remove_tdata_row(req, created);
+        schedTable_removeEntry(created);
+    }
+    snmp_reset_var_buffers(&vb);
+    snmp_free_varbind(tinfo->indexes);
+    free(tinfo);
+    netsnmp_free_request_data_sets(req);
+    free(req);
+    free(reqinfo);
+    return status;
+}
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
 static struct tm *
 _t136_localtime(const time_t *t, struct tm *res)
 {
@@ -240,6 +290,58 @@ init_schedTable();
         if (row)
             schedTable_removeEntry(row);
     }
+
+        /* 7. schedTable_createEntry NULL/truncation/duplicate handling. */
+        {
+            char long_id[48];
+            netsnmp_tdata_row *r1, *r2;
+
+            OK(schedTable_createEntry("o", NULL) == NULL,
+               "schedTable_createEntry rejects NULL schedName");
+
+            memset(long_id, 'x', sizeof(long_id) - 1);
+            long_id[sizeof(long_id) - 1] = '\0';
+            r1 = schedTable_createEntry(long_id, long_id);
+            r2 = schedTable_createEntry(long_id, long_id);
+            OK(r1 != NULL && r1->data != NULL &&
+               ((struct schedTable_entry *)r1->data)->schedOwner[SCHED_STR1_LEN] == '\0' &&
+               ((struct schedTable_entry *)r1->data)->schedName[SCHED_STR1_LEN] == '\0' &&
+               r2 == NULL,
+               "schedTable_createEntry preserves NUL and frees duplicate row");
+            if (r1)
+                schedTable_removeEntry(r1);
+        }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        /* 8. schedTable_handler MODE_SET_RESERVE2 index checks. */
+        {
+            oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 63, 1, 2 };
+            netsnmp_mib_handler *handler;
+            netsnmp_handler_registration *reginfo;
+            int created = 0;
+            const char *ok_name = "empty_own";
+
+            handler = netsnmp_create_handler("schedTable", schedTable_handler);
+            reginfo = netsnmp_handler_registration_create(
+                "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
+                HANDLER_CAN_RWRITE);
+
+            OK(_t136_call_reserve2(handler, reginfo, "o1", 2, NULL, 0, 0,
+                                   NULL) == SNMP_ERR_NOCREATION,
+               "schedTable_handler RESERVE2 rejects missing schedName index");
+            OK(_t136_call_reserve2(handler, reginfo, "o1", 2, NULL, 0, 1,
+                                   NULL) == SNMP_ERR_NOCREATION,
+               "schedTable_handler RESERVE2 rejects empty schedName");
+            OK(_t136_call_reserve2(handler, reginfo, "o1", 2, "a\0b", 3, 1,
+                                   NULL) == SNMP_ERR_NOCREATION,
+               "schedTable_handler RESERVE2 rejects embedded NUL in index");
+            OK(_t136_call_reserve2(handler, reginfo, NULL, 0, ok_name,
+                                   strlen(ok_name), 1, &created) == SNMP_ERR_NOERROR &&
+               created,
+               "schedTable_handler RESERVE2 handles empty schedOwner safely");
+            netsnmp_handler_registration_free(reginfo);
+        }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     /* Config reload (free_config) frees static rows and resets names. */
     {
@@ -491,6 +593,101 @@ init_schedTable();
     OK(1, "skip DST fall-back test without POSIX TZ/setenv support");
     OK(1, "skip DST spring-forward test without POSIX TZ/setenv support");
 #endif
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    {
+        oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 63, 1, 2 };
+        netsnmp_mib_handler *handler;
+        netsnmp_handler_registration *reginfo;
+        netsnmp_agent_request_info *reqinfo;
+        netsnmp_request_info *req, *req2;
+        netsnmp_table_request_info *tinfo, *tinfo2;
+        netsnmp_variable_list vb, vb2;
+        netsnmp_tdata_row *created;
+        struct schedTable_entry *se;
+
+        handler = netsnmp_create_handler("schedTable", schedTable_handler);
+        reginfo = netsnmp_handler_registration_create(
+            "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
+            HANDLER_CAN_RWRITE);
+
+        /* Missing tinfo in RESERVE2 fails cleanly instead of dereferencing NULL */
+        reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+        req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        memset(&vb, 0, sizeof(vb));
+        snmp_set_var_typed_integer(&vb, ASN_INTEGER, RS_CREATEANDGO);
+        req->requestvb = &vb;
+        reqinfo->mode = MODE_SET_RESERVE2;
+        schedTable_handler(handler, reginfo, reqinfo, req);
+        OK(req->status == SNMP_ERR_GENERR,
+           "schedTable_handler RESERVE2 handles missing table_info cleanly");
+        snmp_reset_var_buffers(&vb);
+        free(req);
+        free(reqinfo);
+
+        /* Same-PDU RS_DESTROY followed by sibling column must not UAF */
+        created = schedTable_createEntry("o136", "destroy_uaf");
+        if (created && created->data) {
+            u_long iv = 42;
+            long rs_del = RS_DESTROY;
+
+            se = (struct schedTable_entry *)created->data;
+            se->flags |= SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ACTIVE |
+                         SCHEDULE_FLAG_NO_OWNER;
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            req2 = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            req->next = req2;
+            req2->prev = req;
+
+            tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "o136", 4);
+            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "destroy_uaf", 11);
+            netsnmp_request_add_list_data(
+                req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+            memset(&vb, 0, sizeof(vb));
+            snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs_del);
+            req->requestvb = &vb;
+
+            tinfo2 = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            tinfo2->colnum = COLUMN_SCHEDINTERVAL;
+            snmp_varlist_add_variable(&tinfo2->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "o136", 4);
+            snmp_varlist_add_variable(&tinfo2->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "destroy_uaf", 11);
+            netsnmp_request_add_list_data(
+                req2, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo2, NULL));
+            netsnmp_insert_tdata_row(req, created);
+            memset(&vb2, 0, sizeof(vb2));
+            snmp_set_var_typed_value(&vb2, ASN_UNSIGNED, &iv, sizeof(iv));
+            req2->requestvb = &vb2;
+
+            reqinfo->mode = MODE_SET_ACTION;
+            schedTable_handler(handler, reginfo, reqinfo, req);
+            reqinfo->mode = MODE_SET_COMMIT;
+            schedTable_handler(handler, reginfo, reqinfo, req);
+            OK(netsnmp_tdata_row_get_byidx(schedule_table, tinfo2->indexes) == NULL &&
+               req2->status == SNMP_ERR_NOERROR,
+               "schedTable_handler COMMIT handles same-PDU RS_DESTROY + sibling safely");
+            snmp_reset_var_buffers(&vb);
+            snmp_reset_var_buffers(&vb2);
+            snmp_free_varbind(tinfo->indexes);
+            snmp_free_varbind(tinfo2->indexes);
+            free(tinfo);
+            free(tinfo2);
+            netsnmp_free_request_data_sets(req);
+            netsnmp_free_request_data_sets(req2);
+            free(req);
+            free(req2);
+            free(reqinfo);
+        }
+
+        netsnmp_handler_registration_free(reginfo);
+    }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     shutdown_schedTable();
     OK(schedule_table == NULL,
