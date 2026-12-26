@@ -4758,18 +4758,35 @@ wait_for_reply_v6(int sock, struct sockaddr_in6 *from, int reset_timer,
 }
 #endif /* NETSNMP_ENABLE_IPV6 */
 
-/*
- * send_probe() uses the BSD-ish udpiphdr.
- * Define something that looks enough like it to work.
- */
-struct udpiphdr {
-   struct iphdr ui_i;
-   struct udphdr ui_u;
-};
-#define ui_src ui_i.saddr
-#define ui_dst ui_i.daddr
-#define ui_pr ui_i.protocol
-#define ui_len ui_i.tot_len
+static u_int32_t
+_traceroute_checksum_accum(u_int32_t sum, const void *addr, int len)
+{
+    const u_char   *p = (const u_char *) addr;
+
+    while (len > 1) {
+        u_short         word;
+
+        memcpy(&word, p, sizeof(word));
+        sum += word;
+        p += 2;
+        len -= 2;
+    }
+    if (len == 1) {
+        u_short         last = 0;
+
+        memcpy(&last, p, 1);
+        sum += last;
+    }
+    return sum;
+}
+
+static u_short
+_traceroute_checksum_fold(u_int32_t sum)
+{
+    sum = (sum >> 16) + (sum & 0xffffU);
+    sum += (sum >> 16);
+    return (u_short) ~sum;
+}
 
 void
 send_probe(struct sockaddr_in *whereto, int seq, int ttl,
@@ -4778,98 +4795,76 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
            char *hostname, u_short ident, int sndsock, u_short port,
            struct outdata *outdata)
 {
-    int    cc = 0;
-    struct udpiphdr *ui = NULL, *oui = NULL;
-    struct ip       tip;
+    u_char          pseudo[12];
+    struct outdata  tmp_od;
+    int             cc = 0;
+    int             ip_len;
+    int             udp_len;
+    u_int32_t       sum;
+
+    if (!whereto || !tp || !outip || !outudp || !outdata ||
+        sndsock < 0 || optlen < 0)
+        return;
+
+    ip_len = (int) sizeof(*outip) + optlen;
+    udp_len = packlen - ip_len;
+    if (udp_len < (int) sizeof(*outudp) + (int) sizeof(*outdata))
+        return;
 
     outip->ip_ttl = ttl;
 #ifndef __hpux
     outip->ip_id = htons(ident + seq);
 #endif
-
-    /*
-     * In most cases, the kernel will recalculate the ip checksum.
-     * But we must do it anyway so that the udp checksum comes out
-     * right.
-     */
-
-    outip->ip_sum =
-        in_checksum((u_short *) outip, sizeof(*outip) + optlen);
+    outip->ip_sum = 0;
+    outip->ip_sum = in_checksum((u_short *) outip, ip_len);
     if (outip->ip_sum == 0)
         outip->ip_sum = 0xffff;
 
+    memset(&tmp_od, 0, sizeof(tmp_od));
+    tmp_od.seq = (u_char) seq;
+    tmp_od.ttl = (u_char) ttl;
+    tmp_od.tv = *tp;
+    memcpy(outdata, &tmp_od, sizeof(tmp_od));
 
-    /*
-     * Payload 
-     */
-    outdata->seq = seq;
-    outdata->ttl = ttl;
-    outdata->tv = *tp;
+    outudp->uh_dport = htons(port + seq);
+    outudp->uh_sum = 0;
 
-
-    outudp->dest = htons(port + seq);
-
-
-    /*
-     * Checksum (we must save and restore ip header) 
-     */
-    tip = *outip;
-    ui = (struct udpiphdr *) outip;
-    oui = (struct udpiphdr *) &tip;
-    /*
-     * Easier to zero and put back things that are ok 
-     */
-    memset((char *) ui, 0, sizeof(ui->ui_i));
-    ui->ui_src = oui->ui_src;
-    ui->ui_dst = oui->ui_dst;
-    ui->ui_pr = oui->ui_pr;
-    ui->ui_len = outudp->len;
-    outudp->check = 0;
-    outudp->check = in_checksum((u_short *) ui, packlen);
-    if (outudp->check == 0)
-        outudp->check = 0xffff;
-    *outip = tip;
-
-
-    /*
-     * XXX undocumented debugging hack 
-     */
-
+    memcpy(&pseudo[0], &outip->ip_src, 4);
+    memcpy(&pseudo[4], &outip->ip_dst, 4);
+    pseudo[8] = 0;
+    pseudo[9] = outip->ip_p;
+    memcpy(&pseudo[10], &outudp->uh_ulen, 2);
+    sum = _traceroute_checksum_accum(0, pseudo, sizeof(pseudo));
+    sum = _traceroute_checksum_accum(sum, outudp, udp_len);
+    outudp->uh_sum = _traceroute_checksum_fold(sum);
+    if (outudp->uh_sum == 0)
+        outudp->uh_sum = 0xffff;
 
 #if !defined(IP_HDRINCL) && defined(IP_TTL)
-    printf("ttl\n");
     if (setsockopt(sndsock, IPPROTO_IP, IP_TTL,
                    (char *) &ttl, sizeof(ttl)) < 0) {
-        Fprintf(stderr, "%s: setsockopt ttl %d: %s\n",
-                "traceroute", ttl, strerror(errno));
-        exit(1);
+        snmp_log_perror("traceroute: setsockopt IP_TTL");
+        return;
     }
 #endif
 
 #ifdef __hpux
-
-    Printf("whereto=%s\n",
-           inet_ntoa(((struct sockaddr_in *) whereto)->sin_addr));
     cc = sendto(sndsock, (char *) outudp,
                 packlen - (sizeof(*outip) + optlen), 0, whereto,
                 sizeof(*whereto));
     if (cc > 0)
         cc += sizeof(*outip) + optlen;
 #else
-
     cc = sendto(sndsock, (char *) outip,
-                packlen, 0, (void *)whereto, sizeof(*whereto));
+                packlen, 0, (struct sockaddr *) whereto, sizeof(*whereto));
 #endif
     if (cc < 0 || cc != packlen) {
         if (cc < 0)
-            Fprintf(stderr, "%s: sendto: %s\n", "traceroute", strerror(errno));
-        Printf("%s: wrote %s %d chars, ret=%d\n",
-               "traceroute", hostname, packlen, cc);
-        (void) fflush(stdout);
+            snmp_log_perror("traceroute: sendto");
+        DEBUGMSGTL(("traceRouteCtlTable", "wrote %s %d chars, ret=%d\n",
+                    hostname ? hostname : "", packlen, cc));
     }
 }
-
-
 
 #ifdef NETSNMP_ENABLE_IPV6
 void
@@ -5070,35 +5065,8 @@ packet_ok_v6(u_char * buf, int cc, struct sockaddr_in6 *from, int seq,
 u_short
 in_checksum(u_short * addr, int len)
 {
-    int    nleft = len;
-    u_short *w = addr;
-    u_short answer;
-    int    sum = 0;
-
-    /*
-     *  Our algorithm is simple, using a 32 bit accumulator (sum),
-     *  we add sequential 16 bit words to it, and at the end, fold
-     *  back all the carry bits from the top 16 bits into the lower
-     *  16 bits.
-     */
-    while (nleft > 1) {
-        sum += *w++;
-        nleft -= 2;
-    }
-
-    /*
-     * mop up an odd byte, if necessary 
-     */
-    if (nleft == 1)
-        sum += *(u_char *) w;
-
-    /*
-     * add back carry outs from top 16 bits to low 16 bits
-     */
-    sum = (sum >> 16) + (sum & 0xffff); /* add hi 16 to low 16 */
-    sum += (sum >> 16);         /* add carry */
-    answer = (u_short)~sum;     /* truncate to 16 bits */
-    return (answer);
+    return _traceroute_checksum_fold(
+        _traceroute_checksum_accum(0, addr, len));
 }
 
 /*

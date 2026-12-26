@@ -1836,9 +1836,9 @@ test_main(void)
         struct pkt_format pkt;
         struct sockaddr_in6 from6;
         char *small16;
-        char local_host[] = "localhost";
 #endif
         struct timeval t1, t2;
+        char local_host[] = "localhost";
         char long_host[80];
         char bad_host[] = "invalid..host..name";
         u_char rxbuf[512];
@@ -2119,6 +2119,123 @@ test_main(void)
 #endif
         OK(wf_bad == 0 && wf_null_tp == 0 && wf_v6_bad == 0 && wf_closed == 0,
            "wait_for_reply and wait_for_reply_v6 clamp errors and NULL deadlines to 0");
+
+        /* send_probe() misaligned outdata / IP+UDP checksum without UB */
+        {
+            union {
+                long align;
+                u_char buf[128];
+            } pkt_u;
+            struct ip *outip;
+            struct udphdr *outudp;
+            struct outdata *outdata;
+            struct sockaddr_in dst, rcv_addr;
+            socklen_t rlen = sizeof(rcv_addr);
+            struct timeval tv_p, tv_got;
+            u_char rx_pkt[128];
+            int snd, rcv;
+
+            snd = socket(AF_INET, SOCK_DGRAM, 0);
+            rcv = socket(AF_INET, SOCK_DGRAM, 0);
+            if (snd >= 0 && rcv >= 0) {
+                memset(&rcv_addr, 0, sizeof(rcv_addr));
+                rcv_addr.sin_family = AF_INET;
+                rcv_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                if (bind(rcv, (struct sockaddr *)&rcv_addr, sizeof(rcv_addr)) == 0 &&
+                    getsockname(rcv, (struct sockaddr *)&rcv_addr, &rlen) == 0) {
+                    int plen = (int)(sizeof(*outip) + sizeof(*outudp) +
+                                     sizeof(*outdata));
+#ifdef MSG_DONTWAIT
+                    int rx_flags = MSG_DONTWAIT;
+#else
+                    int rx_flags = 0;
+#endif
+#ifdef __hpux
+                    size_t payload_off = sizeof(*outudp);
+                    int exp_rx = (int)(sizeof(*outudp) + sizeof(*outdata));
+#else
+                    size_t payload_off = sizeof(*outip) + sizeof(*outudp);
+                    int exp_rx = plen;
+#endif
+                    int rx_n, opt_plen;
+                    u_short ip_chk, ip_chk2, opt_chk;
+
+                    dst = rcv_addr;
+                    memset(&pkt_u, 0, sizeof(pkt_u));
+                    outip = (struct ip *)pkt_u.buf;
+                    outip->ip_v = IPVERSION;
+                    outip->ip_hl = 5;
+                    outip->ip_len = plen;
+                    outip->ip_p = IPPROTO_UDP;
+                    outip->ip_src.s_addr = htonl(INADDR_LOOPBACK);
+                    outip->ip_dst.s_addr = htonl(INADDR_LOOPBACK);
+                    outudp = (struct udphdr *)(outip + 1);
+                    outudp->uh_sport = htons(40000);
+                    outudp->uh_ulen = htons((u_short)(sizeof(*outudp) +
+                                                  sizeof(*outdata)));
+                    outdata = (struct outdata *)(outudp + 1);
+                    tv_p.tv_sec = 12345;
+                    tv_p.tv_usec = 67890;
+
+                    send_probe(&dst, 7, 1, &tv_p, outip, outudp, plen, 0,
+                               local_host, 40000, snd, 33434, outdata);
+                    ip_chk = in_checksum((u_short *)outip, sizeof(*outip));
+                    send_probe(&dst, 8, 2, &tv_p, outip, outudp, plen, 0,
+                               local_host, 40000, snd, 33434, outdata);
+                    ip_chk2 = in_checksum((u_short *)outip, sizeof(*outip));
+                    memset(rx_pkt, 0, sizeof(rx_pkt));
+                    rx_n = _t141_recv_timeout(rcv, rx_pkt, sizeof(rx_pkt),
+                                              rx_flags);
+                    rx_n = _t141_recv_timeout(rcv, rx_pkt, sizeof(rx_pkt),
+                                              rx_flags);
+                    if (rx_n == exp_rx)
+                        memcpy(&tv_got,
+                               rx_pkt + payload_off +
+                               offsetof(struct outdata, tv),
+                               sizeof(tv_got));
+                    else
+                        memset(&tv_got, 0, sizeof(tv_got));
+
+                    /* With 4-byte IP options, UDP checksum excludes options */
+                    opt_plen = plen + 4;
+                    memset(&pkt_u, 0, sizeof(pkt_u));
+                    outip = (struct ip *)pkt_u.buf;
+                    outip->ip_v = IPVERSION;
+                    outip->ip_hl = 6;
+                    outip->ip_len = opt_plen;
+                    outip->ip_p = IPPROTO_UDP;
+                    outip->ip_src.s_addr = htonl(INADDR_LOOPBACK);
+                    outip->ip_dst.s_addr = htonl(INADDR_LOOPBACK);
+                    memset((u_char *)(outip + 1), 1, 4);
+                    outudp = (struct udphdr *)((u_char *)(outip + 1) + 4);
+                    outudp->uh_sport = htons(40000);
+                    outudp->uh_ulen = htons((u_short)(sizeof(*outudp) +
+                                                  sizeof(*outdata)));
+                    outdata = (struct outdata *)(outudp + 1);
+                    send_probe(&dst, 9, 3, &tv_p, outip, outudp, opt_plen, 4,
+                               local_host, 40000, snd, 33434, outdata);
+                    opt_chk = in_checksum((u_short *)outip,
+                                          (int)sizeof(*outip) + 4);
+
+                    OK((ip_chk == 0 || outip->ip_sum == 0xffff) &&
+                       ip_chk2 == 0 && opt_chk == 0 &&
+                       rx_n == exp_rx &&
+                       rx_pkt[payload_off] == 8 &&
+                       rx_pkt[payload_off + 1] == 2 &&
+                       tv_got.tv_sec == tv_p.tv_sec &&
+                       tv_got.tv_usec == tv_p.tv_usec,
+                       "send_probe writes misaligned outdata and IP/UDP checksums cleanly");
+                } else {
+                    OK(0, "bind IPv4 socket for send_probe test");
+                }
+            } else {
+                OK(1, "skip send_probe IPv4 test");
+            }
+            if (snd >= 0)
+                t141_closesocket(snd);
+            if (rcv >= 0)
+                t141_closesocket(rcv);
+        }
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
