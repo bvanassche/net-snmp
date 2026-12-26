@@ -10,6 +10,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectTable.h"
@@ -115,7 +116,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
     struct expExpression       *exp;
     char   expOwner[EXP_STR1_LEN+1];
     char   expName[ EXP_STR1_LEN+1];
-    long   objIndex;
+    u_long objIndex;
     long   ret;
     netsnmp_variable_list *vp;
 
@@ -276,9 +277,12 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
+                    vp = tinfo->indexes->next_variable->next_variable;
+                    objIndex = vp->val.integer ?
+                        (u_long)*vp->val.integer : 0;
                     if (tinfo->indexes->val_len > EXP_STR1_LEN ||
                         tinfo->indexes->next_variable->val_len > EXP_STR1_LEN ||
-                        *tinfo->indexes->next_variable->next_variable->val.integer < 1) {
+                        objIndex < 1 || objIndex > 0xffffffffUL) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -299,8 +303,6 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                                   SNMP_ERR_NOACCESS);
                         return SNMP_ERR_NOERROR;
                     }
-                    vp = tinfo->indexes->next_variable->next_variable;
-                    objIndex = *vp->val.integer;
 
                     row = expObject_createRow(expOwner, expName, objIndex, 0);
                     if (!row) {

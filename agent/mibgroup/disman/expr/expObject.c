@@ -7,6 +7,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <limits.h>
 #include "disman/expr/expObject.h"
 #include "disman/expr/expExpression.h"
 
@@ -79,7 +80,7 @@ shutdown_expObject(void)
  * Create a new row in the object table 
  */
 struct expObject *
-expObject_createEntry(const char *expOwner, const char *expName, long expIndex, int fixed)
+expObject_createEntry(const char *expOwner, const char *expName, u_long expIndex, int fixed)
 {
     netsnmp_tdata_row *row;
 
@@ -88,7 +89,7 @@ expObject_createEntry(const char *expOwner, const char *expName, long expIndex, 
 }
 
 netsnmp_tdata_row *
-expObject_createRow( const char *expOwner, const char *expName, long expIndex, int fixed)
+expObject_createRow( const char *expOwner, const char *expName, u_long expIndex, int fixed)
 {
     struct expObject  *entry;
     netsnmp_tdata_row *row;
@@ -96,6 +97,10 @@ expObject_createRow( const char *expOwner, const char *expName, long expIndex, i
     size_t expName_len  = (expName)  ? strlen(expName)  : 0;
 
     if (!expObject_table_data ||
+        expIndex < 1 ||
+#if ULONG_MAX > 0xffffffffUL
+        expIndex > 0xffffffffUL ||
+#endif
         expOwner_len >= sizeof(entry->expOwner) ||
         expName_len >= sizeof(entry->expName))
         return NULL;
@@ -128,8 +133,9 @@ expObject_createRow( const char *expOwner, const char *expName, long expIndex, i
     netsnmp_tdata_row_add_index(row, ASN_OCTET_STR,
                                 entry->expName, expName_len);
     entry->expObjectIndex = expIndex;
-    netsnmp_tdata_row_add_index(row, ASN_INTEGER,
-                               &entry->expObjectIndex, sizeof(long));
+    netsnmp_tdata_row_add_index(row, ASN_UNSIGNED,
+                               &entry->expObjectIndex,
+                               sizeof(entry->expObjectIndex));
 
     entry->expObjectSampleType     = 1;  /* absoluteValue */
     entry->expObjDiscontinuityType = 1;  /* timeTicks     */

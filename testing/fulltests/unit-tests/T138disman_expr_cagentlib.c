@@ -136,6 +136,21 @@ test_main(void)
            strcmp(obj->expOwner, owner32) == 0 &&
            strcmp(obj->expName, name32) == 0,
            "parse_expOTable preserves max-length owner and name");
+
+        OK(expObject_createEntry("o138", "u32", 0, 0) == NULL,
+           "expObject_createEntry rejects zero expObjectIndex");
+        obj = expObject_createEntry("o138", "u32", 0x80000001UL, 0);
+        orow = expObject_getFirst("o138", "u32");
+        OK(obj != NULL && orow != NULL &&
+           orow->indexes->next_variable->next_variable->type == ASN_UNSIGNED &&
+           obj->expObjectIndex == 0x80000001UL,
+           "expObject_createEntry stores high Unsigned32 expObjectIndex as ASN_UNSIGNED");
+
+        strlcpy(line_o, "\"o138\" \"u32z\" 0 .1.3.6.1.2.1.1.3.0 1 .0.0 1 .0.0 0",
+                sizeof(line_o));
+        parse_expOTable("_expOTable", line_o);
+        OK(expObject_getFirst("o138", "u32z") == NULL,
+           "parse_expOTable rejects zero expObjectIndex");
     }
 
     /* store_expETable / store_expOTable skip unvalidated rows */

@@ -7,6 +7,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectConf.h"
@@ -135,9 +136,13 @@ parse_expOTable(const char *token, char *line)
     len   = sizeof(oname); vp = oname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &idx);
-    if (!line || oname[0] == '\0')
+    if (!line || oname[0] == '\0' || idx < 1
+#if ULONG_MAX > 0xffffffffUL
+        || idx > 0xffffffffUL
+#endif
+        )
         return;
-    entry = expObject_createEntry( owner, oname, (long)idx, 0 );
+    entry = expObject_createEntry( owner, oname, idx, 0 );
     if (!entry)
         return;
 

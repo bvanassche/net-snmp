@@ -100,7 +100,7 @@ DEBUGMSGTL(("disman:expr:eval", "Init expValue"));
      * using the instance 'suffix' for wildcarded objects.
      */
 netsnmp_variable_list *
-_expValue_evalParam( netsnmp_variable_list *expIdx, int param,
+_expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
                      oid *suffix, size_t suffix_len )
 {
     netsnmp_variable_list *var = NULL;
@@ -122,7 +122,8 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, int param,
         return NULL;
     }
 
-    *expIdx->next_variable->next_variable->val.integer = param;
+    memcpy(expIdx->next_variable->next_variable->val.integer,
+           &param, sizeof(param));
     obj = (struct expObject *)
                netsnmp_tdata_row_entry(
                    netsnmp_tdata_row_get_byidx( expObject_table_data, expIdx ));
@@ -461,7 +462,7 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
              * parameter, and insert the corresponding value.
              */
             n   = _expParse_integer( cp1+1, &cp1 );
-            var = _expValue_evalParam( expIdx, n, suffix, suffix_len );
+            var = _expValue_evalParam( expIdx, (u_long)n, suffix, suffix_len );
             if ( !var ) {
                 _expValue_freeVarbind(exprAlDente);
                 *exprEnd = cp1;
@@ -958,7 +959,7 @@ expValue_evaluateExpression( struct expExpression *exp,
     char exprRaw[     EXP_STR3_LEN+1 ];
     netsnmp_variable_list *var;
     netsnmp_variable_list owner_var, name_var, param_var;
-    int n;
+    u_long idx;
     char *cp = NULL;
 
     if (!exp || exp->deleted)
@@ -989,9 +990,9 @@ expValue_evaluateExpression( struct expExpression *exp,
                   (u_char*)exp->expOwner, strlen(exp->expOwner));
     snmp_set_var_typed_value( &name_var,  ASN_OCTET_STR,
                   (u_char*)exp->expName,  strlen(exp->expName));
-    n = 99; /* dummy value */
-    snmp_set_var_typed_value( &param_var, ASN_INTEGER,
-                             (u_char*)&n, sizeof(n));
+    idx = 99; /* dummy value */
+    snmp_set_var_typed_value( &param_var, ASN_UNSIGNED,
+                             (u_char*)&idx, sizeof(idx));
     owner_var.next_variable = &name_var;
     name_var.next_variable  = &param_var;
 

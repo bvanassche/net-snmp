@@ -413,12 +413,12 @@ expExpression_getData( unsigned int reg, void *clientarg )
     for ( row = expObject_getFirst(  entry->expOwner, entry->expName );
           row && !entry->deleted; ) {
         struct expObject *obj = (struct expObject *)row->data;
-        long cur_idx;
+        u_long cur_idx;
         netsnmp_variable_list owner_var, name_var, idx_var;
 
         if (!obj)
             break;
-        cur_idx = (long)obj->expObjectIndex;
+        cur_idx = obj->expObjectIndex;
         expObject_getData(entry, obj);
         if (entry->deleted)
             break;
@@ -432,7 +432,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
         snmp_set_var_typed_value(&name_var, ASN_OCTET_STR,
                                  (const u_char *)entry->expName,
                                  strlen(entry->expName));
-        snmp_set_var_typed_value(&idx_var, ASN_INTEGER,
+        snmp_set_var_typed_value(&idx_var, ASN_UNSIGNED,
                                  (const u_char *)&cur_idx,
                                  sizeof(cur_idx));
         owner_var.next_variable = &name_var;
