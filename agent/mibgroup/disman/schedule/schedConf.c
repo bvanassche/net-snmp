@@ -21,6 +21,26 @@ netsnmp_feature_require(table_tdata_delete_table);
 static int schedEntries;
 static int _schedConf_init;
 
+static void
+free_sched(void)
+{
+    netsnmp_tdata_row       *row, *next;
+    struct schedTable_entry *entry;
+
+    if (!schedule_table) {
+        schedEntries = 0;
+        return;
+    }
+
+    for (row = netsnmp_tdata_row_first(schedule_table); row; row = next) {
+        next = netsnmp_tdata_row_next(schedule_table, row);
+        entry = (struct schedTable_entry *)row->data;
+        if (entry && entry->schedStorageType == ST_READONLY)
+            schedTable_removeEntry(row);
+    }
+    schedEntries = 0;
+}
+
 /** Initializes the schedConf module */
 void
 init_schedConf(void)
@@ -34,7 +54,7 @@ init_schedConf(void)
     /*
      * Register public configuration directives
      */
-    snmpd_register_config_handler("repeat", parse_sched_periodic, NULL,
+    snmpd_register_config_handler("repeat", parse_sched_periodic, free_sched,
                                   "repeat period  OID = value");
     snmpd_register_config_handler("cron",   parse_sched_timed,    NULL,
                                   "cron * * * * * OID = value");

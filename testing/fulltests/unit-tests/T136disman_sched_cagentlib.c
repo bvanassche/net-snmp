@@ -32,6 +32,38 @@ init_schedConf();
 init_schedTable();
 
 {
+    /* Config reload (free_config) frees static rows and resets names. */
+    {
+        char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
+        char r2[] = "30 .1.3.6.1.2.1.1.4.0 = 2";
+        netsnmp_tdata_row *dyn_row, *srow;
+        struct schedTable_entry *se;
+
+        dyn_row = schedTable_createEntry("o136", "dyn_keep");
+        parse_sched_periodic("repeat", r1);
+        OK(dyn_row != NULL && netsnmp_tdata_row_next(schedule_table,
+           netsnmp_tdata_row_first(schedule_table)) != NULL,
+           "schedule_table contains both dynamic and static entries");
+
+        free_config();
+        srow = netsnmp_tdata_row_first(schedule_table);
+        OK(srow == dyn_row &&
+           netsnmp_tdata_row_next(schedule_table, srow) == NULL,
+           "free_config removes ST_READONLY static row while preserving dynamic row");
+
+        parse_sched_periodic("repeat", r2);
+        srow = netsnmp_tdata_row_first(schedule_table);
+        if (srow == dyn_row)
+            srow = netsnmp_tdata_row_next(schedule_table, srow);
+        se = (srow && srow->data) ? (struct schedTable_entry *)srow->data : NULL;
+        OK(se != NULL && strcmp(se->schedName, "_conf001") == 0,
+           "free_config resets _conf counter for reloaded static schedule");
+        if (srow)
+            schedTable_removeEntry(srow);
+        if (dyn_row)
+            schedTable_removeEntry(dyn_row);
+    }
+
     shutdown_schedTable();
     OK(schedule_table == NULL,
        "shutdown_schedTable cleans up rows, handler, and schedule_table");
