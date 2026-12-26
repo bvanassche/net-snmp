@@ -97,6 +97,10 @@ capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
 
 CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 15"
 
+# expErrorTable is read-only
+capture_snmpset DISMAN-EXPRESSION-MIB::expErrorCode."${on}" i 1
+CHECK "notWritable"
+
 # Valid OID comparison and unary minus expressions. Note: the OID
 # comparison only verifies that OID constants are tokenized correctly.
 # The binary operators currently compare only the first sub-identifier

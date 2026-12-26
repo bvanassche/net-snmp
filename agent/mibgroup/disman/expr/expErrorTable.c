@@ -39,7 +39,7 @@ init_expErrorTable(void)
                                             expErrorTable_handler,
                                             expErrorTable_oid,
                                             expErrorTable_oid_len,
-                                            HANDLER_CAN_RWRITE);
+                                            HANDLER_CAN_RONLY);
 
     error_table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
     netsnmp_table_helper_add_indexes(error_table_info,
