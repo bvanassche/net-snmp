@@ -1813,116 +1813,111 @@ traceRouteHopsTable_del(struct traceRouteCtlTable_data *thedata)
  * send trap 
  */
 
+static int
+_traceRoute_trap_add_col(netsnmp_variable_list **var_list,
+                         oid * col_oid, size_t col_oid_len,
+                         netsnmp_variable_list * idx_vars,
+                         u_char type, const void *val, size_t val_len)
+{
+    oid             newoid[MAX_OID_LEN];
+    size_t          newoid_len = 0;
+
+    memset(newoid, 0, sizeof(newoid));
+    header_complex_generate_oid(newoid, &newoid_len, col_oid, col_oid_len,
+                                idx_vars);
+    if (newoid_len == 0)
+        return SNMPERR_GENERR;
+    if (!snmp_varlist_add_variable(var_list, newoid, newoid_len, type,
+                                   (const u_char *) val, val_len))
+        return SNMPERR_GENERR;
+    return SNMPERR_SUCCESS;
+}
+
 void
 send_traceRoute_trap(struct traceRouteCtlTable_data *item,
                      oid * trap_oid, size_t trap_oid_len)
 {
-    static oid      objid_snmptrap[] = { 1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0 };     /* snmpTrapIOD.0 */
-    struct traceRouteHopsTable_data *StorageHops = NULL;
+    static oid      objid_snmptrap[] = { 1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0 };
+    static oid      ctl_addr_type_oid[] =
+        { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 3 };
+    static oid      ctl_addr_oid[] =
+        { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4 };
+    static oid      res_addr_type_oid[] =
+        { 1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 4 };
+    static oid      res_addr_oid[] =
+        { 1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 5 };
     netsnmp_variable_list *var_list = NULL;
     netsnmp_variable_list *vars = NULL;
-    netsnmp_variable_list *var_hops = NULL;
-    oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len = 0;
+    struct traceRouteResultsTable_data *res;
+    long            res_addr_type = 0;
+    const char     *res_addr = "";
+    size_t          res_addr_len = 0;
 
-    oid             indexoid[MAX_OID_LEN];
-    size_t          indexoid_len = 0;
+    if (!item || !trap_oid || trap_oid_len == 0)
+        return;
 
-    struct header_complex_index *hciptr;
-    oid             tempoid[MAX_OID_LEN];
-    size_t          tempoid_len = 0;
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlOwnerIndex,
+                                   item->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlTestName,
+                                   item->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return;
+    }
 
-    oid             traceRouteCtlTargetAddress[] =
-        { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4 };
-    oid             traceRouteHopsIpTgAddress[] =
-        { 1, 3, 6, 1, 2, 1, 81, 1, 5, 1, 3 };
-
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndexLen); /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlTestName, item->traceRouteCtlTestNameLen);     /* traceRouteCtlTestName */
-
-    /*
-     * snmpTrap oid 
-     */
-    snmp_varlist_add_variable(&var_list, objid_snmptrap,
-                              OID_LENGTH(objid_snmptrap),
-                              ASN_OBJECT_ID, (u_char *) trap_oid,
-                              trap_oid_len * sizeof(oid));
-
-    /*
-     * traceRouteCtlTargetAddress 
-     */
-    memset(newoid, '\0', MAX_OID_LEN * sizeof(oid));
-    header_complex_generate_oid(newoid, &newoid_len,
-                                traceRouteCtlTargetAddress,
-                                sizeof(traceRouteCtlTargetAddress) /
-                                sizeof(oid), vars);
-    if (newoid_len == 0) {
+    if (!snmp_varlist_add_variable(&var_list, objid_snmptrap,
+                                   OID_LENGTH(objid_snmptrap),
+                                   ASN_OBJECT_ID, (u_char *) trap_oid,
+                                   trap_oid_len * sizeof(oid))) {
         snmp_free_varbind(vars);
         snmp_free_varbind(var_list);
         return;
     }
 
-    snmp_varlist_add_variable(&var_list, newoid,
-                              newoid_len,
-                              ASN_OCTET_STR,
-                              (u_char *) item->traceRouteCtlTargetAddress,
-                              item->traceRouteCtlTargetAddressLen);
-
-    for (hciptr = traceRouteHopsTableStorage; hciptr != NULL;
-         hciptr = hciptr->next) {
-	memset(indexoid, '\0', MAX_OID_LEN * sizeof(oid));
-        header_complex_generate_oid(indexoid, &indexoid_len, NULL, 0,
-                                    vars);
-        if (indexoid_len > 0 &&
-            snmp_oid_compare(indexoid, indexoid_len, hciptr->name,
-                             indexoid_len) == 0) {
-            StorageHops =
-                (struct traceRouteHopsTable_data *)
-                header_complex_get_from_oid(traceRouteHopsTableStorage,
-                                            hciptr->name, hciptr->namelen);
-            if (StorageHops == NULL)
-                continue;
-            memset(tempoid, '\0', MAX_OID_LEN * sizeof(oid));
-            header_complex_generate_oid(tempoid, &tempoid_len,
-                                        traceRouteHopsIpTgAddress,
-                                        sizeof(traceRouteHopsIpTgAddress) /
-                                        sizeof(oid), vars);
-            if (tempoid_len == 0) {
-                snmp_free_varbind(vars);
-                snmp_free_varbind(var_list);
-                return;
-            }
-            snmp_varlist_add_variable(&var_hops, NULL, 0, ASN_UNSIGNED, (char *) &StorageHops->traceRouteHopsHopIndex, sizeof(StorageHops->traceRouteHopsHopIndex));    /* traceRouteCtlTestName */
-            memset(newoid, '\0', MAX_OID_LEN * sizeof(oid));
-            header_complex_generate_oid(newoid, &newoid_len, tempoid,
-                                        tempoid_len, var_hops);
-            snmp_free_varbind(var_hops);
-            var_hops = NULL;
-            if (newoid_len == 0) {
-                snmp_free_varbind(vars);
-                snmp_free_varbind(var_list);
-                return;
-            }
-            snmp_varlist_add_variable(&var_list, newoid, newoid_len,
-                                      ASN_OCTET_STR,
-                                      (u_char *) StorageHops->
-                                      traceRouteHopsIpTgtAddress,
-                                      StorageHops->
-                                      traceRouteHopsIpTgtAddressLen);
+    res = item->traceRouteResults ? item->traceRouteResults :
+        header_complex_get(traceRouteResultsTableStorage, vars);
+    if (res) {
+        res_addr_type = res->traceRouteResultsIpTgtAddrType;
+        if (res->traceRouteResultsIpTgtAddr) {
+            res_addr = res->traceRouteResultsIpTgtAddr;
+            res_addr_len = res->traceRouteResultsIpTgtAddrLen;
         }
     }
 
-    /*
-     * XXX: stuff based on event table 
-     */
+    if (_traceRoute_trap_add_col(&var_list, ctl_addr_type_oid,
+                                 OID_LENGTH(ctl_addr_type_oid), vars,
+                                 ASN_INTEGER,
+                                 &item->traceRouteCtlTargetAddressType,
+                                 sizeof(item->traceRouteCtlTargetAddressType))
+        != SNMPERR_SUCCESS ||
+        _traceRoute_trap_add_col(&var_list, ctl_addr_oid,
+                                 OID_LENGTH(ctl_addr_oid), vars,
+                                 ASN_OCTET_STR,
+                                 item->traceRouteCtlTargetAddress ?
+                                 item->traceRouteCtlTargetAddress : "",
+                                 item->traceRouteCtlTargetAddress ?
+                                 item->traceRouteCtlTargetAddressLen : 0)
+        != SNMPERR_SUCCESS ||
+        _traceRoute_trap_add_col(&var_list, res_addr_type_oid,
+                                 OID_LENGTH(res_addr_type_oid), vars,
+                                 ASN_INTEGER, &res_addr_type,
+                                 sizeof(res_addr_type))
+        != SNMPERR_SUCCESS ||
+        _traceRoute_trap_add_col(&var_list, res_addr_oid,
+                                 OID_LENGTH(res_addr_oid), vars,
+                                 ASN_OCTET_STR, res_addr, res_addr_len)
+        != SNMPERR_SUCCESS) {
+        snmp_free_varbind(vars);
+        snmp_free_varbind(var_list);
+        return;
+    }
 
-    DEBUGMSG(("pingTest:send_traceRoute_trap", "success!\n"));
+    DEBUGMSGTL(("traceRouteCtlTable", "send_traceRoute_trap success!\n"));
 
     send_v2trap(var_list);
     snmp_free_varbind(vars);
-    vars = NULL;
     snmp_free_varbind(var_list);
-    var_list = NULL;
 }
 
 

@@ -52,6 +52,7 @@ _t141_recv_timeout(int fd, void *buf, size_t len, int flags)
         return -1;
     return (int) recv(fd, buf, len, flags);
 }
+#include <net-snmp/agent/agent_callbacks.h>
 #include "header_complex.h"
 #include "disman/traceroute/traceRouteCtlTable.h"
 #include "disman/traceroute/traceRouteResultsTable.h"
@@ -71,6 +72,10 @@ int             traceRouteResultsTable_del(struct traceRouteCtlTable_data *);
 int             traceRouteProbeHistoryTable_del(
                     struct traceRouteCtlTable_data *);
 int             traceRouteHopsTable_del(struct traceRouteCtlTable_data *);
+void            send_traceRoute_trap(struct traceRouteCtlTable_data *,
+                                     oid *, size_t);
+int             modify_trResultsOper(struct traceRouteCtlTable_data *, long);
+void            init_trResultsTable(struct traceRouteCtlTable_data *);
 void            traceRouteCtlTable_cleaner(struct header_complex_index *);
 void            traceRouteResultsTable_cleaner(struct header_complex_index *);
 void            traceRouteProbeHistoryTable_cleaner(
@@ -78,6 +83,46 @@ void            traceRouteProbeHistoryTable_cleaner(
 void            traceRouteHopsTable_cleaner(struct header_complex_index *);
 struct traceRouteCtlTable_data *create_traceRouteCtlTable_data(void);
 char           *sock_ntop_host_tr(const struct sockaddr *, socklen_t);
+
+static int _t141_trap_seen;
+static int _t141_trap_objs_ok;
+
+static int
+_t141_trap_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    netsnmp_pdu *pdu = (netsnmp_pdu *)serverarg;
+    netsnmp_variable_list *vp;
+    static const oid tr_base[] = { 1, 3, 6, 1, 2, 1, 81, 1 };
+    int seen_mask = 0;
+
+    (void)majorID;
+    (void)minorID;
+    (void)clientarg;
+    if (!pdu)
+        return 0;
+
+    _t141_trap_seen++;
+    for (vp = pdu->variables; vp; vp = vp->next_variable) {
+        if (vp->name_length > OID_LENGTH(tr_base) + 3 &&
+            snmp_oid_compare(vp->name, OID_LENGTH(tr_base),
+                             tr_base, OID_LENGTH(tr_base)) == 0) {
+            oid tbl = vp->name[OID_LENGTH(tr_base)];
+            oid col = vp->name[OID_LENGTH(tr_base) + 2];
+
+            if (tbl == 2 && col == 3)
+                seen_mask |= (1 << 0);
+            else if (tbl == 2 && col == 4)
+                seen_mask |= (1 << 1);
+            else if (tbl == 3 && col == 4)
+                seen_mask |= (1 << 2);
+            else if (tbl == 3 && col == 5)
+                seen_mask |= (1 << 3);
+        }
+    }
+    if (seen_mask == 0x0f)
+        _t141_trap_objs_ok = 1;
+    return 0;
+}
 
 static struct traceRouteCtlTable_data *
 _t141_make_ctl(const char *owner, const char *name)
@@ -2236,6 +2281,44 @@ test_main(void)
             if (rcv >= 0)
                 t141_closesocket(rcv);
         }
+    }
+
+    /* send_traceRoute_trap builds 4-object RFC 2925 notification */
+    {
+        struct traceRouteCtlTable_data *ctl_t;
+        oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 81, 0, 3 };
+
+        init_traceRouteCtlTable();
+        init_traceRouteResultsTable();
+        init_traceRouteProbeHistoryTable();
+        init_traceRouteHopsTable();
+
+        ctl_t = _t141_make_ctl("o141", "trap1");
+        if (ctl_t) {
+            ctl_t->traceRouteCtlTargetAddressType = 1;
+            free(ctl_t->traceRouteCtlTargetAddress);
+            ctl_t->traceRouteCtlTargetAddress = strdup("127.0.0.1");
+            ctl_t->traceRouteCtlTargetAddressLen =
+                strlen(ctl_t->traceRouteCtlTargetAddress);
+            init_trResultsTable(ctl_t);
+            _t141_trap_seen = 0;
+            _t141_trap_objs_ok = 0;
+            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                   SNMPD_CALLBACK_SEND_TRAP2,
+                                   _t141_trap_cb, NULL);
+            send_traceRoute_trap(NULL, comp_oid, OID_LENGTH(comp_oid));
+            send_traceRoute_trap(ctl_t, comp_oid, OID_LENGTH(comp_oid));
+            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                     SNMPD_CALLBACK_SEND_TRAP2,
+                                     _t141_trap_cb, NULL, 1);
+            OK(_t141_trap_seen == 1 && _t141_trap_objs_ok == 1,
+               "send_traceRoute_trap emits all 4 DISMAN-TRACEROUTE-MIB notification objects");
+        }
+
+        shutdown_traceRouteHopsTable();
+        shutdown_traceRouteProbeHistoryTable();
+        shutdown_traceRouteResultsTable();
+        shutdown_traceRouteCtlTable();
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
