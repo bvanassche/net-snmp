@@ -236,6 +236,20 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, int param,
         return var;
     }
 
+    if (!val_var->type || val_var->type == ASN_NULL ||
+        val_var->type == SNMP_NOSUCHOBJECT ||
+        val_var->type == SNMP_NOSUCHINSTANCE ||
+        val_var->type == SNMP_ENDOFMIBVIEW ||
+        (obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE &&
+         (!oval_var || !oval_var->type || oval_var->type == ASN_NULL ||
+          oval_var->type == SNMP_NOSUCHOBJECT ||
+          oval_var->type == SNMP_NOSUCHINSTANCE ||
+          oval_var->type == SNMP_ENDOFMIBVIEW))) {
+        snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
+        var->type = ASN_NULL;
+        return var;
+    }
+
     /*
      * XXX - May need to check sysUpTime discontinuities
      *            (unless this is handled earlier....)

@@ -4,7 +4,7 @@
 
 HEADER DISMAN EXPRESSION MIB
 
-ISDEFINED USING_DISMAN_EXPRESSION_EXPEXPRESSIONTABLE_MODULE ||
+ISDEFINED USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE ||
 ISDEFINED USING_DISMAN_EXPRESSION_MODULE ||
 SKIP "DISMAN EXPRESSION MIB is not available"
 
@@ -161,6 +161,24 @@ do
     capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
     CHECK "No Such Instance currently exists at this OID"
 done
+
+# Missing-instance object operand must return No Such Instance without leaking
+if ISDEFINED EIGHTBIT_SUBIDS; then
+    missing_idx=255
+else
+    missing_idx=99999
+fi
+capture_snmpget IF-MIB::ifIndex."${missing_idx}"
+if grep -q "No Such" "$junkoutputfile"; then
+    capture_snmpset DISMAN-EXPRESSION-MIB::expObjectID."${on}".1 \
+        = IF-MIB::ifIndex."${missing_idx}"
+    CHECK "^DISMAN-EXPRESSION-MIB::expObjectID.${on}.1 = OID: IF-MIB::ifIndex.${missing_idx}"
+    capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" \
+        s '$1'
+    CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
+    capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
+    CHECK "No Such Instance currently exists at this OID"
+fi
 
 # Verify that the agent is still alive and evaluates a valid expression
 capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" \
