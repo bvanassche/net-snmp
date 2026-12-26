@@ -127,6 +127,67 @@ _t137_call_mode_get(Netsnmp_Node_Handler *handler_fn, netsnmp_tdata_row *row,
     return processed;
 }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static void
+_t137_test_reserve2_undo(Netsnmp_Node_Handler *handler_fn,
+                         netsnmp_tdata *table, int colnum,
+                         netsnmp_variable_list *indexes, const char *label)
+{
+    static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1 };
+    netsnmp_mib_handler *handler;
+    netsnmp_handler_registration *reginfo;
+    netsnmp_agent_request_info *reqinfo;
+    netsnmp_request_info *req;
+    netsnmp_table_request_info *tinfo;
+    netsnmp_variable_list vb;
+    netsnmp_tdata_row *created;
+    size_t before_cnt = CONTAINER_SIZE(table->container);
+    long rs = RS_CREATEANDWAIT;
+
+    handler = netsnmp_create_handler("t137_undo", handler_fn);
+    reginfo = netsnmp_handler_registration_create(
+        "t137_undo", handler, dummy_oid, OID_LENGTH(dummy_oid),
+        HANDLER_CAN_RWRITE);
+    reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+    req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+    tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+    tinfo->colnum = colnum;
+    tinfo->indexes = indexes;
+    netsnmp_request_add_list_data(
+        req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+    memset(&vb, 0, sizeof(vb));
+    snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+    req->requestvb = &vb;
+    req->agent_req_info = reqinfo;
+
+    reqinfo->mode = MODE_SET_RESERVE2;
+    handler_fn(handler, reginfo, reqinfo, req);
+    created = netsnmp_tdata_extract_row(req);
+    OK(created != NULL &&
+       CONTAINER_SIZE(table->container) == before_cnt + 1,
+       label);
+
+    reqinfo->mode = MODE_SET_UNDO;
+    handler_fn(handler, reginfo, reqinfo, req);
+    OK(netsnmp_tdata_extract_row(req) == NULL &&
+       CONTAINER_SIZE(table->container) == before_cnt,
+       label);
+
+    created = netsnmp_tdata_extract_row(req);
+    if (created) {
+        netsnmp_remove_tdata_row(req, created);
+        netsnmp_tdata_remove_and_delete_row(table, created);
+    }
+    snmp_reset_var_buffers(&vb);
+    snmp_free_varbind(tinfo->indexes);
+    free(tinfo);
+    netsnmp_free_request_data_sets(req);
+    free(req);
+    free(reqinfo);
+    netsnmp_handler_registration_free(reginfo);
+}
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
 static int
 _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
               void *magic)
@@ -1356,6 +1417,42 @@ test_main(void)
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+    /*
+     * 16b. MODE_SET_UNDO cleans up unvalidated newly created rows.
+     */
+    {
+        netsnmp_variable_list *idx;
+        u_long oidx = 1;
+
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE
+        idx = NULL;
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "undo_t", 6);
+        _t137_test_reserve2_undo(mteTriggerTable_handler, trigger_table_data,
+                                 COLUMN_MTETRIGGERENTRYSTATUS, idx,
+                                 "mteTriggerTable MODE_SET_UNDO removes new row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
+        idx = NULL;
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "undo_e", 6);
+        _t137_test_reserve2_undo(mteEventTable_handler, event_table_data,
+                                 COLUMN_MTEEVENTENTRYSTATUS, idx,
+                                 "mteEventTable MODE_SET_UNDO removes new row");
+#endif
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
+        idx = NULL;
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "undo_o", 6);
+        snmp_varlist_add_variable(&idx, NULL, 0, ASN_UNSIGNED,
+                                  &oidx, sizeof(oidx));
+        _t137_test_reserve2_undo(mteObjectsTable_handler, objects_table_data,
+                                 COLUMN_MTEOBJECTSENTRYSTATUS, idx,
+                                 "mteObjectsTable MODE_SET_UNDO removes new row");
+#endif
+        (void)oidx;
+    }
+
 #ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
             { mteEventTable_handler, "mteEventTable", 1 },
 #endif

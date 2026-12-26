@@ -22,6 +22,7 @@ netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
+netsnmp_feature_require(table_tdata_remove_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 static netsnmp_handler_registration *mteObjects_reg;
@@ -103,6 +104,45 @@ shutdown_mteObjectsTable(void)
     }
 }
 
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static void
+_mteObjectsTable_cleanup_new_row(netsnmp_request_info *requests)
+{
+    netsnmp_request_info       *request;
+    netsnmp_table_request_info *tinfo;
+    struct mteObject           *entry;
+    netsnmp_tdata_row          *row;
+
+    for (request = requests; request; request = request->next) {
+        tinfo = netsnmp_extract_table_info(request);
+        if (!tinfo || !request->requestvb ||
+            request->requestvb->type != ASN_INTEGER ||
+            request->requestvb->val_len < sizeof(long) ||
+            !request->requestvb->val.integer)
+            continue;
+
+        if (tinfo->colnum == COLUMN_MTEOBJECTSENTRYSTATUS) {
+            switch (*request->requestvb->val.integer) {
+            case RS_CREATEANDGO:
+            case RS_CREATEANDWAIT:
+                /*
+                 * Tidy up after a failed row creation request
+                 */
+                entry = (struct mteObject *)
+                            netsnmp_tdata_extract_entry(request);
+                if (entry && !(entry->flags & MTE_OBJECT_FLAG_VALID)) {
+                    row = (netsnmp_tdata_row *)
+                            netsnmp_tdata_extract_row(request);
+                    netsnmp_remove_tdata_row(request, row);
+                    mteObjects_removeEntry(row);
+                }
+                break;
+            }
+        }
+    }
+}
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 /** handles requests for the mteObjectsTable table */
 int
@@ -305,32 +345,7 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_FREE:
-        for (request = requests; request; request = request->next) {
-            if (request->processed)
-                continue;
-
-            tinfo = netsnmp_extract_table_info(request);
-
-            switch (tinfo->colnum) {
-            case COLUMN_MTEOBJECTSENTRYSTATUS:
-                switch (*request->requestvb->val.integer) {
-                case RS_CREATEANDGO:
-                case RS_CREATEANDWAIT:
-                    /*
-                     * Tidy up after a failed row creation request
-                     */ 
-                    entry = (struct mteObject *)
-                                netsnmp_tdata_extract_entry(request);
-                    if (entry &&
-                      !(entry->flags & MTE_OBJECT_FLAG_VALID)) {
-                        row = (netsnmp_tdata_row *)
-                                netsnmp_tdata_extract_row(request);
-                        netsnmp_remove_tdata_row(request, row);
-                        mteObjects_removeEntry( row );
-                    }
-                }
-            }
-        }
+        _mteObjectsTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_ACTION:
@@ -364,6 +379,7 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_UNDO:
+        _mteObjectsTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_COMMIT:
