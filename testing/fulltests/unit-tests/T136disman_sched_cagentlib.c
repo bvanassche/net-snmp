@@ -73,6 +73,49 @@ init_schedTable();
         }
     }
 
+    {
+        netsnmp_tdata_row *row = schedTable_createEntry("o136", "sched_unit");
+        struct schedTable_entry *entry = (row && row->data) ? (struct schedTable_entry *)row->data : NULL;
+        if (entry) {
+            entry->schedStorageType = ST_READONLY;
+            entry->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                           SCHEDULE_FLAG_VALID;
+        /* 2. Past schedLastRun + schedInterval must not underflow delay. */
+        {
+            struct timeval now_tv, next_tv;
+
+            snmp_alarm_unregister_all();
+            entry->schedType = SCHED_TYPE_PERIODIC;
+            entry->schedInterval = 1;
+            entry->schedLastRun = time(NULL) - 10;
+            sched_nextTime(entry);
+            netsnmp_get_monotonic_clock(&now_tv);
+            OK(entry->schedCallbackID != 0 &&
+               netsnmp_get_next_alarm_time(&next_tv, &now_tv) ==
+               entry->schedCallbackID &&
+               next_tv.tv_sec - now_tv.tv_sec <= 2,
+               "sched_nextTime clamps past next run delay instead of wrapping");
+
+            snmp_alarm_unregister_all();
+            entry->has_last_run_mono = 0;
+            entry->schedLastRun = 0;
+            entry->schedInterval = 0x80000000UL;
+            _sched_nextTime_at(entry, 1000, 1000);
+            netsnmp_get_monotonic_clock(&now_tv);
+            OK(entry->schedCallbackID != 0 &&
+               netsnmp_get_next_alarm_time(&next_tv, &now_tv) ==
+               entry->schedCallbackID &&
+               next_tv.tv_sec > now_tv.tv_sec &&
+               (sizeof(time_t) >= 8 || next_tv.tv_sec > 0),
+               "sched_nextTime clamps large >=0x80000000 alarm delay safely");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+        }
+        }
+        if (row)
+            schedTable_removeEntry(row);
+    }
+
     /* Config reload (free_config) frees static rows and resets names. */
     {
         char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
@@ -103,6 +146,64 @@ init_schedTable();
             schedTable_removeEntry(srow);
         if (dyn_row)
             schedTable_removeEntry(dyn_row);
+    }
+
+    /* 12. Periodic monotonic timing & DST fall-back / spring-forward scheduling. */
+    {
+        const char *old_tz = getenv("TZ");
+        char *saved_tz = old_tz ? strdup(old_tz) : NULL;
+        netsnmp_tdata_row *row;
+        struct schedTable_entry *entry;
+
+        setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+        tzset();
+
+        row = schedTable_createEntry("o136", "dst_test");
+        entry = (row && row->data) ? (struct schedTable_entry *)row->data : NULL;
+        OK(entry != NULL, "created schedTable row for DST & monotonic tests");
+        if (entry) {
+            entry->schedType = SCHED_TYPE_PERIODIC;
+            entry->schedStorageType = ST_READONLY;
+            entry->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                           SCHEDULE_FLAG_VALID;
+            entry->schedInterval = 60;
+            entry->schedLastRunMono.tv_sec = 1000;
+            entry->schedLastRunMono.tv_usec = 0;
+            entry->has_last_run_mono = 1;
+            /* Wall clock jumped backward 3600s, monotonic elapsed is 15s -> 45s left */
+            _sched_nextTime_at(entry, 5000, 1015);
+            OK(entry->schedCallbackID != 0 && entry->schedNextRun == 5045,
+               "sched_nextTime periodic uses monotonic clock despite wall jump");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+
+            /* Sub-second monotonic elapsed (< 1s across second boundary) must not round up */
+            {
+                struct timeval mono_tv;
+
+                entry->schedInterval = 2;
+                entry->schedLastRunMono.tv_sec = 1000;
+                entry->schedLastRunMono.tv_usec = 990000;
+                mono_tv.tv_sec = 1001;
+                mono_tv.tv_usec = 10000;
+                _sched_nextTime_at_tv(entry, 5000, &mono_tv);
+                OK(entry->schedCallbackID != 0 && entry->schedNextRun == 5002,
+                   "sched_nextTime keeps full interval across sub-second monotonic boundary");
+                snmp_alarm_unregister(entry->schedCallbackID);
+                entry->schedCallbackID = 0;
+            }
+
+        }
+        if (row)
+            schedTable_removeEntry(row);
+
+        if (saved_tz) {
+            setenv("TZ", saved_tz, 1);
+            free(saved_tz);
+        } else {
+            unsetenv("TZ");
+        }
+        tzset();
     }
 
     shutdown_schedTable();

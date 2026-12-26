@@ -66,6 +66,8 @@ struct schedTable_entry {
      */
     time_t          schedLastRun;
     time_t          schedNextRun;
+    struct timeval  schedLastRunMono;
+    int             has_last_run_mono;
     unsigned int    schedCallbackID;
     netsnmp_session *session;
     long            flags;
@@ -85,6 +87,10 @@ netsnmp_tdata_row *
 void  schedTable_removeEntry(netsnmp_tdata_row *row);
 void  sched_callback(        unsigned int reg, void *magic );
 void  sched_nextTime(        struct schedTable_entry *entry );
+void  _sched_nextTime_at(    struct schedTable_entry *entry,
+                             time_t wall_now, time_t mono_now );
+void  _sched_nextTime_at_tv( struct schedTable_entry *entry,
+                             time_t wall_now, const struct timeval *mono_now );
 void  sched_nextRowTime(     netsnmp_tdata_row *row );
 
 #endif                          /* SCHEDCORE_H */

@@ -7,6 +7,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <limits.h>
 #include "disman/schedule/schedCore.h"
 #include "utilities/iquery.h"
 
@@ -52,6 +53,14 @@ init_schedule_container(void)
     }
 }
 
+static uint64_t
+_sched_time_diff_u64(time_t a, time_t b)
+{
+    if ((a >= 0) == (b >= 0))
+        return (uint64_t)(a - b);
+    /* a >= 0 > b: avoid signed subtraction overflow and -INT64_MIN. */
+    return (uint64_t)a + (uint64_t)(-(b + 1)) + 1ULL;
+}
 /** Initializes the schedCore module */
 void
 init_schedCore(void)
@@ -94,6 +103,8 @@ sched_callback( unsigned int reg, void *magic )
         (entry->schedStorageType != ST_READONLY && !entry->session))
         return;
 
+    netsnmp_get_monotonic_clock(&entry->schedLastRunMono);
+    entry->has_last_run_mono = 1;
     entry->in_use++;
     entry->schedLastRun = time(NULL);
     entry->schedTriggers++;
@@ -289,16 +300,54 @@ _bit_next_day(const u_char *day_pattern, const u_char *weekday_pattern,
 
 
 /*
+ * Return a safe non-overflowing signed integer representation for a wall-clock
+ * display timestamp offset by `delay` seconds from `now`.
+ */
+static time_t
+_sched_add_display_delay(time_t now, unsigned int delay)
+{
+    uint64_t max_t;
+
+    if (sizeof(time_t) >= 8)
+        max_t = (uint64_t)INT64_MAX;
+    else
+        max_t = (uint64_t)0x7fffffffU;
+
+    if ((uint64_t)delay > max_t || now > (time_t)(max_t - delay))
+        return (time_t)max_t;
+    return now + (time_t)delay;
+}
+
+static unsigned int
+_sched_clamp_alarm_delay(unsigned int delay, time_t mono_now)
+{
+    uint64_t max_t = (sizeof(time_t) >= 8) ?
+        (uint64_t)INT64_MAX : (uint64_t)0x7fffffffU;
+    uint64_t room;
+
+    if (mono_now <= 0)
+        room = max_t - 1;
+    else if ((uint64_t)mono_now + 1 >= max_t)
+        room = 1;
+    else
+        room = max_t - (uint64_t)mono_now - 1;
+    if (room > UINT_MAX)
+        room = UINT_MAX;
+    if (delay > (unsigned int)room)
+        delay = (unsigned int)room;
+    return delay ? delay : 1U;
+}
+
+/*
  * determine the time for the next scheduled action of a given entry
  */
 void
-sched_nextTime( struct schedTable_entry *entry )
+_sched_nextTime_at_tv( struct schedTable_entry *entry,
+                       time_t now, const struct timeval *mono_now )
 {
-    time_t now;
     struct tm now_tm, next_tm;
     int rev_day, mon;
-
-    time( &now );
+    unsigned int delay = 0;
 
     if ( !entry || entry->deleted ) {
         DEBUGMSGTL(("disman:schedule:time", "missing entry\n"));
@@ -324,12 +373,47 @@ sched_nextTime( struct schedTable_entry *entry )
             DEBUGMSGTL(("disman:schedule:time", "periodic: no interval\n"));
             return;
         }
-        if ( entry->schedLastRun ) {
-             entry->schedNextRun = entry->schedLastRun +
-                                   entry->schedInterval;
+        if (entry->has_last_run_mono && mono_now != NULL) {
+            uint64_t elapsed = 0;
+            uint64_t rem;
+
+            if (mono_now->tv_sec > entry->schedLastRunMono.tv_sec ||
+                (mono_now->tv_sec == entry->schedLastRunMono.tv_sec &&
+                 mono_now->tv_usec >= entry->schedLastRunMono.tv_usec)) {
+                int64_t sec_diff = (int64_t)mono_now->tv_sec -
+                                   (int64_t)entry->schedLastRunMono.tv_sec;
+
+                if (mono_now->tv_usec < entry->schedLastRunMono.tv_usec)
+                    sec_diff--;
+                elapsed = (sec_diff > 0) ? (uint64_t)sec_diff : 0;
+            }
+            rem = ((uint64_t)entry->schedInterval > elapsed)
+                ? ((uint64_t)entry->schedInterval - elapsed) : 1ULL;
+
+            delay = (rem > UINT_MAX) ? UINT_MAX : (unsigned int)rem;
+            entry->schedNextRun = _sched_add_display_delay(now, delay);
+        } else if (entry->schedLastRun) {
+            uint64_t interval = (uint64_t)entry->schedInterval;
+            uint64_t rem;
+
+            if (now <= entry->schedLastRun) {
+                uint64_t diff = _sched_time_diff_u64(entry->schedLastRun, now);
+                rem = (diff >= UINT_MAX ||
+                       interval > (uint64_t)UINT_MAX - diff)
+                    ? UINT_MAX : interval + diff;
+            } else {
+                uint64_t elapsed = _sched_time_diff_u64(now, entry->schedLastRun);
+                rem = (interval > elapsed) ? (interval - elapsed) : 1ULL;
+            }
+            delay = (rem > UINT_MAX) ? UINT_MAX : (unsigned int)rem;
+            entry->schedNextRun = _sched_add_display_delay(now, delay);
         } else {
-             entry->schedNextRun = now + entry->schedInterval;
+            delay = (entry->schedInterval > UINT_MAX)
+                ? UINT_MAX : (unsigned int)entry->schedInterval;
+            entry->schedNextRun = _sched_add_display_delay(now, delay);
         }
+        if (delay == 0)
+            delay = 1;
         DEBUGMSGTL(("disman:schedule:time", "periodic: (%ld) %s",
                     (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
         break;
@@ -457,6 +541,12 @@ sched_nextTime( struct schedTable_entry *entry )
             DEBUGMSGTL(("disman:schedule:time", "calendar: invalid time\n"));
             return;
         }
+        if (entry->schedNextRun <= now)
+            delay = 1;
+        else if ((uint64_t)(entry->schedNextRun - now) > UINT_MAX)
+            delay = UINT_MAX;
+        else
+            delay = (unsigned int)(entry->schedNextRun - now);
         DEBUGMSGTL(("disman:schedule:time", "calendar: (%ld) %s",
                     (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
         break;
@@ -467,9 +557,32 @@ sched_nextTime( struct schedTable_entry *entry )
         return;
     }
     entry->schedCallbackID = snmp_alarm_register(
-                                entry->schedNextRun - now,
+                                _sched_clamp_alarm_delay(delay,
+                                    mono_now ? mono_now->tv_sec : 0),
                                 0, sched_callback, entry );
     return;
+}
+
+void
+_sched_nextTime_at( struct schedTable_entry *entry,
+                    time_t now, time_t mono_now )
+{
+    struct timeval mono_tv;
+
+    mono_tv.tv_sec = mono_now;
+    mono_tv.tv_usec = 0;
+    _sched_nextTime_at_tv(entry, now, &mono_tv);
+}
+
+void
+sched_nextTime( struct schedTable_entry *entry )
+{
+    struct timeval mono_tv;
+    time_t now;
+
+    time(&now);
+    netsnmp_get_monotonic_clock(&mono_tv);
+    _sched_nextTime_at_tv(entry, now, &mono_tv);
 }
 
 #ifndef NETSNMP_FEATURE_REMOVE_SCHED_NEXTROWTIME
