@@ -285,6 +285,7 @@ expValueTable_handler(netsnmp_mib_handler *handler,
                                            reqinfo->mode,
                                            tinfo->colnum);
             if (!value || !value->val.integer) {
+                snmp_free_varbind(value);
                 netsnmp_set_request_error(reqinfo, request,
                                          (reqinfo->mode == MODE_GET) ? 
                                                  SNMP_NOSUCHINSTANCE :
