@@ -62,6 +62,15 @@ test_main(void)
     OK(erow != NULL && orow != NULL &&
        expr_table_data != NULL && expObject_table_data != NULL,
        "DisMan Expression tables initialize cleanly");
+    {
+        const char *long_str =
+            "012345678901234567890123456789012345678901234567890123456789";
+
+        OK(expExpression_getEntry(long_str, long_str) == NULL &&
+           expExpression_getNextEntry(long_str, long_str) == NULL &&
+           expObject_getFirst(long_str, long_str) == NULL,
+           "oversized lookup keys free temporary varbind buffers cleanly");
+    }
 
     shutdown_expExpressionTable();
     shutdown_expExpressionTable();

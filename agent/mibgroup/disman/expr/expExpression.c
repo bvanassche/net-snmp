@@ -242,6 +242,7 @@ struct expExpression *
 expExpression_getNextEntry(const  char *owner, const char *name )
 {
     netsnmp_variable_list owner_var, name_var;
+    netsnmp_tdata_row *row;
 
     if (!expr_table_data || !owner || !name)
         return NULL;
@@ -254,15 +255,16 @@ expExpression_getNextEntry(const  char *owner, const char *name )
                           (const u_char*)name,  strlen(name));
     owner_var.next_variable = &name_var;
 
-    return (struct expExpression *)
-        netsnmp_tdata_row_entry(
-            netsnmp_tdata_row_next_byidx(expr_table_data, &owner_var));
+    row = netsnmp_tdata_row_next_byidx(expr_table_data, &owner_var);
+    snmp_reset_var_buffers(&owner_var);
+    return (struct expExpression *)netsnmp_tdata_row_entry(row);
 }
 
 struct expExpression *
 expExpression_getEntry(const char *owner, const char *name )
 {
     netsnmp_variable_list owner_var, name_var;
+    netsnmp_tdata_row *row;
 
     if (!expr_table_data || !owner || !name)
         return NULL;
@@ -275,9 +277,9 @@ expExpression_getEntry(const char *owner, const char *name )
                           (const u_char*)name,  strlen(name));
     owner_var.next_variable = &name_var;
 
-    return (struct expExpression *)
-        netsnmp_tdata_row_entry(
-            netsnmp_tdata_row_get_byidx(expr_table_data, &owner_var));
+    row = netsnmp_tdata_row_get_byidx(expr_table_data, &owner_var);
+    snmp_reset_var_buffers(&owner_var);
+    return (struct expExpression *)netsnmp_tdata_row_entry(row);
 }
 
 
@@ -436,6 +438,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
         owner_var.next_variable = &name_var;
         name_var.next_variable = &idx_var;
         row = netsnmp_tdata_row_next_byidx(expObject_table_data, &owner_var);
+        snmp_reset_var_buffers(&owner_var);
         if (row && row->data) {
             struct expObject *next_obj = (struct expObject *)row->data;
             if (strcmp(next_obj->expOwner, entry->expOwner) != 0 ||

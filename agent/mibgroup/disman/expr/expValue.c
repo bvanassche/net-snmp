@@ -1003,6 +1003,7 @@ expValue_evaluateExpression( struct expExpression *exp,
     exprRaw[EXP_STR3_LEN] = '\0';
 
     var = _expValue_evalExpr( &owner_var, exprRaw, &cp, suffix, suffix_len );
+    snmp_reset_var_buffers(&owner_var);
     /*
      * Check for any problems, and record the appropriate error
      */

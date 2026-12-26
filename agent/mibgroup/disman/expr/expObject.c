@@ -212,6 +212,7 @@ expObject_getFirst( const char *expOwner, const char *expName )
                        (const u_char*)expName,  strlen(expName));
     owner_var.next_variable = &name_var;
     row = netsnmp_tdata_row_next_byidx( expObject_table_data, &owner_var );
+    snmp_reset_var_buffers(&owner_var);
 
     /*
      * ... and check that it does!
