@@ -50,7 +50,7 @@ init_mteTriggerBooleanTable(void)
                                             mteTriggerBooleanTable_handler,
                                             mteTBoolTable_oid,
                                             mteTBoolTable_oid_len,
-                                            HANDLER_CAN_RWRITE);
+                                            HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);

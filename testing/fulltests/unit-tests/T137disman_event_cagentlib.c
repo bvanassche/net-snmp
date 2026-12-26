@@ -1095,6 +1095,32 @@ test_main(void)
         }
     }
 
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+    {
+        static const oid tbool_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1, 2, 5 };
+        netsnmp_subtree *st;
+
+        init_mteTriggerBooleanTable();
+        st = netsnmp_subtree_find(tbool_oid, OID_LENGTH(tbool_oid),
+                                  NULL, "");
+        OK(trigger_table_data != NULL && st != NULL &&
+           st->reginfo != NULL &&
+           snmp_oid_compare(st->name_a, st->namelen, tbool_oid,
+                            OID_LENGTH(tbool_oid)) == 0 &&
+           st->reginfo->modes ==
+#ifdef NETSNMP_NO_WRITE_SUPPORT
+           HANDLER_CAN_RONLY
+#else
+           HANDLER_CAN_RWRITE
+#endif
+           ,
+           "mteTriggerBooleanTable registers expected read/write capability flags");
+        shutdown_mteTriggerBooleanTable();
+        OK(trigger_table_data == NULL,
+           "standalone mteTriggerBooleanTable shutdown frees shared trigger container");
+    }
+#endif /* USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE */
+
     netsnmp_query_set_default_session(NULL);
     if (cli)
         snmp_close(cli);
