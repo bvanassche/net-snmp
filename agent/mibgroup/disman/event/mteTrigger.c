@@ -322,6 +322,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     int  cmp = 0, n;
     long value;
     const char *reason;
+    int is_startup;
 
     memset(&sysUT_var, 0, sizeof(netsnmp_variable_list));
 
@@ -375,37 +376,59 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     }
 
     /*
+     * netsnmp_query_walk() leaves var->type == 0 when the subtree is empty.
+     * Release the placeholder so trailing old_results entries are marked
+     * disappeared rather than treating an empty walk as an existing value.
+     */
+    if ((entry->flags & MTE_TRIGGER_FLAG_VWILD) && var->type == 0 &&
+        !var->next_variable) {
+        snmp_free_varbind(var);
+        var = NULL;
+    }
+
+    /*
+     * Flatten exception/placeholder varbind types and count returned entries
+     * before merging disappeared entries from entry->old_results.
+     */
+    entry->count = 0;
+    for (vp1 = var; vp1; vp1 = vp1->next_variable) {
+        switch (vp1->type) {
+        case 0:
+        case SNMP_NOSUCHINSTANCE:
+        case SNMP_NOSUCHOBJECT:
+        case SNMP_ENDOFMIBVIEW:
+        case ASN_PRIV_RETRY:   /* Internal only ? */
+            vp1->type = ASN_NULL;
+            break;
+        }
+        entry->count++;
+    }
+
+    /*
      * ... canonicalise the results (to simplify later comparisons)...
      */
 
+    is_startup = (!entry->old_results &&
+                  !(entry->flags & MTE_TRIGGER_FLAG_SAMPLED));
     vp1 = var;                vp1_prev = NULL;
     vp2 = entry->old_results; vp2_prev = NULL;
     dv2 = (entry->flags & MTE_TRIGGER_FLAG_DWILD) ? entry->old_deltaDs : NULL;
     dv2_prev = NULL;
-    entry->count=0;
-    while (vp1) {
-           /*
-            * Flatten various missing values/exceptions into a single form
-            */ 
-	switch (vp1->type) {
-        case SNMP_NOSUCHINSTANCE:
-        case SNMP_NOSUCHOBJECT:
-        case ASN_PRIV_RETRY:   /* Internal only ? */
-            vp1->type = ASN_NULL;
-        }
-           /*
-            * Keep track of how many entries have been retrieved.
-            */ 
-           entry->count++;
-        
-           /*
-            * Ensure previous and current result match
-            *  (with corresponding entries in both lists)
-            * and set the flags indicating which triggers are armed
-            */ 
-        if (vp2) {
+    while (vp1 || vp2) {
+        /*
+         * Ensure previous and current results match
+         *  (with corresponding entries in both lists)
+         * and set the flags indicating which triggers are armed
+         */
+        if (vp1 && vp2)
             cmp = snmp_oid_compare(vp1->name, vp1->name_length,
                                    vp2->name, vp2->name_length);
+        else if (vp1)
+            cmp = -1;
+        else
+            cmp = 1;
+
+        if (vp2) {
             if ( cmp < 0 ) {
                 /*
                  * If a new value has appeared, insert a matching
@@ -416,8 +439,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                 if (!vtmp) {
                     _mteTrigger_failure(
                           "failed to create mteTrigger temp varbind");
-                    snmp_free_varbind(var);
-                    return;
+                    goto out;
                 }
                 dtmp = NULL;
                 if (dv2) {
@@ -426,8 +448,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         free(vtmp);
                         _mteTrigger_failure(
                             "failed to create mteTrigger temp varbind");
-                        snmp_free_varbind(var);
-                        return;
+                        goto out;
                     }
                     dtmp->type = ASN_NULL;
                     snmp_set_var_objid(dtmp, entry->mteDeltaDiscontID,
@@ -456,9 +477,11 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             }
             else if ( cmp == 0 ) {
                 /*
-                 * If it's a continuing entry, just copy across the armed flags
+                 * If it's a continuing entry, copy across the armed flags;
+                 * if the previous sample was ASN_NULL, re-arm all triggers.
                  */
-                vp1->index = vp2->index;
+                vp1->index = (vp2->type == ASN_NULL) ?
+                             MTE_ARMED_ALL : vp2->index;
                 vp1_prev   = vp1;
                 vp1        = vp1->next_variable;
                 vp2_prev   = vp2;
@@ -469,19 +492,16 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                 }
             } else {
                 /*
-                 * If a value has just disappeared, insert a
-                 * matching dummy entry into the current result list.
-                 *
-                 * XXX - check how this is best done.
-                 *
+                 * If a value has just disappeared (either in the middle of
+                 * var or past the end of var), insert a matching dummy entry
+                 * into the current result list.
                  */
                 if ( vp2->type != ASN_NULL ) {
                     vtmp = SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
                     if (!vtmp) {
                         _mteTrigger_failure(
                                  "failed to create mteTrigger temp varbind");
-                        snmp_free_varbind(var);
-                        return;
+                        goto out;
                     }
                     vtmp->type = ASN_NULL;
                     snmp_set_var_objid( vtmp, vp2->name, vp2->name_length );
@@ -528,26 +548,26 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
         } else {
             /*
              * No more old results to compare.
-             * Either all remaining values have only just been created ...
-             *   (and we need to create dummy 'old' entries for them)
+             * Either all remaining values have only just been created
+             * (including when poll 1 returned empty and SAMPLED is set),
+             * and we need to create dummy 'old' entries for them.
              */
-            if ( vp2_prev ) {
+            if ( vp2_prev || !is_startup ) {
                 vtmp = SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
                 if (!vtmp) {
                     _mteTrigger_failure(
                              "failed to create mteTrigger temp varbind");
-                    snmp_free_varbind(var);
-                    return;
+                    goto out;
                 }
                 dtmp = NULL;
-                if (dv2_prev) {
+                if (dv2_prev ||
+                    (!is_startup && (entry->flags & MTE_TRIGGER_FLAG_DWILD))) {
                     dtmp = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
                     if (!dtmp) {
                         free(vtmp);
                         _mteTrigger_failure(
                             "failed to create mteTrigger temp varbind");
-                        snmp_free_varbind(var);
-                        return;
+                        goto out;
                     }
                     dtmp->type = ASN_NULL;
                     snmp_set_var_objid(dtmp, entry->mteDeltaDiscontID,
@@ -555,12 +575,22 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                 }
                 vtmp->type = ASN_NULL;
                 snmp_set_var_objid( vtmp, vp1->name, vp1->name_length );
-                vtmp->next_variable     = vp2_prev->next_variable;
-                vp2_prev->next_variable = vtmp;
+                if (vp2_prev) {
+                    vtmp->next_variable     = vp2_prev->next_variable;
+                    vp2_prev->next_variable = vtmp;
+                } else {
+                    vtmp->next_variable = entry->old_results;
+                    entry->old_results  = vtmp;
+                }
                 vp2_prev                = vtmp;
                 if (dtmp) {
-                    dtmp->next_variable     = dv2_prev->next_variable;
-                    dv2_prev->next_variable = dtmp;
+                    if (dv2_prev) {
+                        dtmp->next_variable     = dv2_prev->next_variable;
+                        dv2_prev->next_variable = dtmp;
+                    } else {
+                        dtmp->next_variable = entry->old_deltaDs;
+                        entry->old_deltaDs  = dtmp;
+                    }
                     dv2_prev                = dtmp;
                 }
             }
@@ -569,9 +599,9 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              *   (and there were no old results at all)
              *
              * In either case, mark the current entry as armed and new.
-             * Note that we no longer need to maintain 'vp1_prev'
              */
             vp1->index = MTE_ARMED_ALL;	/* XXX - plus a new flag */
+            vp1_prev   = vp1;
             vp1        = vp1->next_variable;
         }
     }
@@ -591,7 +621,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
          * this must be the first time through, so consider
          * the mteTriggerExistenceStartup tests.
          */
-        if ( !entry->old_results ) {
+        if ( is_startup ) {
             /*
              * With the 'present(0)' test, the trigger should fire
              *   for each value in the varbind list returned
@@ -599,6 +629,8 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              */
             if (entry->mteTExTest & entry->mteTExStartup & MTE_EXIST_PRESENT) {
                 for (vp1 = var; vp1; vp1=vp1->next_variable) {
+                    if (vp1->type == ASN_NULL)
+                        continue;
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing initial existence test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
@@ -609,8 +641,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                     entry->mteTriggerXObjects = entry->mteTExObjects;
                     entry->mteTriggerFired    = vp1;
                     n = entry->mteTriggerValueID_len;
-                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent, 
-                                  entry, vp1->name+n, vp1->name_length-n);
+                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent,
+                                  entry,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name + n : NULL,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name_length - n : 0);
                     if (entry->deleted)
                         goto out;
                 }
@@ -622,7 +658,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              */
             if (entry->mteTExTest & entry->mteTExStartup & MTE_EXIST_ABSENT) {
                 if (!(entry->flags & MTE_TRIGGER_FLAG_VWILD) &&
-                    var->type == ASN_NULL ) {
+                    var && var->type == ASN_NULL ) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing initial existence test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
@@ -640,8 +676,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                      */
                     entry->mteTriggerFired    = var;
                     n = entry->mteTriggerValueID_len;
-                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent, 
-                                  entry, var->name+n, var->name_length-n);
+                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent,
+                                  entry,
+                                  var->name_length >= (size_t)n ?
+                                      var->name + n : NULL,
+                                  var->name_length >= (size_t)n ?
+                                      var->name_length - n : 0);
                     if (entry->deleted)
                         goto out;
                 }
@@ -654,7 +694,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              */
         else {
             for (vp1 = var, vp2 = entry->old_results;
-                 vp1;
+                 vp1 && vp2;
                  vp1=vp1->next_variable, vp2=vp2->next_variable) {
 
                 /* Use this field to indicate that the trigger should fire */
@@ -685,9 +725,13 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                     reason = "(absent)";
 
                 } else if ((entry->mteTExTest & MTE_EXIST_CHANGED) &&
-                    ((vp1->val_len != vp2->val_len) || 
-                     (memcmp( vp1->val.string, vp2->val.string,
-                              vp1->val_len) != 0 ))) {
+                    (vp1->type != ASN_NULL) &&
+                    (vp2->type != ASN_NULL) &&
+                    ((vp1->type != vp2->type) ||
+                     (vp1->val_len != vp2->val_len) ||
+                     (vp1->val_len > 0 && vp1->val.string && vp2->val.string &&
+                      memcmp(vp1->val.string, vp2->val.string,
+                             vp1->val_len) != 0))) {
                     /*
                      * This comparison detects changes in *any* type
                      *  of value, numeric or string (or even OID).
@@ -713,8 +757,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                     entry->mteTriggerXOwner   = entry->mteTExObjOwner;
                     entry->mteTriggerXObjects = entry->mteTExObjects;
                     n = entry->mteTriggerValueID_len;
-                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent, 
-                                  entry, vp1->name+n, vp1->name_length-n);
+                    mteEvent_fire(entry->mteTExEvOwner, entry->mteTExEvent,
+                                  entry,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name + n : NULL,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name_length - n : 0);
                     if (entry->deleted)
                         goto out;
                 }
@@ -741,44 +789,47 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
         /*
          * Although Existence tests can work with any syntax values,
          * Boolean and Threshold tests are integer-only.  Ensure that
-         * the returned value(s) are appropriate.
-         *
-         * Note that we only need to check the first value, since all
-         *  instances of a given object should have the same syntax.
+         * the returned value(s) are appropriate, ignoring ASN_NULL
+         * placeholders for missing/disappeared instances.
          */
-        switch (var->type) {
-        case ASN_INTEGER:
-        case ASN_COUNTER:
-        case ASN_GAUGE:
-        case ASN_TIMETICKS:
-        case ASN_UINTEGER:
-        case ASN_COUNTER64:
+        for (vp1 = var; vp1 && vp1->type == ASN_NULL; vp1 = vp1->next_variable)
+            ;
+        if (vp1) {
+            switch (vp1->type) {
+            case ASN_INTEGER:
+            case ASN_COUNTER:
+            case ASN_GAUGE:
+            case ASN_TIMETICKS:
+            case ASN_UINTEGER:
+            case ASN_COUNTER64:
 #ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
-        case ASN_OPAQUE_COUNTER64:
-        case ASN_OPAQUE_U64:
-        case ASN_OPAQUE_I64:
+            case ASN_OPAQUE_COUNTER64:
+            case ASN_OPAQUE_U64:
+            case ASN_OPAQUE_I64:
 #endif
-            /* OK */
-            break;
-        default:
-            /*
-             * Other syntax values can't be used for Boolean/Theshold
-             * tests. Report this as an error, and then rotate the
-             * results ready for the next run, (which will presumably
-             * also detect this as an error once again!)
-             */
-            DEBUGMSGTL(( "disman:event:trigger:fire",
-                         "Returned non-integer result(s): "));
-            DEBUGMSGOID(("disman:event:trigger:fire",
-                         var->name, var->name_length));
-            DEBUGMSG((   "disman:event:trigger:fire",
-                         " (boolean/threshold) %d\n", var->type));
-            snmp_free_varbind( entry->old_results );
-            entry->old_results = var;
-            var = NULL;
-            snmp_free_varbind(entry->old_deltaDs);
-            entry->old_deltaDs = NULL;
-            goto out;
+                /* OK */
+                break;
+            default:
+                /*
+                 * Other syntax values can't be used for Boolean/Theshold
+                 * tests. Report this as an error, and then rotate the
+                 * results ready for the next run, (which will presumably
+                 * also detect this as an error once again!)
+                 */
+                DEBUGMSGTL(( "disman:event:trigger:fire",
+                             "Returned non-integer result(s): "));
+                DEBUGMSGOID(("disman:event:trigger:fire",
+                             vp1->name, vp1->name_length));
+                DEBUGMSG((   "disman:event:trigger:fire",
+                             " (boolean/threshold) %d\n", vp1->type));
+                snmp_free_varbind( entry->old_results );
+                entry->old_results = var;
+                var = NULL;
+                snmp_free_varbind(entry->old_deltaDs);
+                entry->old_deltaDs = NULL;
+                entry->flags |= MTE_TRIGGER_FLAG_SAMPLED;
+                goto out;
+            }
         }
 
 
@@ -839,12 +890,13 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              * Save the results (and discontinuity markers),
              *   ready for the next run.
              */
-            if ( !entry->old_results ) {
+            if ( is_startup ) {
                 entry->old_results =  var;
                 entry->old_deltaDs = dvar;
                 var = NULL;
                 dvar = NULL;
                 entry->sysUpTime   = *sysUT_var.val.integer;
+                entry->flags      |= MTE_TRIGGER_FLAG_SAMPLED;
                 goto out;
             }
             /*
@@ -1019,14 +1071,14 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                  *   Otherwise initially true (but suppressed)
                  *   triggers will fire on the *second* probe.
                  */
-                if ( entry->old_results ||
+                if ( !is_startup ||
                     (entry->flags & MTE_TRIGGER_FLAG_BSTART)) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing boolean test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
                                  vp1->name, vp1->name_length));
                     DEBUGMSG((   "disman:event:trigger:fire", "%s\n",
-                                  (entry->old_results ? "" : " (startup)")));
+                                  (is_startup ? " (startup)" : "")));
                     entry->mteTriggerXOwner   = entry->mteTBoolObjOwner;
                     entry->mteTriggerXObjects = entry->mteTBoolObjects;
                     /*
@@ -1143,14 +1195,14 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                  *   triggers will fire on the *second* probe.
                  * Similarly for falling thresholds (see below).
                  */
-                if ( entry->old_results ||
+                if ( !is_startup ||
                     (entry->mteTThStartup & MTE_THRESH_START_RISE)) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing rising threshold test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
                                  vp1->name, vp1->name_length));
                     DEBUGMSG((   "disman:event:trigger:fire", "%s\n",
-                                 (entry->old_results ? "" : " (startup)")));
+                                 (is_startup ? " (startup)" : "")));
                     /*
                      * If no riseEvent is configured, we need still to
                      *  set the armed flags appropriately, but there's
@@ -1176,14 +1228,14 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                 cmp &= ~MTE_ARMED_TH_FALL;
                 cmp |=  MTE_ARMED_TH_RISE;
                 /* Clear the trigger armed flag (see above) */
-                if ( entry->old_results ||
+                if ( !is_startup ||
                     (entry->mteTThStartup & MTE_THRESH_START_FALL)) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing falling threshold test: "));
                     DEBUGMSGOID(("disman:event:trigger:fire",
                                  vp1->name, vp1->name_length));
                     DEBUGMSG((   "disman:event:trigger:fire", "%s\n",
-                                 (entry->old_results ? "" : " (startup)")));
+                                 (is_startup ? " (startup)" : "")));
                     /*
                      * Similarly, if no fallEvent is configured,
                      *  there's no point in trying to fire it either.
@@ -1309,6 +1361,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     snmp_free_varbind( entry->old_results );
     entry->old_results = var;
     var = NULL;
+    entry->flags |= MTE_TRIGGER_FLAG_SAMPLED;
     if ( entry->flags & MTE_TRIGGER_FLAG_DELTA ) {
         snmp_free_varbind( entry->old_deltaDs );
         entry->old_deltaDs = dvar;
@@ -1375,6 +1428,7 @@ mteTrigger_disable( struct mteTrigger *entry )
 {
     if (!entry)
         return;
+    entry->flags &= ~MTE_TRIGGER_FLAG_SAMPLED;
 
     if (entry->oneshot_reg) {
         snmp_alarm_unregister(entry->oneshot_reg);

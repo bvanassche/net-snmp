@@ -30,19 +30,103 @@ return 0;
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteTriggerConf.h"
 #include "disman/event/mteEvent.h"
+
+#ifdef EIGHTBIT_SUBIDS
+#define T137_ENT_SUBID 200
+#else
+#define T137_ENT_SUBID 8072
+#endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
 #include "disman/event/mteEventConf.h"
 #endif
+
+static int _t137_phase = 0;
+static int _t137_set_calls = 0;
+
+void mteTrigger_run(unsigned int reg, void *clientarg);
 
 static int
 _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
               void *magic)
 {
-    (void)op;
-    (void)sess;
+    static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
+    netsnmp_pdu *resp;
+    long val = 10;
+
     (void)reqid;
-    (void)pdu;
     (void)magic;
+    if (op != NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE || !pdu)
+        return 1;
+
+    resp = snmp_clone_pdu(pdu);
+    if (!resp)
+        return 1;
+    snmp_free_varbind(resp->variables);
+    resp->variables = NULL;
+    resp->command = SNMP_MSG_RESPONSE;
+    resp->errstat = SNMP_ERR_NOERROR;
+    resp->errindex = 0;
+
+    if (pdu->variables) {
+        oid *req_oid = pdu->variables->name;
+        size_t req_len = pdu->variables->name_length;
+
+        if (pdu->command == SNMP_MSG_SET) {
+            _t137_set_calls++;
+            val = 1;
+            snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                  &val, sizeof(val));
+        } else if (pdu->command == SNMP_MSG_GETNEXT) {
+            if (req_len == OID_LENGTH(base_oid) &&
+                snmp_oid_compare(req_oid, req_len, base_oid,
+                                 OID_LENGTH(base_oid)) == 0) {
+                if (_t137_phase == 0 || _t137_phase == 1 || _t137_phase == 3) {
+                    oid next_oid[MAX_OID_LEN];
+
+                    memcpy(next_oid, base_oid, sizeof(base_oid));
+                    if (_t137_phase == 3) {
+                        next_oid[OID_LENGTH(base_oid)] = 2;
+                        val = 42;
+                    } else {
+                        next_oid[OID_LENGTH(base_oid)] = 1;
+                        val = 10;
+                    }
+                    snmp_pdu_add_variable(resp, next_oid,
+                                          OID_LENGTH(base_oid) + 1,
+                                          ASN_INTEGER, &val, sizeof(val));
+                } else {
+                    snmp_pdu_add_variable(resp, req_oid, req_len,
+                                          SNMP_ENDOFMIBVIEW, NULL, 0);
+                }
+            } else if (req_len == OID_LENGTH(base_oid) + 1 &&
+                       snmp_oidtree_compare(base_oid, OID_LENGTH(base_oid),
+                                            req_oid, req_len) == 0 &&
+                       req_oid[OID_LENGTH(base_oid)] == 1) {
+                if (_t137_phase == 0 || _t137_phase == 3) {
+                    oid next_oid[MAX_OID_LEN];
+
+                    memcpy(next_oid, base_oid, sizeof(base_oid));
+                    next_oid[OID_LENGTH(base_oid)] = 2;
+                    val = (_t137_phase == 3) ? 42 : 20;
+                    snmp_pdu_add_variable(resp, next_oid,
+                                          OID_LENGTH(base_oid) + 1,
+                                          ASN_INTEGER, &val, sizeof(val));
+                } else {
+                    snmp_pdu_add_variable(resp, req_oid, req_len,
+                                          SNMP_ENDOFMIBVIEW, NULL, 0);
+                }
+            } else {
+                snmp_pdu_add_variable(resp, req_oid, req_len,
+                                      SNMP_ENDOFMIBVIEW, NULL, 0);
+            }
+        } else {
+            val = 100;
+            snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
+                                  &val, sizeof(val));
+        }
+    }
+    if (!snmp_send(sess, resp))
+        snmp_free_pdu(resp);
     return 1;
 }
 
@@ -63,6 +147,26 @@ test_main(void)
 
     srv = netsnmp_callback_open(0, _t137_cb_noop, NULL, NULL);
     cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) : NULL;
+    if (cli) {
+        cli->timeout = 50000;
+        cli->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+        cli->version = SNMP_VERSION_2c;
+        free(cli->community);
+        cli->community = (u_char *)strdup("public");
+        cli->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV1)
+        cli->version = SNMP_VERSION_1;
+        free(cli->community);
+        cli->community = (u_char *)strdup("public");
+        cli->community_len = 6;
+#else
+        cli->version = SNMP_VERSION_3;
+        cli->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+        cli->securityName = strdup("t137");
+        cli->securityNameLen = cli->securityName ? strlen(cli->securityName) : 0;
+#endif
+    }
     OK(srv != NULL && cli != NULL, "created dummy default query session");
     netsnmp_query_set_default_session(cli);
 
@@ -280,6 +384,137 @@ test_main(void)
            "mteObjects_createEntry rejects duplicates and NUL-terminates names");
         if (o1)
             mteObjects_removeEntry(o1);
+    }
+
+    /*
+     * 6. Empty wildcard walks, trailing disappeared instances, and ASN_NULL head.
+     */
+    {
+        static const oid wild_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
+        netsnmp_tdata_row *trow, *erow = NULL;
+        struct mteTrigger *trig;
+
+        trow = mteTrigger_createEntry("o137", "wild_tail", 1);
+        OK(trow != NULL && trow->data != NULL,
+           "created trigger row for empty-walk and disappeared-tail test");
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        erow = mteEvent_createEntry("o137", "absent_ev", 1);
+        if (erow && erow->data) {
+            struct mteEvent *ev = (struct mteEvent *)erow->data;
+            static const oid set_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 99, 0 };
+
+            ev->mteEventActions = MTE_EVENT_SET;
+            ev->mteSetOID_len = OID_LENGTH(set_oid);
+            memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+            ev->mteSetValue = 1;
+            ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                         MTE_EVENT_FLAG_VALID;
+        }
+#endif
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_EXISTENCE | MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(wild_oid);
+            memcpy(trig->mteTriggerValueID, wild_oid, sizeof(wild_oid));
+            trig->flags = MTE_TRIGGER_FLAG_VWILD | MTE_TRIGGER_FLAG_FIXED |
+                          MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                          MTE_TRIGGER_FLAG_VALID;
+            trig->mteTExTest = MTE_EXIST_ABSENT;
+            trig->mteTExStartup = 0;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 42;
+            trig->mteTriggerFrequency = 1;
+            if (erow) {
+                strlcpy(trig->mteTExEvOwner, "o137",
+                        sizeof(trig->mteTExEvOwner));
+                strlcpy(trig->mteTExEvent, "absent_ev",
+                        sizeof(trig->mteTExEvent));
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "absent_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+
+            /* Phase 0: .1 and .2 exist */
+            _t137_phase = 0;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(trig->count == 2 && _t137_set_calls == 0,
+               "wildcard walk counts 2 existing instances");
+
+            /* Phase 1: trailing .2 disappears -> must fire MTE_EXIST_ABSENT */
+            _t137_phase = 1;
+            mteTrigger_run(0, trig);
+            OK(trig->count == 1 &&
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+               _t137_set_calls == 1 &&
+#endif
+               trig->old_results != NULL &&
+               trig->old_results->next_variable != NULL &&
+               trig->old_results->next_variable->type == ASN_NULL,
+               "trailing disappeared wildcard instance triggers absent event");
+
+            /* Phase 3 (skip 2 so .1 disappears -> ASN_NULL head while .2==42) */
+            _t137_phase = 3;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(trig->count == 1
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+               && _t137_set_calls == 2 /* .1 absent + .2 boolean==42 */
+#endif
+               , "boolean trigger still evaluates .2 when head .1 became ASN_NULL");
+
+            /* Phase 2: walk returns empty -> count==0 and remaining .2 fires absent */
+            _t137_phase = 2;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(trig->count == 0
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+               && _t137_set_calls == 1
+#endif
+               , "empty wildcard walk sets count=0 and triggers absent for trailing row");
+
+            /* Phase 2 again: stale ASN_NULL entries drain to NULL */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(trig->count == 0 && trig->old_results == NULL &&
+               _t137_set_calls == 0,
+               "repeated empty wildcard walk drains stale ASN_NULL old_results");
+            /*
+             * Poll 1 empty wildcard walk marks SAMPLED so Poll 2 fires
+             * non-startup Existence(PRESENT) & Boolean even with startup=0.
+             */
+            mteTrigger_disable(trig);
+            trig->flags = MTE_TRIGGER_FLAG_VWILD | MTE_TRIGGER_FLAG_FIXED |
+                          MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                          MTE_TRIGGER_FLAG_VALID;
+            trig->mteTExTest = MTE_EXIST_PRESENT;
+            trig->mteTExStartup = 0;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 42;
+            _t137_phase = 2; /* empty */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(trig->old_results == NULL &&
+               (trig->flags & MTE_TRIGGER_FLAG_SAMPLED) &&
+               _t137_set_calls == 0,
+               "empty Poll 1 sets SAMPLED with old_results == NULL");
+            _t137_phase = 3; /* .2 = 42 appears */
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 2,
+               "Poll 2 after empty Poll 1 treats appeared instance as non-startup");
+#else
+            OK(1, "non-startup Poll 2 check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_disable(trig);
+            OK(!(trig->flags & MTE_TRIGGER_FLAG_SAMPLED),
+               "mteTrigger_disable clears MTE_TRIGGER_FLAG_SAMPLED");
+        }
+        if (erow)
+            mteEvent_removeEntry(erow);
+        if (trow)
+            mteTrigger_removeEntry(trow);
     }
 
     netsnmp_query_set_default_session(NULL);
