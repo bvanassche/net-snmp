@@ -8,6 +8,8 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include "disman/schedule/schedCore.h"
 #include "disman/schedule/schedConf.h"
 #include "utilities/iquery.h"
@@ -177,67 +179,95 @@ parse_sched_periodic( const char *token, char *line )
  *     of bits. Note that minute, hour and weekday crontab fields are
  *     0-based, while day and month more naturally start from 1.
  */
-void
-_sched_convert_bits( char *cron_spec, char *bit_buf,
-                     int  bit_buf_len, int max_val, int startAt1 ) {
-    char *cp = cron_spec;
-    u_char b[] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
-    int val, major, minor;
-    int overshoot;
+static int
+_sched_convert_bits(const char *cron_spec, char *bit_buf,
+                    int bit_buf_len, int max_val, int startAt1, int allow_rev)
+{
+    const char *cp = cron_spec;
+    u_char      b[] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
+    int         val, bit, major, minor;
+    int         overshoot;
 
-    if (!cron_spec || !bit_buf)
-        return;
+    if (!cron_spec || !bit_buf || bit_buf_len <= 0)
+        return -1;
  
     /*
-     * Wildcard field - set all bits
+     * Wildcard field - set forward bits [0 .. max_val - 1].
      */
-    if ( *cp == '*' ) {
-        memset( bit_buf, 0xff, bit_buf_len );
+    if (*cp == '*') {
+        int fwd_bytes = (max_val + 7) / 8;
+
+        if (cp[1] != '\0' || fwd_bytes <= 0 || fwd_bytes > bit_buf_len) {
+            config_perror("Bad wildcard spec");
+            return -1;
+        }
+        memset(bit_buf, 0, bit_buf_len);
+        memset(bit_buf, 0xff, fwd_bytes);
 
         /*
          * An "all-bits" specification may not be an exact multiple of 8.
          * Work out how far we've overshot things, and tidy up the excess.
          */
-        overshoot = 8*bit_buf_len-max_val;
-        while ( overshoot > 0 ) {
-            bit_buf[ bit_buf_len-1 ] ^= b[8-overshoot];
+        overshoot = 8 * fwd_bytes - max_val;
+        while (overshoot > 0) {
+            bit_buf[fwd_bytes - 1] ^= b[8 - overshoot];
             overshoot--;
         }
-        return;
+        return 0;
     }
 
     /*
      * Otherwise, clear the bit string buffer,
      * and start calculating which bits to set
      */
-    memset( bit_buf, 0, bit_buf_len );
+    memset(bit_buf, 0, bit_buf_len);
 
     while (1) {
-        if ( sscanf( cp, "%d", &val) != 1 ) {
-            config_perror("Bad number format");
-            return;
-        }
-        /* Handle negative day specification */
-        if ( val < 0 ) {
-            val = max_val - val; 
-        }
-        if ( startAt1 )
-            val--;
-        if ( val < 0  || val >= max_val ) {
-            config_perror("Bad time spec");
-            return;
-        }
-        major = val/8;
-        minor = val%8;
-        bit_buf[ major ] |= b[minor];
+        char *endp;
+        long parsed;
 
-        /* XXX - ideally we should handle "X-Y" syntax as well */
-        while (*cp && *cp!=',')
-            cp++;
-        if (!*cp)
+        if (*cp == '\0' || isspace((unsigned char)*cp)) {
+            config_perror("Bad number format");
+            return -1;
+        }
+        errno = 0;
+        parsed = strtol(cp, &endp, 10);
+        if (endp == cp || errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX) {
+            config_perror("Bad number format");
+            return -1;
+        }
+        if (*endp != '\0' && *endp != ',') {
+            config_perror("Bad number format");
+            return -1;
+        }
+        val = (int)parsed;
+        if (val < 0) {
+            /* Negative day specs (-1..-31) map to reverse bits 31..61. */
+            if (!allow_rev || val < -max_val) {
+                config_perror("Bad negative time spec");
+                return -1;
+            }
+            bit = 30 - val;
+        } else {
+            bit = startAt1 ? val - 1 : val;
+            if (bit < 0 || bit >= max_val) {
+                config_perror("Bad time spec");
+                return -1;
+            }
+        }
+        major = bit / 8;
+        minor = bit % 8;
+        if (major < 0 || major >= bit_buf_len) {
+            config_perror("Bad time spec");
+            return -1;
+        }
+        bit_buf[major] |= b[minor];
+
+        if (*endp == '\0')
             break;
-        cp++;
+        cp = endp + 1;
     }
+    return 0;
 }
 
 void
@@ -257,10 +287,9 @@ parse_sched_timed( const char *token, char *line )
     oid    variable[ MAX_OID_LEN], *var_ptr = variable;
     size_t var_len = MAX_OID_LEN;
     
-    schedEntries++;
-    snprintf(buf, sizeof(buf), "_conf%03d", schedEntries);
-
     DEBUGMSGTL(( "sched", "config: %s %s\n", token, line));
+    minConf[0] = hourConf[0] = dateConf[0] = monConf[0] = dayConf[0] = '\0';
+
     /*
      *  Parse the configure directive line
      */
@@ -274,7 +303,8 @@ parse_sched_timed( const char *token, char *line )
     line = read_config_read_data(ASN_OCTET_STR, line, &cp,   &mon_len);
     cp       = dayConf;
     line = read_config_read_data(ASN_OCTET_STR, line, &cp,   &day_len);
-    if (!line) {
+    if (!line || min_len == 0 || hour_len == 0 || date_len == 0 ||
+        mon_len == 0 || day_len == 0) {
         config_perror("invalid schedule time specification");
         return;
     }
@@ -294,18 +324,27 @@ parse_sched_timed( const char *token, char *line )
         while (line && isspace((unsigned char)(*line))) {
             line++;
         }
+        if (!line || !*line) {
+            config_perror("missing value after '='");
+            return;
+        }
     }
     line = read_config_read_data_long(line, &value);
 
     /*
      * Convert from cron-style specifications into bits
      */
-    _sched_convert_bits( minConf,  minVal,  8, 60, 0 );
-    _sched_convert_bits( hourConf, hourVal, 3, 24, 0 );
-    memset(dateVal+4, 0, 4); /* Clear the reverse day bits */
-    _sched_convert_bits( dateConf, dateVal, 4, 31, 1 );
-    _sched_convert_bits( monConf,  monVal,  2, 12, 1 );
-    _sched_convert_bits( dayConf, &dayVal,  1,  8, 0 );
+    memset(minVal, 0, sizeof(minVal));
+    memset(hourVal, 0, sizeof(hourVal));
+    memset(dateVal, 0, sizeof(dateVal));
+    memset(monVal, 0, sizeof(monVal));
+    dayVal = 0;
+    if (_sched_convert_bits(minConf, minVal, sizeof(minVal), 60, 0, 0) < 0 ||
+        _sched_convert_bits(hourConf, hourVal, sizeof(hourVal), 24, 0, 0) < 0 ||
+        _sched_convert_bits(dateConf, dateVal, sizeof(dateVal), 31, 1, 1) < 0 ||
+        _sched_convert_bits(monConf, monVal, sizeof(monVal), 12, 1, 0) < 0 ||
+        _sched_convert_bits(dayConf, &dayVal, 1, 8, 0, 0) < 0)
+        return;
     if ( dayVal & 0x01 ) {  /* sunday(7) = sunday(0) */
          dayVal |= 0x80;
          dayVal &= 0xfe;
@@ -314,11 +353,13 @@ parse_sched_timed( const char *token, char *line )
     /*
      * Create an entry in the schedTable
      */
+    snprintf(buf, sizeof(buf), "_conf%03d", schedEntries + 1);
     row   = schedTable_createEntry("snmpd.conf", buf);
     if (!row || !row->data) {
         config_perror("create schedule entry failure");
         return;
     }
+    schedEntries++;
     entry = (struct schedTable_entry *)row->data;
 
     entry->schedWeekDay[0] = dayVal;

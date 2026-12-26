@@ -512,6 +512,60 @@ init_schedTable();
             schedTable_removeEntry(crow);
     }
 
+    /* 6. parse_sched_timed negative reverse days, ranges, and invalid specs. */
+    {
+        char cron_bad[] = "bad * * * * .1.3.6.1.2.1.1.4.0 = 1";
+        char cron_range[] = "1-5 * * * * .1.3.6.1.2.1.1.4.0 = 1";
+        char cron_neg_oob[] = "* * -32 * * .1.3.6.1.2.1.1.4.0 = 1";
+        char cron_rev[] = "15 10 -1,-2 * * .1.3.6.1.2.1.1.4.0 = 1";
+        char cron_star[] = "* * * * * .1.3.6.1.2.1.1.4.0 = 1";
+        netsnmp_tdata_row *crow;
+        struct schedTable_entry *re;
+
+        parse_sched_timed("cron", cron_bad);
+        parse_sched_timed("cron", cron_range);
+        parse_sched_timed("cron", cron_neg_oob);
+        OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+           "parse_sched_timed rejects malformed, X-Y range, and out-of-range negative time specs");
+
+        parse_sched_timed("cron", cron_star);
+        crow = netsnmp_tdata_row_first(schedule_table);
+        re = (crow && crow->data) ? (struct schedTable_entry *)crow->data : NULL;
+        OK(re != NULL &&
+           (re->schedDay[3] & 0xfe) == 0xfe &&
+           (re->schedDay[3] & 0x01) == 0 &&
+           re->schedDay[4] == 0 && re->schedDay[5] == 0 &&
+           re->schedDay[6] == 0 && re->schedDay[7] == 0,
+           "parse_sched_timed wildcard * sets only forward day bits d1..d31");
+        if (crow)
+            schedTable_removeEntry(crow);
+
+        parse_sched_timed("cron", cron_rev);
+        crow = netsnmp_tdata_row_first(schedule_table);
+        re = (crow && crow->data) ? (struct schedTable_entry *)crow->data : NULL;
+        OK(re != NULL &&
+           (re->schedDay[3] & 0x01) == 0x01 &&
+           (re->schedDay[4] & 0x80) == 0x80 &&
+           re->schedCallbackID != 0,
+           "parse_sched_timed maps -1/-2 reverse days to bits r1/r2 and arms alarm");
+        if (crow)
+            schedTable_removeEntry(crow);
+    }
+
+    /* Oversized 0x... hex time spec in parse_sched_timed must be rejected */
+    {
+        char big_cron[1200];
+
+        memset(big_cron, '3', 1024);
+        big_cron[0] = '0';
+        big_cron[1] = 'x';
+        snprintf(big_cron + 1024, sizeof(big_cron) - 1024,
+                 " * * * * .1.3.6.1.2.1.1.4.0 = 1");
+        parse_sched_timed("cron", big_cron);
+        OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+           "parse_sched_timed rejects oversized 0x hex token leaving len == 0");
+    }
+
     /* Config reload (free_config) frees static rows and resets names. */
     {
         char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
