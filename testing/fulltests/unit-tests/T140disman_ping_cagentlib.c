@@ -758,6 +758,35 @@ test_main(void)
            "write_pingCtl* enforce RESERVE1 validation and reject >32-byte index");
 
         {
+            oid trailing_rs[] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 1, 'o', 1, 't', 99
+            };
+#ifndef EIGHTBIT_SUBIDS
+            oid trunc_rs[] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 1, 367, 1, 't'
+            };
+            oid trunc_at[] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 3, 1, 367, 1, 't'
+            };
+#endif
+
+            OK(write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw, ASN_INTEGER,
+                                      sizeof(v_cw), NULL, trailing_rs,
+                                      OID_LENGTH(trailing_rs)) ==
+               SNMP_ERR_INCONSISTENTNAME,
+               "write_pingCtlRowStatus rejects trailing index sub-identifiers");
+#ifndef EIGHTBIT_SUBIDS
+            OK(write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw, ASN_INTEGER,
+                                      sizeof(v_cw), NULL, trunc_rs,
+                                      OID_LENGTH(trunc_rs)) ==
+               SNMP_ERR_NOCREATION &&
+               write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_one,
+                                              ASN_INTEGER, sizeof(v_one),
+                                              NULL, trunc_at,
+                                              OID_LENGTH(trunc_at)) ==
+               SNMP_ERR_NOSUCHNAME,
+               "write_pingCtl* reject OID index sub-identifiers > 255");
+#endif
             {
                 oid noidx_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23 };
                 oid noidx_at[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 3 };

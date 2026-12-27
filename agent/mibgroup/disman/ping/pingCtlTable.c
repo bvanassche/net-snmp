@@ -3398,11 +3398,45 @@ _ping_parse_row_indexes(const oid *name, size_t name_len,
                         char **test_out, size_t *test_len_out)
 {
     size_t          pfx_len = OID_LENGTH(pingCtlTable_variables_oid) + 2;
+    size_t          pos;
+    oid             len1, len2, k;
     netsnmp_variable_list *vars = NULL, *vp;
     char           *owner = NULL, *tname = NULL;
 
     if (name_len < pfx_len || name_len > MAX_OID_LEN)
         return SNMP_ERR_NOCREATION;
+
+    pos = pfx_len;
+    if (pos >= name_len)
+        return SNMP_ERR_INCONSISTENTNAME;
+    len1 = name[pos++];
+    if (len1 > 32)
+        return SNMP_ERR_NOCREATION;
+    if (len1 > name_len - pos)
+        return SNMP_ERR_INCONSISTENTNAME;
+    for (k = 0; k < len1; k++, pos++) {
+        if (name[pos] == 0
+#ifndef EIGHTBIT_SUBIDS
+            || name[pos] > 255
+#endif
+            )
+            return SNMP_ERR_NOCREATION;
+    }
+    if (pos >= name_len)
+        return SNMP_ERR_INCONSISTENTNAME;
+    len2 = name[pos++];
+    if (len2 > 32)
+        return SNMP_ERR_NOCREATION;
+    if (len2 != name_len - pos)
+        return SNMP_ERR_INCONSISTENTNAME;
+    for (k = 0; k < len2; k++, pos++) {
+        if (name[pos] == 0
+#ifndef EIGHTBIT_SUBIDS
+            || name[pos] > 255
+#endif
+            )
+            return SNMP_ERR_NOCREATION;
+    }
 
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0) ||
         !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0)) {
