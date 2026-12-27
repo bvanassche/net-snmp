@@ -94,6 +94,10 @@ struct lookupTable_data *create_lookupTable_data(void);
 int             lookupCtlTable_add(struct lookupTable_data *thedata);
 int             lookupResultsTable_add(struct lookupTable_data *thedata);
 int             lookupResultsTable_del(struct lookupTable_data *thedata);
+struct lookupResultsTable_data *lookup_add_result(struct lookupTable_data *item,
+                                                  int index, int iatype,
+                                                  const void *data,
+                                                  size_t data_len);
 void            run_lookup(struct lookupTable_data *item);
 void            lookup_record_reverse_hostent(struct lookupTable_data *item,
                                               const struct hostent *lookup);

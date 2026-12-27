@@ -1401,6 +1401,50 @@ test_main(void)
         OK(0, "setup lookupResultsTable_add rollback ctl test");
     }
 
+    /* Duplicate index rejection and prefix-only rollback + 255-byte clamp */
+    {
+        struct lookupTable_data *dup_ctl =
+            _t139_make_ctl("o139", "dupres", 1, "127.0.0.1");
+
+        if (dup_ctl) {
+            struct lookupResultsTable_data *orig = NULL, *r1 = NULL, *r2 = NULL;
+            struct lookupResultsTable_data *clamped = NULL;
+            char longbuf[300];
+
+            memset(longbuf, 'a', sizeof(longbuf));
+            clamped = lookup_add_result(dup_ctl, 99, 1, longbuf, sizeof(longbuf));
+            OK(clamped != NULL && clamped->lookupResultsAddressLen == 255 &&
+               strlen(clamped->lookupResultsAddress) == 255,
+               "lookup_add_result clamps address length to 255 bytes");
+            dup_ctl->ResultsTable = NULL;
+            if (clamped) {
+                free(clamped->lookupCtlOwnerIndex);
+                free(clamped->lookupCtlOperationName);
+                free(clamped->lookupResultsAddress);
+                free(clamped);
+            }
+
+            orig = lookup_add_result(dup_ctl, 10, 1, "127.0.0.10", 10);
+            if (orig && lookupResultsTable_add(dup_ctl) == SNMPERR_SUCCESS) {
+                r1 = lookup_add_result(dup_ctl, 1, 1, "127.0.0.1", 9);
+                r2 = lookup_add_result(dup_ctl, 10, 1, "127.0.0.2", 9);
+                if (r1 && r2) {
+                    r1->next = r2;
+                    dup_ctl->ResultsTable = r1;
+                    OK(lookupResultsTable_add(dup_ctl) == SNMPERR_GENERR &&
+                       _t139_count_results("o139", "dupres") == 1,
+                       "lookupResultsTable_add rejects duplicate index and keeps pre-existing results");
+                } else {
+                    OK(0, "setup duplicate result nodes");
+                }
+            } else {
+                OK(0, "setup pre-existing result for duplicate rollback test");
+            }
+        } else {
+            OK(0, "setup duplicate rollback ctl test");
+        }
+    }
+
     shutdown_lookupResultsTable();
     shutdown_lookupCtlTable();
 

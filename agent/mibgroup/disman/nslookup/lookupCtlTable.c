@@ -21,10 +21,7 @@
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 
 netsnmp_feature_require(snmpd_unregister_config_handler);
-
-#ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(header_complex_find_entry);
-#endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 #ifdef HAVE_ARPA_INET_H
 #include <arpa/inet.h>
@@ -275,6 +272,8 @@ lookupResultsTable_add(struct lookupTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
     struct lookupResultsTable_data *p, *next;
+    struct lookupResultsTable_data **added = NULL;
+    size_t n_added = 0, cap_added = 0, i;
 
     if (!thedata)
         return SNMPERR_GENERR;
@@ -297,22 +296,53 @@ lookupResultsTable_add(struct lookupTable_data *thedata)
             goto err_free;
         }
 
+        if (header_complex_get(lookupResultsTableStorage, vars_list) != NULL) {
+            snmp_free_varbind(vars_list);
+            goto err_free;
+        }
+
+        if (n_added == cap_added) {
+            size_t new_cap = cap_added ? cap_added * 2 : 8;
+            struct lookupResultsTable_data **tmp =
+                realloc(added, new_cap * sizeof(*tmp));
+
+            if (!tmp) {
+                snmp_free_varbind(vars_list);
+                goto err_free;
+            }
+            added = tmp;
+            cap_added = new_cap;
+        }
+
         if (header_complex_add_data(&lookupResultsTableStorage, vars_list,
                                     p) == NULL)
             goto err_free;
 
+        added[n_added++] = p;
         DEBUGMSGTL(("lookupResultsTable", "out finished\n"));
         vars_list = NULL;
         p = next;
     }
 
+    free(added);
     DEBUGMSGTL(("lookupResultsTable", "done.\n"));
     return SNMPERR_SUCCESS;
 
 err_free:
     _lookup_free_result(p);
     _lookup_free_results_list(next);
-    lookupResultsTable_del(thedata);
+    for (i = 0; i < n_added; i++) {
+        struct header_complex_index *hci =
+            header_complex_find_entry(lookupResultsTableStorage, added[i]);
+
+        if (hci != NULL) {
+            struct lookupResultsTable_data *del =
+                header_complex_extract_entry(&lookupResultsTableStorage, hci);
+
+            _lookup_free_result(del);
+        }
+    }
+    free(added);
     return SNMPERR_GENERR;
 }
 
@@ -681,9 +711,9 @@ var_lookupCtlTable(struct variable *vp,
 }
 
 
-static struct lookupResultsTable_data *
-add_result(struct lookupTable_data *item, int index,
-        int iatype, const void *data, size_t data_len)
+struct lookupResultsTable_data *
+lookup_add_result(struct lookupTable_data *item, int index,
+                  int iatype, const void *data, size_t data_len)
 {
     struct lookupResultsTable_data *temp;
     temp = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
@@ -756,7 +786,7 @@ _lookup_append_result(struct lookupTable_data *item,
 {
     struct lookupResultsTable_data *node;
 
-    node = add_result(item, *idx, iatype, data, data_len);
+    node = lookup_add_result(item, *idx, iatype, data, data_len);
     if (!node)
         return -1;
     if (!item->ResultsTable)
