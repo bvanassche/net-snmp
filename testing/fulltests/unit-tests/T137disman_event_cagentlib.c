@@ -1823,6 +1823,98 @@ test_main(void)
             }
         }
 #endif
+#if defined(USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE) && defined(USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE) && defined(USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE)
+        /*
+         * Subtable RESERVE1 rejects ACTIVE rows even via index fallback when
+         * TABLE_CONTAINER_ROW was not pre-attached to the request.
+         */
+        {
+            netsnmp_tdata_row *er = mteEvent_createEntry("o137", "fb_ev", 0);
+            netsnmp_tdata_row *tr = mteTrigger_createEntry("o137", "fb_tr", 0);
+            struct {
+                const char *name;
+                Netsnmp_Node_Handler *fn;
+                int colnum;
+                u_char type;
+                long ival;
+                const char *sval;
+                size_t slen;
+                const char *idxname;
+            } cases[] = {
+                { "mteEventNotificationTable",
+                  mteEventNotificationTable_handler,
+                  COLUMN_MTEEVENTNOTIFICATIONOBJECTS, ASN_OCTET_STR, 0, "ob", 2,
+                  "fb_ev" },
+                { "mteEventSetTable", mteEventSetTable_handler,
+                  COLUMN_MTEEVENTSETVALUE, ASN_INTEGER, 5, NULL, 0, "fb_ev" },
+                { "mteTriggerBooleanTable", mteTriggerBooleanTable_handler,
+                  COLUMN_MTETRIGGERBOOLEANVALUE, ASN_INTEGER, 5, NULL, 0,
+                  "fb_tr" }
+            };
+            size_t ci;
+
+            if (er && er->data)
+                ((struct mteEvent *)er->data)->flags |=
+                    MTE_EVENT_FLAG_VALID | MTE_EVENT_FLAG_ACTIVE;
+            if (tr && tr->data)
+                ((struct mteTrigger *)tr->data)->flags |=
+                    MTE_TRIGGER_FLAG_VALID | MTE_TRIGGER_FLAG_ACTIVE;
+
+            for (ci = 0; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
+                static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1 };
+                netsnmp_mib_handler *handler;
+                netsnmp_handler_registration *reginfo;
+                netsnmp_agent_request_info *reqinfo;
+                netsnmp_request_info *req;
+                netsnmp_table_request_info *tinfo;
+                netsnmp_variable_list vb;
+                char msg[96];
+
+                handler = netsnmp_create_handler("t137_fb", cases[ci].fn);
+                reginfo = netsnmp_handler_registration_create(
+                    "t137_fb", handler, dummy_oid, OID_LENGTH(dummy_oid),
+                    HANDLER_CAN_RWRITE);
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = cases[ci].colnum;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o137", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_PRIV_IMPLIED_OCTET_STR,
+                                          cases[ci].idxname,
+                                          strlen(cases[ci].idxname));
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+                memset(&vb, 0, sizeof(vb));
+                if (cases[ci].sval)
+                    snmp_set_var_typed_value(&vb, cases[ci].type,
+                                             cases[ci].sval, cases[ci].slen);
+                else
+                    snmp_set_var_typed_integer(&vb, cases[ci].type,
+                                               cases[ci].ival);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                reqinfo->mode = MODE_SET_RESERVE1;
+                cases[ci].fn(handler, reginfo, reqinfo, req);
+                snprintf(msg, sizeof(msg),
+                         "%s RESERVE1 index fallback rejects ACTIVE row",
+                         cases[ci].name);
+                OK(req->status == SNMP_ERR_INCONSISTENTVALUE, msg);
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                netsnmp_handler_registration_free(reginfo);
+            }
+            if (er)
+                mteEvent_removeEntry(er);
+            if (tr)
+                mteTrigger_removeEntry(tr);
+        }
+#endif
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 

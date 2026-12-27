@@ -280,7 +280,6 @@ mteEventSetTable_handler(netsnmp_mib_handler *handler,
              * So check for whether this row is already active,
              *  and reject *all* SET requests if it is.
              */
-            entry = (struct mteEvent *) netsnmp_tdata_extract_entry(request);
             if (entry &&
                 entry->flags & MTE_EVENT_FLAG_ACTIVE ) {
                 netsnmp_set_request_error(reqinfo, request,
