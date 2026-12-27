@@ -447,6 +447,7 @@ parse_mteETable(const char *token, char *line )
     entry->mteEventActions = 0;
     entry->flags &= ~(MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
                       MTE_EVENT_FLAG_OWN_SESSION | MTE_EVENT_FLAG_NO_OWNER |
+                      MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD |
                       MTE_EVENT_FLAG_VALID);
     memset(entry->mteEventComment, 0, sizeof(entry->mteEventComment));
 
@@ -582,6 +583,7 @@ parse_mteESetTable(const char *token, char *line)
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     len   = sizeof(entry->mteSetContext); vp = entry->mteSetContext;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    entry->flags &= ~(MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD);
     if (line) {
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
         entry->flags |= (tmp & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));

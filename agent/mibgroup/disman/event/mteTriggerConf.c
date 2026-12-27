@@ -1066,8 +1066,9 @@ parse_mteTTable(const char *token, char *line)
         entry->session = NULL;
     entry->mteTriggerTest = 0;
     entry->flags &= ~(MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_VWILD |
-                      MTE_TRIGGER_FLAG_CWILD | MTE_TRIGGER_FLAG_ENABLED |
-                      MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_OWN_SESSION |
+                      MTE_TRIGGER_FLAG_CWILD | MTE_TRIGGER_FLAG_DWILD |
+                      MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                      MTE_TRIGGER_FLAG_OWN_SESSION |
                       MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
     
     /*
@@ -1113,6 +1114,7 @@ _parse_mteTDCols( char *line, struct mteTrigger *entry, int bcomp )
         else
             entry->flags |= MTE_TRIGGER_FLAG_SYSUPT;
     }
+    entry->flags &= ~MTE_TRIGGER_FLAG_DWILD;
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED,  line, &tmp, NULL);

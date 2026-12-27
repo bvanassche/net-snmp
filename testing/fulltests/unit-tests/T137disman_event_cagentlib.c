@@ -1311,6 +1311,38 @@ test_main(void)
            "parse_mteESetTable restores wildcard flags and NO_OWNER fallback");
         if (erow)
             mteEvent_removeEntry(erow);
+
+        {
+            char et_relo[] = "\"o137\" \"ev_set_relo\" \"\" 0";
+            char es_zero[] = "\"o137\" \"ev_set_relo\" .1.3.6.1.2.1.1.4.0 7 \"\" \"\" 0";
+
+            snprintf(eset_line, sizeof(eset_line),
+                     "\"o137\" \"ev_set_wild\" .1.3.6.1.2.1.1.4.0 7 \"\" \"\" %u",
+                     (unsigned)(MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
+            parse_mteESetTable("_mteESetTable", eset_line);
+            erow = netsnmp_tdata_row_first(event_table_data);
+            ev = (erow && erow->data) ? (struct mteEvent *)erow->data : NULL;
+            snprintf(eset_line, sizeof(eset_line),
+                     "\"o137\" \"ev_set_wild\" .1.3.6.1.2.1.1.4.0 7 \"\" \"\" 0");
+            parse_mteESetTable("_mteESetTable", eset_line);
+            OK(ev != NULL &&
+               !(ev->flags & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD)),
+               "parse_mteESetTable clears stale wildcard flags on reload");
+            if (erow)
+                mteEvent_removeEntry(erow);
+
+            parse_mteESetTable("_mteESetTable", es_zero);
+            erow = netsnmp_tdata_row_first(event_table_data);
+            ev = (erow && erow->data) ? (struct mteEvent *)erow->data : NULL;
+            if (ev)
+                ev->flags |= (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD);
+            parse_mteETable("_mteETable", et_relo);
+            OK(ev != NULL &&
+               !(ev->flags & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD)),
+               "parse_mteETable clears stale MTE_SET_FLAG_* bits on reload");
+            if (erow)
+                mteEvent_removeEntry(erow);
+        }
     }
 #endif
 
@@ -1426,6 +1458,30 @@ test_main(void)
                "persistent _mteTDTable/_mteTBlTable clear default SYSUPT and BSTART flags");
             if (row)
                 mteTrigger_removeEntry(row);
+
+            {
+                char td_wild[128];
+                char td_nowild[] = "\"o137\" \"dwclear\" .1.3.6.1.2.1.1.3.0 0 1";
+                char t_relo[] = "\"o137\" \"dwclear\" \"\" .1.3.6.1 0 60 \"\" \"\" 0";
+
+                snprintf(td_wild, sizeof(td_wild),
+                         "\"o137\" \"dwclear\" .1.3.6.1.2.1.1.3.0 %u 1",
+                         (unsigned)MTE_TRIGGER_FLAG_DWILD);
+                parse_mteTDTable("_mteTDTable", td_wild);
+                row = netsnmp_tdata_row_first(trigger_table_data);
+                trig = (row && row->data) ?
+                    (struct mteTrigger *)row->data : NULL;
+                parse_mteTDTable("_mteTDTable", td_nowild);
+                OK(trig != NULL && !(trig->flags & MTE_TRIGGER_FLAG_DWILD),
+                   "_mteTDTable clears stale MTE_TRIGGER_FLAG_DWILD on reload");
+                if (trig)
+                    trig->flags |= MTE_TRIGGER_FLAG_DWILD;
+                parse_mteTTable("_mteTTable", t_relo);
+                OK(trig != NULL && !(trig->flags & MTE_TRIGGER_FLAG_DWILD),
+                   "parse_mteTTable clears stale MTE_TRIGGER_FLAG_DWILD on reload");
+                if (row)
+                    mteTrigger_removeEntry(row);
+            }
         }
     }
 
