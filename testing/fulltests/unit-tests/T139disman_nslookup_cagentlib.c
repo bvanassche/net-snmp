@@ -657,7 +657,6 @@ test_main(void)
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
-
     /*
      * lookupCtlTable_cleaner removes child lookupResultsTable rows for cleaned
      * control rows without touching unrelated results.
@@ -836,10 +835,29 @@ test_main(void)
         }
     }
 
+    /* Loopback reverse lookups (especially ::1 aliases) */
+    ctl = _t139_make_ctl("o139", "rev6", 2, "::1");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->ResultsTable == NULL,
+           "run_lookup completes IPv6 reverse lookup cleanly without self-loop");
+    } else {
+        OK(0, "setup IPv6 reverse lookup test");
+    }
+
+    ctl = _t139_make_ctl("o139", "rev4", 1, "127.0.0.1");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->ResultsTable == NULL,
+           "run_lookup completes IPv4 reverse lookup cleanly");
+    } else {
+        OK(0, "setup IPv4 reverse lookup test");
+    }
+
+
     shutdown_lookupResultsTable();
     shutdown_lookupCtlTable();
 
-    (void)ctl;
     snmp_shutdown("T139nslookup");
     shutdown_agent();
     SOCK_CLEANUP;

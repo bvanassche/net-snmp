@@ -248,6 +248,17 @@ _lookup_free_result(struct lookupResultsTable_data *res)
 }
 
 static void
+_lookup_free_results_list(struct lookupResultsTable_data *list)
+{
+    while (list != NULL) {
+        struct lookupResultsTable_data *next = list->next;
+
+        _lookup_free_result(list);
+        list = next;
+    }
+}
+
+static void
 free_lookupTable_data(struct lookupTable_data *StorageDel)
 {
     if (!StorageDel)
@@ -687,9 +698,10 @@ add_result(struct lookupTable_data *item, int index,
         free(temp);
         return NULL;
     }
-    memcpy(temp->lookupCtlOwnerIndex,
-           item->lookupCtlOwnerIndex,
-           item->lookupCtlOwnerIndexLen + 1);
+    if (item->lookupCtlOwnerIndexLen > 0 && item->lookupCtlOwnerIndex)
+        memcpy(temp->lookupCtlOwnerIndex,
+               item->lookupCtlOwnerIndex,
+               item->lookupCtlOwnerIndexLen);
     temp->lookupCtlOwnerIndex[item->lookupCtlOwnerIndexLen] = '\0';
     temp->lookupCtlOwnerIndexLen = item->lookupCtlOwnerIndexLen;
 
@@ -700,9 +712,10 @@ add_result(struct lookupTable_data *item, int index,
         free(temp);
         return NULL;
     }
-    memcpy(temp->lookupCtlOperationName,
-           item->lookupCtlOperationName,
-           item->lookupCtlOperationNameLen + 1);
+    if (item->lookupCtlOperationNameLen > 0 && item->lookupCtlOperationName)
+        memcpy(temp->lookupCtlOperationName,
+               item->lookupCtlOperationName,
+               item->lookupCtlOperationNameLen);
     temp->lookupCtlOperationName[item->lookupCtlOperationNameLen] = '\0';
     temp->lookupCtlOperationNameLen = item->lookupCtlOperationNameLen;
 
@@ -715,13 +728,73 @@ add_result(struct lookupTable_data *item, int index,
         free(temp);
         return NULL;
     }
-    memcpy(temp->lookupResultsAddress, data, data_len);
+    if (data_len > 0 && data)
+        memcpy(temp->lookupResultsAddress, data, data_len);
     temp->lookupResultsAddress[data_len] = '\0';
     temp->lookupResultsAddressLen = data_len;
+    temp->storagetype =
+        (item->storagetype >= ST_OTHER && item->storagetype <= ST_READONLY) ?
+        item->storagetype : ST_NONVOLATILE;
     if (!item->ResultsTable)
         item->ResultsTable = temp;
 
     return temp;
+}
+
+static int
+_lookup_append_result(struct lookupTable_data *item,
+                      struct lookupResultsTable_data **tail,
+                      int *idx, int iatype,
+                      const void *data, size_t data_len)
+{
+    struct lookupResultsTable_data *node;
+
+    node = add_result(item, *idx, iatype, data, data_len);
+    if (!node)
+        return -1;
+    if (!item->ResultsTable)
+        item->ResultsTable = node;
+    if (*tail)
+        (*tail)->next = node;
+    *tail = node;
+    (*idx)++;
+    return 0;
+}
+
+/* Records reverse-lookup hostnames and sets lookupCtlRc. */
+void
+lookup_record_reverse_hostent(struct lookupTable_data *item,
+                              const struct hostent *lookup)
+{
+    struct lookupResultsTable_data *current = NULL;
+    int                             i, n = 1, rc = 0;
+
+    if (!item || !lookup)
+        return;
+
+    if (lookup->h_name != NULL &&
+        _lookup_append_result(item, &current, &n, INETADDRESSTYPE_DNS,
+                              lookup->h_name, strlen(lookup->h_name)) < 0)
+        rc = -1;
+
+    if (rc == 0 && lookup->h_aliases) {
+        for (i = 0; lookup->h_aliases[i]; i++) {
+            if (_lookup_append_result(item, &current, &n, INETADDRESSTYPE_DNS,
+                                      lookup->h_aliases[i],
+                                      strlen(lookup->h_aliases[i])) < 0) {
+                rc = -1;
+                break;
+            }
+        }
+    }
+    if (item->ResultsTable != NULL) {
+        if (lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
+            DEBUGMSGTL(("lookupResultsTable", "registered an entry error\n"));
+        }
+        _lookup_free_results_list(item->ResultsTable);
+        item->ResultsTable = NULL;
+    }
+    modify_lookupCtlRc(item, rc);
 }
 
 void
@@ -731,7 +804,6 @@ run_lookup(struct lookupTable_data *item)
     char           *address = NULL;
     size_t          addresslen;
     struct lookupResultsTable_data *current = NULL;
-    struct lookupResultsTable_data *temp = NULL;
     int             i = 0, n = 1;
 
     struct timeval  tpstart, tpend;
@@ -777,36 +849,16 @@ run_lookup(struct lookupTable_data *item)
             modify_lookupCtlRc(item, h_errno);
             free(address);
             return;
-        } else {
-            modify_lookupCtlRc(item, 0L);
-            if (lookup->h_name != NULL) {
-                current = temp = add_result(item, n, INETADDRESSTYPE_DNS,
-                            lookup->h_name, strlen(lookup->h_name));
-                n = n + 1;
-            }
-
-            i = 0;
-            while (lookup->h_aliases[i]) {
-                temp = add_result(item, n, INETADDRESSTYPE_DNS,
-                            lookup->h_aliases[i], strlen(lookup->h_aliases[i]));
-                if (current)
-                    current->next = temp;
-                current = temp;
-                i = i + 1;
-                n = n + 1;
-            }
         }
+        lookup_record_reverse_hostent(item, lookup);
 
-        if (item->ResultsTable != NULL)
-            if (lookupResultsTable_add(item) != SNMPERR_SUCCESS)
-                DEBUGMSGTL(("lookupResultsTable",
-                            "registered an entry error\n"));
         SNMP_FREE(address);
         return;
     }
 
     else if (addressType == INETADDRESSTYPE_DNS) {
         struct hostent *lookup;
+        int             oom = 0;
 #ifdef HAVE_GETADDRINFO
         int             res;
         struct addrinfo *ais;
@@ -823,33 +875,38 @@ run_lookup(struct lookupTable_data *item)
                         "Can't get a network host entry for %s\n",
                         address));
             modify_lookupCtlRc(item, h_errno);
-        } else {
+        } else if (lookup->h_addr_list) {
+            i = 0;
             while (lookup->h_addr_list[i]) {
                 char buf[64];
-                int buflen;
 
-                inet_ntop(lookup->h_addrtype, lookup->h_addr_list[i], buf, sizeof(buf));
-                buflen = strlen(buf);
                 switch (lookup->h_addrtype) {
                 case AF_INET:
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV4, buf, buflen);
+                    if (inet_ntop(AF_INET, lookup->h_addr_list[i],
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV4,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 case AF_INET6:
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV6, buf, buflen);
+                    if (inet_ntop(AF_INET6, lookup->h_addr_list[i],
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV6,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 default:
                     snmp_log(LOG_ERR, "nslookup-mib/run_lookup: Unknown address type %d\n", lookup->h_addrtype);
-                    temp = add_result(item, n, INETADDRESSTYPE_UNKNOWN, "", 0);
                     break;
                 }
-                DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
-
-                if (n == 1)
-                    item->ResultsTable = temp;
-                else
-                    current->next = temp;
-                current = temp;
-                n = n + 1;
+                if (oom)
+                    break;
                 i = i + 1;
             }
         }
@@ -868,41 +925,45 @@ run_lookup(struct lookupTable_data *item)
             modify_lookupCtlRc(item, res);
         } else {
             struct addrinfo *aip = ais;
-            while (aip) {
+
+            while (aip && !oom) {
                 char buf[64];
-                int buflen;
 
                 switch (aip->ai_family) {
                 case AF_INET:
-                    inet_ntop(aip->ai_family,
-                            &((struct sockaddr_in *)aip->ai_addr)->sin_addr,
-                        buf, sizeof(buf));
-                    buflen = strlen(buf);
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV4, buf, buflen);
+                    if (aip->ai_addr &&
+                        aip->ai_addrlen >= sizeof(struct sockaddr_in) &&
+                        inet_ntop(aip->ai_family,
+                                  &((struct sockaddr_in *)aip->ai_addr)->sin_addr,
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV4,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 case AF_INET6:
-                    inet_ntop(aip->ai_family,
-                            &((struct sockaddr_in6 *)aip->ai_addr)->sin6_addr,
-                        buf, sizeof(buf));
-                    buflen = strlen(buf);
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV6, buf, buflen);
+                    if (aip->ai_addr &&
+                        aip->ai_addrlen >= sizeof(struct sockaddr_in6) &&
+                        inet_ntop(aip->ai_family,
+                                  &((struct sockaddr_in6 *)aip->ai_addr)->sin6_addr,
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV6,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 default:
                     snmp_log(LOG_ERR, "nslookup-mib/run_lookup: Unknown address type %d\n", aip->ai_family);
-                    temp = add_result(item, n, INETADDRESSTYPE_UNKNOWN, "", 0);
                     break;
                 }
-                DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
-
-                if (n == 1)
-                    item->ResultsTable = temp;
-                else
-                    current->next = temp;
-                current = temp;
-                n = n + 1;
                 aip = aip->ai_next;
             }
-            freeaddrinfo(ais);
+            if (ais)
+                freeaddrinfo(ais);
         }
 #elif defined(HAVE_GETHOSTBYNAME2)
         netsnmp_get_monotonic_clock(&tpstart);
@@ -916,35 +977,36 @@ run_lookup(struct lookupTable_data *item)
                         "Can't get a ipv6 network host entry for %s\n",
                         address));
             modify_lookupCtlRc(item, h_errno);
-        } else {
+        } else if (lookup->h_addr_list) {
             i = 0;
-            while (lookup->h_addr_list[i]) {
+            while (lookup->h_addr_list[i] && !oom) {
                 char buf[64];
-                int buflen;
 
-                inet_ntop(lookup->h_addrtype, lookup->h_addr_list[i],
-                        buf, sizeof(buf));
-                buflen = strlen(buf);
                 switch (lookup->h_addrtype) {
                 case AF_INET:
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV4, buf, buflen);
+                    if (inet_ntop(AF_INET, lookup->h_addr_list[i],
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV4,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 case AF_INET6:
-                    temp = add_result(item, n, INETADDRESSTYPE_IPV6, buf, buflen);
+                    if (inet_ntop(AF_INET6, lookup->h_addr_list[i],
+                                  buf, sizeof(buf))) {
+                        DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
+                        if (_lookup_append_result(item, &current, &n,
+                                                  INETADDRESSTYPE_IPV6,
+                                                  buf, strlen(buf)) < 0)
+                            oom = 1;
+                    }
                     break;
                 default:
                     snmp_log(LOG_ERR, "nslookup-mib/run_lookup: Unknown address type %d\n", lookup->h_addrtype);
-                    temp = add_result(item, n, INETADDRESSTYPE_UNKNOWN, "", 0);
                     break;
                 }
-                DEBUGMSGTL(("lookupCtlTable", "Adding %d %s\n", n, buf));
-
-                if (n == 1)
-                    item->ResultsTable = temp;
-                else
-                    current->next = temp;
-                current = temp;
-                n = n + 1;
                 i = i + 1;
             }
         }
@@ -990,34 +1052,9 @@ run_lookup(struct lookupTable_data *item)
             modify_lookupCtlRc(item, h_errno);
             free(address);
             return;
-        } else {
-            modify_lookupCtlRc(item, 0L);
-            if (lookup->h_name != NULL) {
-                current = temp = add_result(item, n, INETADDRESSTYPE_DNS,
-                            lookup->h_name, strlen(lookup->h_name));
-                n = n + 1;
-            }
-
-            i = 0;
-            while (lookup->h_aliases[i]) {
-                current = temp = add_result(item, n, INETADDRESSTYPE_DNS,
-                            lookup->h_aliases[i], strlen(lookup->h_aliases[i]));
-                current->next = temp;
-                current = temp;
-                i = i + 1;
-                n = n + 1;
-            }
-
-            if (item->ResultsTable != NULL)
-                current->next = NULL;
-            else
-                current = NULL;
         }
+        lookup_record_reverse_hostent(item, lookup);
 
-        if (item->ResultsTable != NULL)
-            if (lookupResultsTable_add(item) != SNMPERR_SUCCESS)
-                DEBUGMSGTL(("lookupResultsTable",
-                            "registered an entry error\n"));
         SNMP_FREE(address);
         return;
     } else {
