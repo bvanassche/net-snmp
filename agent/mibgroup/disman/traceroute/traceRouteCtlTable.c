@@ -236,6 +236,9 @@ init_trResultsTable_ipv6(char *host,
 
     memset(pa, '\0', sizeof(pa));
     memset(&whereto, 0, sizeof(whereto));
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    to->sin6_len = sizeof(*to);
+#endif
     to->sin6_family = AF_INET6;
     to->sin6_port = htons(33434);
 
@@ -4220,6 +4223,9 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
     hostname[item->traceRouteCtlTargetAddressLen] = '\0';
 
     memset(&whereto, '\0', sizeof(whereto));
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    to->sin6_len = sizeof(*to);
+#endif
     to->sin6_family = AF_INET6;
     to->sin6_port = htons(port);
 
@@ -4234,7 +4240,9 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 (const struct sockaddr_in6 *) ai->ai_addr;
 
             memcpy(&to->sin6_addr, &sa6->sin6_addr, sizeof(to->sin6_addr));
+#ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
             to->sin6_scope_id = sa6->sin6_scope_id;
+#endif
             if (ai->ai_canonname) {
                 char           *canon = strdup(ai->ai_canonname);
 
@@ -4350,15 +4358,22 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
             goto out;
         }
         alen = sizeof(saddr);
+        memset(&saddr, '\0', sizeof(saddr));
         if (getsockname(probe_fd, (struct sockaddr *) &saddr, &alen) == -1) {
             snmp_log_perror("getsockname");
             close(probe_fd);
             goto out;
         }
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+        saddr.sin6_len = sizeof(saddr);
+#endif
         saddr.sin6_port = 0;
         close(probe_fd);
     } else {
         memset(&saddr, '\0', sizeof(struct sockaddr_in6));
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+        saddr.sin6_len = sizeof(saddr);
+#endif
         saddr.sin6_family = AF_INET6;
         if (inet_pton(AF_INET6, source, &saddr.sin6_addr) <= 0) {
             snmp_log(LOG_ERR, "traceroute: unknown addr %s\n", source);
