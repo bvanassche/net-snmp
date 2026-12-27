@@ -50,6 +50,8 @@ _t138_insert_tdata_row(netsnmp_request_info *req, netsnmp_tdata_row *row)
 #endif
 }
 static long _t138_inst2 = 20;
+static int _t138_sysut_enabled = 0;
+static u_long _t138_sysut = 1000;
 
 static int
 _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -60,6 +62,7 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
     static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
     static const oid inst2_oid[] = { 1, 3, 6, 1, 99, 138, 1, 2 };
+    static const oid sysut_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
 
     (void)reqid;
     (void)magic;
@@ -103,6 +106,10 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
             else if (snmp_oid_compare(vp->name, vp->name_length,
                                       inst2_oid, OID_LENGTH(inst2_oid)) == 0)
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
+            else if (_t138_sysut_enabled &&
+                     snmp_oid_compare(vp->name, vp->name_length,
+                                      sysut_oid, OID_LENGTH(sysut_oid)) == 0)
+                snmp_set_var_typed_integer(vp, ASN_TIMETICKS, _t138_sysut);
             else
                 snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
         }
@@ -262,13 +269,29 @@ test_main(void)
     }
 
     {
+        static const oid empty_oid[] = { 1, 3, 6, 1, 99, 138, 2 };
         static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
         netsnmp_session *srv, *cli;
-        struct expExpression *exp_inact;
+        struct expExpression *exp_empty, *exp_inact, *exp_wc;
         struct expObject *obj;
         netsnmp_variable_list *res;
 
         _t138_open_callback_pair(&srv, &cli);
+
+        exp_empty = expExpression_createEntry("o138", "empty_walk", 0);
+        if (exp_empty && cli) {
+            strlcpy(exp_empty->expExpression, "$1",
+                    sizeof(exp_empty->expExpression));
+            memcpy(exp_empty->expPrefix, empty_oid, sizeof(empty_oid));
+            exp_empty->expPrefix_len = OID_LENGTH(empty_oid);
+            exp_empty->session = cli;
+            exp_empty->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            expExpression_getData(0, exp_empty);
+            OK(exp_empty->pvars == NULL,
+               "expExpression_getData clears pvars on empty wildcard walk");
+        } else {
+            OK(0, "setup empty wildcard walk test");
+        }
 
         exp_inact = expExpression_createEntry("o138", "inactive_obj", 0);
         obj = expObject_createEntry("o138", "inactive_obj", 1, 0);
@@ -295,8 +318,99 @@ test_main(void)
             OK(0, "setup inactive expObject test");
         }
 
+        exp_wc = expExpression_createEntry("o138", "wcount", 0);
+        obj = expObject_createEntry("o138", "wcount", 1, 0);
+        if (exp_wc && obj && cli) {
+            strlcpy(exp_wc->expExpression, "$1",
+                    sizeof(exp_wc->expExpression));
+            memcpy(exp_wc->expPrefix, pfx_oid, sizeof(pfx_oid));
+            exp_wc->expPrefix_len = OID_LENGTH(pfx_oid);
+            exp_wc->session = cli;
+            exp_wc->expDeltaInterval = 60;
+            exp_wc->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            memcpy(obj->expObjectID, pfx_oid, sizeof(pfx_oid));
+            obj->expObjectID_len = OID_LENGTH(pfx_oid);
+            obj->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+            obj->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                          EXP_OBJ_FLAG_OWILD;
+
+            expExpression_enable(exp_wc);
+            OK(exp_wc->alarm != 0 && exp_wc->count == 2 &&
+               expExpression_getNumEntries(0) == 2 &&
+               expExpression_getNumEntries(1) == 2,
+               "expExpression updates active wildcard instance count");
+            expExpression_disable(exp_wc);
+            OK(exp_wc->alarm == 0 && exp_wc->count == 0 &&
+               expExpression_getNumEntries(0) == 0 &&
+               expExpression_getNumEntries(1) == 2,
+               "expExpression_disable clears current count while keeping high-water mark");
+        } else {
+            OK(0, "setup wildcard instance count test");
+        }
+
+        if (exp_empty)
+            exp_empty->session = NULL;
         if (exp_inact)
             exp_inact->session = NULL;
+        if (exp_wc)
+            exp_wc->session = NULL;
+        if (cli)
+            snmp_close(cli);
+        if (srv)
+            snmp_close(srv);
+    }
+    {
+        netsnmp_session *srv, *cli;
+
+        srv = netsnmp_callback_open(0, _t138_srv_cb, NULL, NULL);
+        cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) : NULL;
+        if (cli) {
+            cli->timeout = 50000;
+            cli->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+            cli->version = SNMP_VERSION_2c;
+#elif !defined(NETSNMP_DISABLE_SNMPV1)
+            cli->version = SNMP_VERSION_1;
+#endif
+            free(cli->community);
+            cli->community = (u_char *)strdup("public");
+            cli->community_len = 6;
+        }
+        {
+            static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+            struct expExpression *ew = expExpression_createEntry("o138_ut", "wd_nxt", 0);
+            struct expObject *ow = expObject_createEntry("o138_ut", "wd_nxt", 1, 0);
+
+            if (ew && ow && cli) {
+                ew->session = cli;
+                ew->expValueType = EXPVALTYPE_INTEGER;
+                ew->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                strlcpy(ew->expExpression, "$1", sizeof(ew->expExpression));
+                memcpy(ew->expPrefix, pfx_oid, sizeof(pfx_oid));
+                ew->expPrefix_len = OID_LENGTH(pfx_oid);
+                ow->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                             EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX;
+                ow->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+                memcpy(ow->expObjectID, pfx_oid, sizeof(pfx_oid));
+                ow->expObjectID_len = OID_LENGTH(pfx_oid);
+                _t138_sysut_enabled = 1;
+                _t138_sysut = 1000;
+                expExpression_getData(0, ew);
+                OK(expExpression_getNumEntries(1) >= 2,
+                   "expExpression_getNumEntries updates high-water during getData");
+                _t138_sysut = 50;
+                expExpression_getData(0, ew);
+                OK((ew->flags & EXP_FLAG_SYSUT) != 0,
+                   "expExpression_getData detects global sysUpTime discontinuity");
+                _t138_sysut_enabled = 0;
+                expExpression_disable(ew);
+                OK(expExpression_getNumEntries(1) >= 2,
+                   "expExpression_getNumEntries retains high-water mark after disable");
+                ew->session = NULL;
+
+            }
+        }
         if (cli)
             snmp_close(cli);
         if (srv)

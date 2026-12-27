@@ -18,6 +18,8 @@ netsnmp_feature_require(table_tdata_delete_table);
 
 netsnmp_tdata *expr_table_data;
 static int     _expr_table_refs;
+static oid     _expr_sysUT_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
+long           _expExpression_MaxCount = 0;
 
     /*
      * Initializes the container for the expExpression table,
@@ -28,6 +30,7 @@ init_expr_table_data(void)
 {
     DEBUGMSGTL(("disman:expr:init", "init expression container\n"));
     if (!expr_table_data) {
+         _expExpression_MaxCount = 0;
          expr_table_data = netsnmp_tdata_create_table("expExpressionTable", 0);
          if (!expr_table_data) {
              snmp_log(LOG_ERR, "failed to create expExpressionTable\n");
@@ -192,7 +195,10 @@ _expExpression_freeEntry(struct expExpression *entry)
         return;
 
     expExpression_disable(entry);
-    netsnmp_iquery_close_session(&entry->session);
+    if (entry->flags & EXP_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
     if (entry->pvars) {
         snmp_free_varbind(entry->pvars);
         entry->pvars = NULL;
@@ -304,6 +310,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
     struct expExpression  *entry = (struct expExpression *)clientarg;
     netsnmp_tdata_row     *row;
     netsnmp_variable_list *var;
+    long inst_count = 0;
     int ret;
 
     if ( !entry ) {
@@ -387,24 +394,50 @@ expExpression_getData( unsigned int reg, void *clientarg )
             snmp_free_varbind(var);
             goto out;
         }
+        if (ret != SNMP_ERR_NOERROR || !var->type ||
+            var->type == ASN_NULL || var->type >= SNMP_NOSUCHOBJECT) {
+            snmp_free_varbind(var);
+            var = NULL;
+        }
         if (entry->pvars)
             snmp_free_varbind(entry->pvars);
         entry->pvars = var;
     }
 
-    /* XXX - retrieve sysUpTime.0 value, and check for discontinuity */
-  /*
     entry->flags &= ~EXP_FLAG_SYSUT;
-    var = (netsnmp_variable_list *)
-               SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
-    snmp_set_var_objid( var, sysUT_oid, sysUT_oid_len );
-    netsnmp_query_get( var, entry->session );
-    if ( *var->val.integer != entry->sysUpTime ) {
-        entry->flags |=  EXP_FLAG_SYSUT;
-        entry->sysUpTime = *var->val.integer;
+    for (row = expObject_getFirst(entry->expOwner, entry->expName);
+         row;
+         row = expObject_getNext(row)) {
+        struct expObject *obj = (struct expObject *)row->data;
+        if (obj &&
+            (obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) ==
+            (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID) &&
+            obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE) {
+            var = (netsnmp_variable_list *)
+                SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+            if (!var)
+                goto out;
+            snmp_set_var_objid(var, _expr_sysUT_oid,
+                               OID_LENGTH(_expr_sysUT_oid));
+            ret = netsnmp_query_get(var, entry->session);
+            if (entry->deleted) {
+                snmp_free_varbind(var);
+                goto out;
+            }
+            if (ret == SNMP_ERR_NOERROR && var->val.integer &&
+                (var->type == ASN_TIMETICKS || var->type == ASN_UNSIGNED ||
+                 var->type == ASN_COUNTER || var->type == ASN_INTEGER)) {
+                if ((entry->flags & EXP_FLAG_HAS_SYSUT) &&
+                    (uint32_t)*var->val.integer < (uint32_t)entry->sysUpTime)
+                    entry->flags |= EXP_FLAG_SYSUT;
+                entry->sysUpTime = *var->val.integer;
+                entry->flags |= EXP_FLAG_HAS_SYSUT;
+            }
+            snmp_free_varbind(var);
+            var = NULL;
+            break;
+        }
     }
-    snmp_free_varbind(var);
-   */
 
     /*
      * Loop through the list of relevant objects,
@@ -421,7 +454,20 @@ expExpression_getData( unsigned int reg, void *clientarg )
         cur_idx = obj->expObjectIndex;
         if ((obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) ==
             (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
+            obj->in_use++;
             expObject_getData(entry, obj);
+            if (!entry->deleted && !obj->deleted &&
+                obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE &&
+                (obj->flags & EXP_OBJ_FLAG_OWILD)) {
+                netsnmp_variable_list *vp;
+
+                for (vp = obj->vars; vp; vp = vp->next_variable) {
+                    if (vp->type && vp->type != ASN_NULL &&
+                        vp->type < SNMP_NOSUCHOBJECT)
+                        inst_count++;
+                }
+            }
+            expObject_release(obj);
             if (entry->deleted)
                 break;
         }
@@ -448,6 +494,10 @@ expExpression_getData( unsigned int reg, void *clientarg )
                 strcmp(next_obj->expName, entry->expName) != 0)
                 row = NULL;
         }
+    }
+    if (!entry->deleted) {
+        entry->count = inst_count;
+        (void)expExpression_getNumEntries(0);
     }
 
 out:
@@ -511,12 +561,13 @@ expExpression_disable( struct expExpression *entry )
     if (entry->alarm) {
         snmp_alarm_unregister( entry->alarm );
         entry->alarm = 0;
-        /* Perhaps release any previous results ?? */
     }
+    entry->flags &= ~(EXP_FLAG_SYSUT | EXP_FLAG_HAS_SYSUT);
+    entry->sysUpTime = 0;
+    entry->count = 0;
 }
 
 
-long _expExpression_MaxCount = 0;
 long _expExpression_countEntries(void)
 {
     struct expExpression *entry;

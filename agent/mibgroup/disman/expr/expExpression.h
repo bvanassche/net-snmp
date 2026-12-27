@@ -18,6 +18,7 @@ config_require(disman/expr/expObject);
 #define EXP_FLAG_OWN_SESSION 0x40 /* owns session pointer        */
 #define EXP_FLAG_EVALUATING  0x80  /* recursion guard             */
 #define EXP_FLAG_REC_HIT     0x100 /* recursion detected in eval  */
+#define EXP_FLAG_HAS_SYSUT   0x200 /* prior sysUpTime sample held */
 
     /*
      * Standard lengths for various Expression-MIB OCTET STRING objects:

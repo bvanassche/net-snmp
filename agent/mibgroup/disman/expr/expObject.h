@@ -75,6 +75,7 @@ void             expObject_cleanup_table(void);
 struct expObject  * expObject_createEntry( const char *, const char *, u_long, int );
 netsnmp_tdata_row * expObject_createRow(   const char *, const char *, u_long, int );
 void                expObject_removeEntry( netsnmp_tdata_row * );
+void                expObject_release( struct expObject * );
 
 netsnmp_tdata_row * expObject_getFirst( const char *, const char * );
 netsnmp_tdata_row * expObject_getNext(  netsnmp_tdata_row * );

@@ -174,6 +174,13 @@ _expObject_freeEntry(struct expObject *entry)
     SNMP_FREE(entry);
 }
 
+void
+expObject_release(struct expObject *entry)
+{
+    if (entry && --entry->in_use == 0 && entry->deleted)
+        _expObject_freeEntry(entry);
+}
+
 /*
  * Remove a row from the expression object table 
  */
@@ -454,6 +461,5 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
     }
 
 out:
-    if (--obj->in_use == 0 && obj->deleted)
-        _expObject_freeEntry(obj);
+    expObject_release(obj);
 }
