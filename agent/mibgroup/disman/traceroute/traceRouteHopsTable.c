@@ -496,6 +496,7 @@ var_traceRouteHopsTable(struct variable *vp,
 
 
     struct traceRouteHopsTable_data *StorageTmp = NULL;
+    static u_char   empty_str[] = "";
 
     *write_method = NULL;
     /*
@@ -546,8 +547,12 @@ var_traceRouteHopsTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteHopsProbeResponses;
 
     case COLUMN_TRACEROUTEHOPSLASTGOODPROBE:
-        *var_len = (StorageTmp->traceRouteHopsLastGoodProbeLen);
-        return (u_char *) StorageTmp->traceRouteHopsLastGoodProbe;
+        if (StorageTmp->traceRouteHopsLastGoodProbe) {
+            *var_len = StorageTmp->traceRouteHopsLastGoodProbeLen;
+            return (u_char *) StorageTmp->traceRouteHopsLastGoodProbe;
+        }
+        *var_len = 0;
+        return empty_str;
 
     default:
         ERROR_MSG("");

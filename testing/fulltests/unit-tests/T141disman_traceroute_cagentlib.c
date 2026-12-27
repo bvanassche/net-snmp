@@ -2791,6 +2791,50 @@ test_main(void)
                    traceRouteHopsTable_count(other_ctl) == 1,
                    "_traceRoute_extract_old_hops extracts only target row's prior hops");
                 free(old_hops[0]);
+                {
+                    struct variable vp_lgp = {
+                        COLUMN_TRACEROUTERESULTSLASTGOODPATH, ASN_OCTET_STR,
+                        NETSNMP_OLDAPI_RONLY, var_traceRouteResultsTable,
+                        11, { 1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 8 }
+                    };
+                    struct variable vp_hlgp = {
+                        COLUMN_TRACEROUTEHOPSLASTGOODPROBE, ASN_OCTET_STR,
+                        NETSNMP_OLDAPI_RONLY, var_traceRouteHopsTable,
+                        11, { 1, 3, 6, 1, 2, 1, 81, 1, 5, 1, 10 }
+                    };
+                    oid g_lgp[MAX_OID_LEN] = {
+                        1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 8,
+                        4, 'o', '1', '4', '1', 5, 't', 'r', 'a', 'p', '1'
+                    };
+                    oid gn_lgp[MAX_OID_LEN] = {
+                        1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 8
+                    };
+                    oid g_hlgp[MAX_OID_LEN] = {
+                        1, 3, 6, 1, 2, 1, 81, 1, 5, 1, 10,
+                        5, 'o', '1', '4', '1', 'b', 4, 'k', 'e', 'e', 'p', 1
+                    };
+                    size_t l_lgp = 22, l_gn = 11, l_hlgp = 23, vlen = 99;
+                    size_t vlen_gn = 99, vlen_h1 = 99, vlen_h2 = 99;
+                    WriteMethod *wm = NULL;
+                    u_char *p1, *p2, *h1, *h2;
+
+                    p1 = var_traceRouteResultsTable(&vp_lgp, g_lgp, &l_lgp,
+                                                    1, &vlen, &wm);
+                    p2 = var_traceRouteResultsTable(&vp_lgp, gn_lgp, &l_gn,
+                                                    0, &vlen_gn, &wm);
+                    h1 = var_traceRouteHopsTable(&vp_hlgp, g_hlgp, &l_hlgp,
+                                                 1, &vlen_h1, &wm);
+                    free(other_hop->traceRouteHopsLastGoodProbe);
+                    other_hop->traceRouteHopsLastGoodProbe = NULL;
+                    l_hlgp = 23;
+                    h2 = var_traceRouteHopsTable(&vp_hlgp, g_hlgp, &l_hlgp,
+                                                 1, &vlen_h2, &wm);
+                    OK(p1 != NULL && vlen == 0 &&
+                       p2 != NULL && vlen_gn == 0 &&
+                       h1 != NULL && vlen_h1 == 0 &&
+                       h2 != NULL && vlen_h2 == 0,
+                       "empty LastGoodPath and LastGoodProbe return non-NULL empty OCTET STRING");
+                }
             }
         }
 

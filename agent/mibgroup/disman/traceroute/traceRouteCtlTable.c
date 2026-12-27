@@ -392,7 +392,11 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
         break;
     }
 
-    if (!StorageTmp->traceRouteResultsIpTgtAddr) {
+    StorageTmp->traceRouteResultsLastGoodPath = (u_char *) strdup("");
+    StorageTmp->traceRouteResultsLastGoodPathLen = 0;
+
+    if (!StorageTmp->traceRouteResultsIpTgtAddr ||
+        !StorageTmp->traceRouteResultsLastGoodPath) {
         free_traceRouteResultsTable_data(StorageTmp);
         free(host);
         return;
@@ -402,8 +406,6 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
     StorageTmp->traceRouteResultsCurProbeCount = 0;
     StorageTmp->traceRouteResultsTestAttempts = 0;
     StorageTmp->traceRouteResultsTestSuccesses = 0;
-
-    StorageTmp->traceRouteResultsLastGoodPathLen = 0;
 
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
                                    (char *) item->traceRouteCtlOwnerIndex,
@@ -3232,8 +3234,10 @@ _traceRoute_add_hop(struct traceRouteCtlTable_data *item, unsigned long idx,
     hop->traceRouteCtlOwnerIndex = malloc(item->traceRouteCtlOwnerIndexLen + 1);
     hop->traceRouteCtlTestName = malloc(item->traceRouteCtlTestNameLen + 1);
     hop->traceRouteHopsIpTgtAddress = strdup("");
+    hop->traceRouteHopsLastGoodProbe = (u_char *) strdup("");
     if (!hop->traceRouteCtlOwnerIndex || !hop->traceRouteCtlTestName ||
-        !hop->traceRouteHopsIpTgtAddress) {
+        !hop->traceRouteHopsIpTgtAddress ||
+        !hop->traceRouteHopsLastGoodProbe) {
         free_traceRouteHopsTable_data(hop);
         return NULL;
     }
@@ -3368,12 +3372,28 @@ _traceRoute_trap_bits(const struct traceRouteCtlTable_data *item)
 }
 
 static void
+_traceRoute_set_datetime(u_char **buf, size_t *len, time_t timep)
+{
+    size_t          dt_len = 0;
+    u_char         *dt = date_n_time(&timep, &dt_len);
+
+    SNMP_FREE(*buf);
+    if (dt && dt_len > 0) {
+        *buf = netsnmp_memdup(dt, dt_len);
+        *len = *buf ? dt_len : 0;
+    }
+    if (!*buf) {
+        *buf = (u_char *) strdup("");
+        *len = 0;
+    }
+}
+
+static void
 _traceRoute_record_outcome(struct traceRouteCtlTable_data *item,
                            struct traceRouteResultsTable_data *results,
                            int got_there, time_t timep)
 {
     unsigned char   trap_bits = _traceRoute_trap_bits(item);
-    u_char         *dt;
 
     if (!item || !results)
         return;
@@ -3382,13 +3402,9 @@ _traceRoute_record_outcome(struct traceRouteCtlTable_data *item,
     if (got_there != 0) {
         results->traceRouteResultsTestSuccesses++;
         results->traceRouteResultsLastGoodPath_time = timep;
-        SNMP_FREE(results->traceRouteResultsLastGoodPath);
-        dt = date_n_time(&timep, &results->traceRouteResultsLastGoodPathLen);
-        results->traceRouteResultsLastGoodPath =
-            (dt && results->traceRouteResultsLastGoodPathLen > 0) ?
-            netsnmp_memdup(dt, results->traceRouteResultsLastGoodPathLen) : NULL;
-        if (!results->traceRouteResultsLastGoodPath)
-            results->traceRouteResultsLastGoodPathLen = 0;
+        _traceRoute_set_datetime(&results->traceRouteResultsLastGoodPath,
+                                 &results->traceRouteResultsLastGoodPathLen,
+                                 timep);
 
         if ((trap_bits & TRACEROUTETRAPGENERATION_TESTCOMPLETED) != 0) {
             DEBUGMSGTL(("traceRouteCtlTable", "TEST completed!\n"));
@@ -3961,21 +3977,10 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                     current->traceRouteHopsSentProbes = probe + 1;
                     current->traceRouteHopsProbeResponses = responseProbe;
                     if (probe_replied) {
-                        u_char         *dt;
-
                         current->traceRouteHopsLastGoodProbe_time = timep;
-                        SNMP_FREE(current->traceRouteHopsLastGoodProbe);
-                        dt = date_n_time(&timep,
-                                         &current->
-                                         traceRouteHopsLastGoodProbeLen);
-                        current->traceRouteHopsLastGoodProbe =
-                            (dt && current->traceRouteHopsLastGoodProbeLen > 0)
-                            ? netsnmp_memdup(dt,
-                                             current->
-                                             traceRouteHopsLastGoodProbeLen)
-                            : NULL;
-                        if (!current->traceRouteHopsLastGoodProbe)
-                            current->traceRouteHopsLastGoodProbeLen = 0;
+                        _traceRoute_set_datetime(
+                            &current->traceRouteHopsLastGoodProbe,
+                            &current->traceRouteHopsLastGoodProbeLen, timep);
                     }
                 }
                 if (max_failures_hit || exiting)
@@ -4386,21 +4391,10 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                     current->traceRouteHopsSentProbes = probe + 1;
                     current->traceRouteHopsProbeResponses = responseProbe;
                     if (probe_replied) {
-                        u_char         *dt;
-
                         current->traceRouteHopsLastGoodProbe_time = timep;
-                        SNMP_FREE(current->traceRouteHopsLastGoodProbe);
-                        dt = date_n_time(&timep,
-                                         &current->
-                                         traceRouteHopsLastGoodProbeLen);
-                        current->traceRouteHopsLastGoodProbe =
-                            (dt && current->traceRouteHopsLastGoodProbeLen > 0)
-                            ? netsnmp_memdup(dt,
-                                             current->
-                                             traceRouteHopsLastGoodProbeLen)
-                            : NULL;
-                        if (!current->traceRouteHopsLastGoodProbe)
-                            current->traceRouteHopsLastGoodProbeLen = 0;
+                        _traceRoute_set_datetime(
+                            &current->traceRouteHopsLastGoodProbe,
+                            &current->traceRouteHopsLastGoodProbeLen, timep);
                     }
                 }
                 if (max_failures_hit || exiting)

@@ -502,6 +502,7 @@ var_traceRouteProbeHistoryTable(struct variable *vp,
 
 
     struct traceRouteProbeHistoryTable_data *StorageTmp = NULL;
+    static u_char   empty_str[] = "";
 
     *write_method = NULL;
 
@@ -541,8 +542,12 @@ var_traceRouteProbeHistoryTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteProbeHistoryLastRC;
 
     case COLUMN_TRACEROUTEPROBEHISTORYTIME:
-        *var_len = (StorageTmp->traceRouteProbeHistoryTimeLen);
-        return (u_char *) StorageTmp->traceRouteProbeHistoryTime;
+        if (StorageTmp->traceRouteProbeHistoryTime) {
+            *var_len = StorageTmp->traceRouteProbeHistoryTimeLen;
+            return (u_char *) StorageTmp->traceRouteProbeHistoryTime;
+        }
+        *var_len = 0;
+        return empty_str;
 
     default:
         ERROR_MSG("");

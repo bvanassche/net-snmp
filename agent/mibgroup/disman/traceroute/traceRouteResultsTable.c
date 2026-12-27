@@ -486,6 +486,7 @@ var_traceRouteResultsTable(struct variable *vp,
 
 
     struct traceRouteResultsTable_data *StorageTmp = NULL;
+    static u_char   empty_str[] = "";
 
     *write_method = NULL;
 
@@ -533,8 +534,12 @@ var_traceRouteResultsTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteResultsTestSuccesses;
 
     case COLUMN_TRACEROUTERESULTSLASTGOODPATH:
-        *var_len = (StorageTmp->traceRouteResultsLastGoodPathLen);
-        return (u_char *) StorageTmp->traceRouteResultsLastGoodPath;
+        if (StorageTmp->traceRouteResultsLastGoodPath) {
+            *var_len = StorageTmp->traceRouteResultsLastGoodPathLen;
+            return (u_char *) StorageTmp->traceRouteResultsLastGoodPath;
+        }
+        *var_len = 0;
+        return empty_str;
 
     default:
         ERROR_MSG("");
