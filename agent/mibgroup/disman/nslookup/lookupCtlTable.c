@@ -1533,6 +1533,26 @@ _lookup_valid_addr_type(long val)
            val == INETADDRESSTYPE_DNS;
 }
 
+static void
+_lookup_sync_row_readiness(struct lookupTable_data *entry,
+                           const oid *name, size_t name_len)
+{
+    struct lookup_rowstatus_op *rop;
+
+    if (!entry)
+        return;
+    rop = lookup_rowstatus_find_row_op(name, name_len);
+    if (rop && rop->destroy_pending)
+        return;
+    if (entry->lookupCtlRowStatus != RS_NOTREADY &&
+        entry->lookupCtlRowStatus != RS_NOTINSERVICE)
+        return;
+    entry->lookupCtlRowStatus =
+        (entry->lookupCtlTargetAddressLen > 0 &&
+         entry->lookupCtlTargetAddressType != INETADDRESSTYPE_UNKNOWN)
+        ? RS_NOTINSERVICE : RS_NOTREADY;
+}
+
 int
 write_lookupCtlTargetAddressType(int action,
                                  u_char * var_val,
@@ -1563,8 +1583,10 @@ write_lookupCtlTargetAddressType(int action,
         }
         if (cop)
             lookup_col_remove_op(cop);
-        if (action == COMMIT && StorageTmp != NULL)
+        if (action == COMMIT && StorageTmp != NULL) {
+            _lookup_sync_row_readiness(StorageTmp, name, name_len);
             snmp_store_needed(NULL);
+        }
         return SNMP_ERR_NOERROR;
     }
 
@@ -1664,8 +1686,10 @@ write_lookupCtlTargetAddress(int action,
         }
         if (cop)
             lookup_col_remove_op(cop);
-        if (action == COMMIT && StorageTmp != NULL)
+        if (action == COMMIT && StorageTmp != NULL) {
+            _lookup_sync_row_readiness(StorageTmp, name, name_len);
             snmp_store_needed(NULL);
+        }
         return SNMP_ERR_NOERROR;
     }
 
@@ -1936,7 +1960,8 @@ write_lookupCtlRowStatus(int action,
          * the UNDO case 
          */
         op = lookup_rowstatus_find_op(name, name_len);
-        if (set_value == RS_CREATEANDGO || set_value == RS_ACTIVE) {
+        if (set_value == RS_CREATEANDGO || set_value == RS_ACTIVE ||
+            set_value == RS_NOTINSERVICE) {
             struct lookupTable_data *target =
                 StorageTmp ? StorageTmp : (op ? op->storage_new : NULL);
             struct lookup_col_op *addr_cop =
@@ -2059,8 +2084,8 @@ write_lookupCtlRowStatus(int action,
                 StorageTmp->lookupCtlRowStatus = RS_ACTIVE;
             } else if (StorageTmp->lookupCtlRowStatus ==
                        RS_CREATEANDWAIT) {
-
-                StorageTmp->lookupCtlRowStatus = RS_NOTINSERVICE;
+                StorageTmp->lookupCtlRowStatus = RS_NOTREADY;
+                _lookup_sync_row_readiness(StorageTmp, name, name_len);
             }
         } else if (set_value == RS_DESTROY) {
             return SNMP_ERR_NOERROR;

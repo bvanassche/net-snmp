@@ -593,6 +593,136 @@ test_main(void)
                "single-PDU NOTINSERVICE->ACTIVE succeeds with RowStatus first");
         }
 
+        /* createAndWait without TargetAddress enters notReady and transitions
+         * between notReady and notInService as required columns change */
+        {
+            oid nr_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 2, 'n', 'r' };
+            oid nr_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'o', '1', 2, 'n', 'r' };
+            oid nr_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'o', '1', 2, 'n', 'r' };
+            long val_nis = RS_NOTINSERVICE;
+            long val_unk = 0;
+            long val_ipv4 = 1;
+            struct lookupTable_data *dnr = NULL;
+
+            rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw,
+                                          ASN_INTEGER, sizeof(val_cw), NULL,
+                                          nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw,
+                                           ASN_INTEGER, sizeof(val_cw), NULL,
+                                           nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cw,
+                                           ASN_INTEGER, sizeof(val_cw), NULL,
+                                           nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cw,
+                                           ASN_INTEGER, sizeof(val_cw), NULL,
+                                           nr_rs, OID_LENGTH(nr_rs));
+            for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
+                struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
+                if (p && strcmp(p->lookupCtlOperationName, "nr") == 0)
+                    dnr = p;
+            }
+            OK(rc == SNMP_ERR_NOERROR && dnr != NULL &&
+               dnr->lookupCtlRowStatus == RS_NOTREADY,
+               "createAndWait without TargetAddress enters RS_NOTREADY");
+
+            /* Direct notReady -> notInService without TargetAddress fails */
+            rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_nis,
+                                          ASN_INTEGER, sizeof(val_nis), NULL,
+                                          nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_nis,
+                                           ASN_INTEGER, sizeof(val_nis), NULL,
+                                           nr_rs, OID_LENGTH(nr_rs));
+            OK(rc == SNMP_ERR_NOERROR &&
+               write_lookupCtlRowStatus(ACTION, (u_char *)&val_nis,
+                                        ASN_INTEGER, sizeof(val_nis), NULL,
+                                        nr_rs, OID_LENGTH(nr_rs)) ==
+               SNMP_ERR_INCONSISTENTVALUE,
+               "write_lookupCtlRowStatus rejects notReady->notInService without TargetAddress");
+            write_lookupCtlRowStatus(UNDO, (u_char *)&val_nis, ASN_INTEGER,
+                                     sizeof(val_nis), NULL, nr_rs,
+                                     OID_LENGTH(nr_rs));
+            OK(dnr && dnr->lookupCtlRowStatus == RS_NOTREADY,
+               "UNDO keeps RS_NOTREADY after failed notInService transition");
+
+            /* Setting TargetAddress promotes notReady -> notInService */
+            rc = write_lookupCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                              ASN_OCTET_STR, 9, NULL,
+                                              nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            OK(rc == SNMP_ERR_NOERROR && dnr &&
+               dnr->lookupCtlRowStatus == RS_NOTINSERVICE,
+               "setting TargetAddress promotes RS_NOTREADY to RS_NOTINSERVICE");
+
+            /* Clearing TargetAddress or setting unknown type demotes to notReady */
+            rc = write_lookupCtlTargetAddress(RESERVE1, (u_char *)"",
+                                              ASN_OCTET_STR, 0, NULL,
+                                              nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"",
+                                               ASN_OCTET_STR, 0, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"",
+                                               ASN_OCTET_STR, 0, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"",
+                                               ASN_OCTET_STR, 0, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            OK(rc == SNMP_ERR_NOERROR && dnr &&
+               dnr->lookupCtlRowStatus == RS_NOTREADY,
+               "clearing TargetAddress demotes RS_NOTINSERVICE to RS_NOTREADY");
+
+            rc = write_lookupCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                              ASN_OCTET_STR, 9, NULL,
+                                              nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_unk,
+                                                   ASN_INTEGER, sizeof(val_unk),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_unk,
+                                                   ASN_INTEGER, sizeof(val_unk),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&val_unk,
+                                                   ASN_INTEGER, sizeof(val_unk),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&val_unk,
+                                                   ASN_INTEGER, sizeof(val_unk),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            OK(rc == SNMP_ERR_NOERROR && dnr &&
+               dnr->lookupCtlRowStatus == RS_NOTREADY,
+               "setting TargetAddressType=unknown demotes RS_NOTINSERVICE to RS_NOTREADY");
+
+            rc = write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_ipv4,
+                                                  ASN_INTEGER, sizeof(val_ipv4),
+                                                  NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_ipv4,
+                                                   ASN_INTEGER, sizeof(val_ipv4),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&val_ipv4,
+                                                   ASN_INTEGER, sizeof(val_ipv4),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&val_ipv4,
+                                                   ASN_INTEGER, sizeof(val_ipv4),
+                                                   NULL, nr_at, OID_LENGTH(nr_at));
+            OK(rc == SNMP_ERR_NOERROR && dnr &&
+               dnr->lookupCtlRowStatus == RS_NOTINSERVICE,
+               "restoring valid TargetAddressType promotes RS_NOTREADY to RS_NOTINSERVICE");
+        }
+
         /* Duplicate varbinds in a single SET PDU must fail in RESERVE2 and FREE cleanly */
         {
             oid r2_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'o', '1', 2, 'r', '2' };
