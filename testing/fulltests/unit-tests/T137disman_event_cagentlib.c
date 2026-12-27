@@ -1125,6 +1125,27 @@ test_main(void)
            "parse_mteTTable preserves 32-byte owner/name and 255-byte comment");
         if (row)
             mteTrigger_removeEntry(row);
+
+        /*
+         * 15. _mteTDTable clears SYSUPT for custom discont OID and
+         *     _mteTBlTable clears BSTART when startup is false.
+         */
+        {
+            char td_line[] = "\"o137\" \"fclear\" .1.3.6.1.2.1.2.2.1.19.1 0 2";
+            char tbl_line[] = "\"o137\" \"fclear\" 2 0 \"\" \"\" \"\" \"\"";
+            struct mteTrigger *trig;
+
+            parse_mteTDTable("_mteTDTable", td_line);
+            parse_mteTBlTable("_mteTBlTable", tbl_line);
+            row = netsnmp_tdata_row_first(trigger_table_data);
+            trig = (row && row->data) ? (struct mteTrigger *)row->data : NULL;
+            OK(trig != NULL &&
+               !(trig->flags & MTE_TRIGGER_FLAG_SYSUPT) &&
+               !(trig->flags & MTE_TRIGGER_FLAG_BSTART),
+               "persistent _mteTDTable/_mteTBlTable clear default SYSUPT and BSTART flags");
+            if (row)
+                mteTrigger_removeEntry(row);
+        }
     }
 
     /*
@@ -1242,7 +1263,12 @@ test_main(void)
 
     {
         char line_t_empty[] = "\"o137\" \"\"";
+        char line_t_good[] = "\"o137\" \"tblop\" \"\" 0 0 .1.3.6.1.2.1.1.3.0 0 \"\" \"\" 0 60 \"\" \"\" 2 2 1 \"\"";
+        char line_tbl_bad[] = "\"o137\" \"tblop\" 7 5 \"\" \"\" \"\" \"\"";
         size_t before_cnt = CONTAINER_SIZE(trigger_table_data->container);
+        netsnmp_variable_list idx_o, idx_n;
+        netsnmp_tdata_row *trow;
+        struct mteTrigger *te;
 
         parse_mteTTable("mteTriggerTable", line_t_empty);
         {
@@ -1262,6 +1288,23 @@ test_main(void)
             OK(CONTAINER_SIZE(trigger_table_data->container) == before_cnt,
                "parse_mteT* parsers reject empty name and index-only lines");
         }
+
+        parse_mteTTable("mteTriggerTable", line_t_good);
+        parse_mteTBlTable("mteTriggerBooleanTable", line_tbl_bad);
+        memset(&idx_o, 0, sizeof(idx_o));
+        memset(&idx_n, 0, sizeof(idx_n));
+        snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR, "o137", 4);
+        snmp_set_var_typed_value(&idx_n, ASN_PRIV_IMPLIED_OCTET_STR, "tblop", 5);
+        idx_o.next_variable = &idx_n;
+        trow = netsnmp_tdata_row_get_byidx(trigger_table_data, &idx_o);
+        te = trow ? (struct mteTrigger *)trow->data : NULL;
+        OK(te != NULL &&
+           te->mteTBoolComparison >= MTE_BOOL_UNEQUAL &&
+           te->mteTBoolComparison <= MTE_BOOL_GREATEREQUAL,
+           "parse_mteTBlTable clamps out-of-range mteTriggerBooleanComparison");
+        snmp_reset_var_buffers(&idx_o);
+        snmp_reset_var_buffers(&idx_n);
+        if (trow) mteTrigger_removeEntry(trow);
     }
 
     if (cli) {

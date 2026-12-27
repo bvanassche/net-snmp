@@ -1075,6 +1075,12 @@ _parse_mteTDCols( char *line, struct mteTrigger *entry, int bcomp )
         vp   = entry->mteDeltaDiscontID;
         line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
                                     &entry->mteDeltaDiscontID_len);
+        if (snmp_oid_compare(entry->mteDeltaDiscontID,
+                             entry->mteDeltaDiscontID_len,
+                             _sysUpTime_instance, _sysUpTime_inst_len) != 0)
+            entry->flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
+        else
+            entry->flags |= MTE_TRIGGER_FLAG_SYSUPT;
     }
     if (line) {
         tmp = 0;
@@ -1242,20 +1248,33 @@ _parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
         if (line) {
             tmp = 0;
             line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
+            if (tmp < MTE_BOOL_UNEQUAL || tmp > MTE_BOOL_GREATEREQUAL) {
+                config_perror("invalid mteTriggerBooleanComparison");
+                tmp = MTE_BOOL_UNEQUAL;
+            }
             entry->mteTBoolComparison = tmp;
         }
         line = read_config_read_data_long(line, &entry->mteTBoolValue);
         if (line) {
             tmp = 0;
             line = read_config_read_data(ASN_UNSIGNED,  line, &tmp, NULL);
+            entry->flags &= ~MTE_TRIGGER_FLAG_BSTART;
             if (tmp == TV_TRUE)
                 entry->flags |= MTE_TRIGGER_FLAG_BSTART;
         }
     } else {
         if (line) {
+            unsigned int op;
+
             tmp = 0;
             line = read_config_read_data(ASN_UNSIGNED,  line, &tmp, NULL);
-            entry->mteTBoolComparison = ( tmp & 0x0f );
+            op = (tmp & 0x0f);
+            if (op < MTE_BOOL_UNEQUAL || op > MTE_BOOL_GREATEREQUAL) {
+                config_perror("invalid mteTriggerBooleanComparison");
+                op = MTE_BOOL_UNEQUAL;
+            }
+            entry->mteTBoolComparison = op;
+            entry->flags             &= ~MTE_TRIGGER_FLAG_BSTART;
             entry->flags             |= ( tmp & MTE_TRIGGER_FLAG_BSTART );
         }
         line = read_config_read_data_long(line, &entry->mteTBoolValue);
