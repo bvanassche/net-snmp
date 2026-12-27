@@ -99,6 +99,10 @@ sched_callback( unsigned int reg, void *magic )
         return;
     }
     if (entry->deleted || (entry->flags & SCHEDULE_FLAG_NO_OWNER) ||
+        !(entry->flags & SCHEDULE_FLAG_ENABLED) ||
+        !(entry->flags & SCHEDULE_FLAG_ACTIVE) ||
+        (entry->schedType == SCHED_TYPE_ONESHOT &&
+         (entry->flags & SCHEDULE_FLAG_DONE)) ||
         (entry->schedStorageType != ST_READONLY && !entry->session))
         return;
 
@@ -106,6 +110,8 @@ sched_callback( unsigned int reg, void *magic )
     entry->has_last_run_mono = 1;
     entry->in_use++;
     entry->schedLastRun = time(NULL);
+    if (entry->schedType == SCHED_TYPE_ONESHOT)
+        entry->flags |= SCHEDULE_FLAG_DONE;
     entry->schedTriggers++;
 
     DEBUGMSGTL(( "disman:schedule:callback", "assignment "));
@@ -493,7 +499,7 @@ _sched_nextTime_at_tv( struct schedTable_entry *entry,
         break;
 
     case SCHED_TYPE_ONESHOT:
-        if ( entry->schedLastRun ) {
+        if ( entry->flags & SCHEDULE_FLAG_DONE ) {
             DEBUGMSGTL(("disman:schedule:time", "one-shot: expired (%ld) %s",
                         (long) entry->schedNextRun,
                         ctime(&entry->schedNextRun)));

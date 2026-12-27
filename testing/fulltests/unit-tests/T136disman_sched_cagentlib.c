@@ -184,12 +184,12 @@ init_schedTable();
                "sched_nextTime registers alarm for SCHED_TYPE_CALENDAR");
 
             entry->schedType = SCHED_TYPE_ONESHOT;
-            entry->schedLastRun = 0;
+            entry->schedLastRun = time(NULL);
             sched_nextTime(entry);
             OK(entry->schedCallbackID != 0 && entry->schedNextRun > 0,
                "sched_nextTime registers alarm for SCHED_TYPE_ONESHOT");
 
-            entry->schedLastRun = time(NULL);
+            entry->flags |= SCHEDULE_FLAG_DONE;
             sched_nextTime(entry);
             OK(entry->schedCallbackID == 0,
                "sched_nextTime does not re-arm expired SCHED_TYPE_ONESHOT");
@@ -1317,6 +1317,82 @@ init_schedTable();
         }
 #endif
 
+        /* Switching an already-run periodic row to one-shot arms it and reports
+         * enabled(1) until one-shot fires and sets SCHEDULE_FLAG_DONE */
+        {
+            netsnmp_tdata_row *os_row;
+            struct schedTable_entry *ose;
+            long os_type = SCHED_TYPE_ONESHOT;
+
+            os_row = schedTable_createEntry("o136", "oneshot_sw");
+            ose = (os_row && os_row->data) ?
+                  (struct schedTable_entry *)os_row->data : NULL;
+            if (ose) {
+                ose->schedType = SCHED_TYPE_PERIODIC;
+                ose->schedInterval = 60;
+                ose->schedStorageType = ST_READONLY;
+                ose->flags = SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ENABLED |
+                             SCHEDULE_FLAG_ACTIVE;
+                ose->schedLastRun = time(NULL) - 10;
+                memset(ose->schedWeekDay, 0xfe, sizeof(ose->schedWeekDay));
+                memset(ose->schedMonth, 0xff, sizeof(ose->schedMonth));
+                ose->schedMonth[1] = 0xf0;
+                memset(ose->schedDay, 0xff, 4);
+                ose->schedDay[3] = 0xfe;
+                memset(ose->schedHour, 0xff, sizeof(ose->schedHour));
+                memset(ose->schedMinute, 0xff, 7);
+                ose->schedMinute[7] = 0xf0;
+
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDTYPE;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "oneshot_sw", 10);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                netsnmp_insert_tdata_row(req, os_row);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, os_type);
+                req->requestvb = &vb;
+                reqinfo->mode = MODE_SET_COMMIT;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+
+                snmp_reset_var_buffers(&vb);
+                tinfo->colnum = COLUMN_SCHEDOPERSTATUS;
+                reqinfo->mode = MODE_GET;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK(ose->schedCallbackID != 0 &&
+                   !(ose->flags & SCHEDULE_FLAG_DONE) &&
+                   vb.type == ASN_INTEGER && vb.val.integer &&
+                   *vb.val.integer == 1,
+                   "switching periodic row to oneshot arms it and reports enabled(1)");
+
+                snmp_reset_var_buffers(&vb);
+                sched_callback(ose->schedCallbackID, ose);
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK((ose->flags & SCHEDULE_FLAG_DONE) != 0 &&
+                   ose->schedCallbackID == 0 &&
+                   vb.type == ASN_INTEGER && vb.val.integer &&
+                   *vb.val.integer == 3,
+                   "fired oneshot sets SCHEDULE_FLAG_DONE and reports finished(3)");
+
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                schedTable_removeEntry(os_row);
+            } else {
+                OK(0, "setup oneshot switch test");
+                OK(0, "setup oneshot fired test");
+            }
+        }
+
         netsnmp_handler_registration_free(reginfo);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
@@ -1385,6 +1461,35 @@ init_schedTable();
         OK(n_repeat == 0 && n_cron == 0 && n_at == 0 && n_st == 0 &&
            cb_after == cb_before - 1,
            "shutdown_schedConf unregisters config handlers and store callback cleanly");
+    }
+
+    {
+        char oneshot_done[] = "\"o136\" \"done1\" \"d\" 0 0x00000000000000000000000000000100000000000000 \"\" .1.3.6.1 0 3 35";
+        char periodic_done[] = "\"o136\" \"per1\" \"d\" 60 0x00000000000000000000000000000000000000000000 \"\" .1.3.6.1 0 1 35";
+        netsnmp_tdata_row *dr, *pr;
+        struct schedTable_entry *de, *pe;
+
+        init_schedule_container();
+        parse_schedTable("_schedTable", oneshot_done);
+        parse_schedTable("_schedTable", periodic_done);
+        dr = schedTable_findEntry("o136", "done1");
+        pr = schedTable_findEntry("o136", "per1");
+        de = (dr && dr->data) ? (struct schedTable_entry *)dr->data : NULL;
+        pe = (pr && pr->data) ? (struct schedTable_entry *)pr->data : NULL;
+        OK(de != NULL && (de->flags & SCHEDULE_FLAG_DONE) != 0 &&
+           de->schedCallbackID == 0 &&
+           pe != NULL && (pe->flags & SCHEDULE_FLAG_DONE) == 0,
+           "parse_schedTable preserves SCHEDULE_FLAG_DONE only on one-shot entries");
+        if (dr)
+            schedTable_removeEntry(dr);
+        if (pr)
+            schedTable_removeEntry(pr);
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
+        if (schedule_table) {
+            netsnmp_tdata_delete_table(schedule_table);
+            schedule_table = NULL;
+        }
+#endif
     }
 }
 

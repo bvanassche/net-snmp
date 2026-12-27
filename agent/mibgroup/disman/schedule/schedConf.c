@@ -484,7 +484,10 @@ parse_schedTable( const char *token, char *line )
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp & (SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE));
+        entry->flags |= (tmp & (SCHEDULE_FLAG_ENABLED |
+                                SCHEDULE_FLAG_ACTIVE  |
+                                ((entry->schedType == SCHED_TYPE_ONESHOT) ?
+                                 SCHEDULE_FLAG_DONE : 0)));
     }
     entry->schedStorageType = ST_NONVOLATILE;
     netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
@@ -579,7 +582,10 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
                                              cptr ? end - cptr : 0,
                                              (u_long)(entry->flags &
                                                       (SCHEDULE_FLAG_ENABLED |
-                                                       SCHEDULE_FLAG_ACTIVE)));
+                                                       SCHEDULE_FLAG_ACTIVE  |
+                                                       ((entry->schedType ==
+                                                         SCHED_TYPE_ONESHOT) ?
+                                                        SCHEDULE_FLAG_DONE : 0))));
         if (cptr && entry->session)
             cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
         if (cptr)

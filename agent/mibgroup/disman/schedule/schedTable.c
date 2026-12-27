@@ -260,7 +260,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
                  * Check for one-shot entries that have already fired
                  */
                 if ((entry->schedType == SCHED_TYPE_ONESHOT) &&
-                    (entry->schedLastRun != 0 ))
+                    (entry->flags & SCHEDULE_FLAG_DONE))
                     ret = 3;  /* finished(3) */
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER, ret);
                 break;
@@ -678,7 +678,10 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 entry->schedValue = *request->requestvb->val.integer;
                 break;
             case COLUMN_SCHEDTYPE:
-                entry->schedType  = *request->requestvb->val.integer;
+                if (entry->schedType != *request->requestvb->val.integer) {
+                    entry->schedType = *request->requestvb->val.integer;
+                    entry->flags &= ~SCHEDULE_FLAG_DONE;
+                }
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDADMINSTATUS:

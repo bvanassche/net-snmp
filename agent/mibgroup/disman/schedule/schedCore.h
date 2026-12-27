@@ -18,6 +18,7 @@ config_require(utilities/iquery);
 #define SCHEDULE_FLAG_VALID       0x04    /* for row creation/undo */
 #define SCHEDULE_FLAG_NO_OWNER    0x08    /* missing owner session */
 #define SCHEDULE_FLAG_OWN_SESSION 0x10    /* owns session pointer  */
+#define SCHEDULE_FLAG_DONE        0x20    /* completed one-shot    */
 
     /*
      * All Schedule-MIB OCTET STRING objects are either short (32-char)

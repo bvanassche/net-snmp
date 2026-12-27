@@ -1062,6 +1062,16 @@ run_t126(void)
         s->schedStorageType = ST_NONVOLATILE;
         s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE;
     }
+    srow = schedTable_createEntry("o126", "schz1");
+    if (srow && srow->data) {
+        struct schedTable_entry *s = (struct schedTable_entry *)srow->data;
+
+        s->schedMinute[0] = 0x01;
+        s->schedType = SCHED_TYPE_ONESHOT;
+        s->schedStorageType = ST_NONVOLATILE;
+        s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                   SCHEDULE_FLAG_DONE;
+    }
     store_schedTable(0, 0, NULL, NULL);
 #endif
 
@@ -1728,20 +1738,23 @@ run_t126(void)
         {
             char           *scpy = t126_find_line_payload(content,
                                                           "_schedTable ",
-                                                          NULL, NULL);
+                                                          "\"schok\"", NULL);
+            char           *dcpy = t126_find_line_payload(content,
+                                                          "_schedTable ",
+                                                          "\"schz1\"", NULL);
             struct schedTable_entry *rs;
+            struct schedTable_entry *ds;
 
+            while ((srow = netsnmp_tdata_row_first(schedule_table)) != NULL) {
+                struct schedTable_entry *s =
+                    (struct schedTable_entry *)
+                    netsnmp_tdata_remove_and_delete_row(schedule_table,
+                                                        srow);
+                free(s);
+            }
             if (scpy) {
-                if (srow) {
-                    struct schedTable_entry *s =
-                        (struct schedTable_entry *)
-                        netsnmp_tdata_remove_and_delete_row(schedule_table,
-                                                            srow);
-                    free(s);
-                    srow = NULL;
-                }
                 parse_schedTable("_schedTable", scpy);
-                srow = netsnmp_tdata_row_first(schedule_table);
+                srow = schedTable_findEntry("o126", "schok");
                 free(scpy);
             }
             rs = (srow && srow->data) ?
@@ -1758,6 +1771,21 @@ run_t126(void)
                (SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
                 SCHEDULE_FLAG_VALID),
                "parse_schedTable reloads _schedTable time_bits, flags, and scalars intact");
+
+            if (dcpy) {
+                parse_schedTable("_schedTable", dcpy);
+                srow = schedTable_findEntry("o126", "schz1");
+                free(dcpy);
+            } else {
+                srow = NULL;
+            }
+            ds = (srow && srow->data) ?
+                 (struct schedTable_entry *)srow->data : NULL;
+            OK(ds != NULL &&
+               ds->schedType == SCHED_TYPE_ONESHOT &&
+               (ds->flags & SCHEDULE_FLAG_DONE) == SCHEDULE_FLAG_DONE &&
+               ds->schedCallbackID == 0,
+               "store/parse_schedTable preserve SCHEDULE_FLAG_DONE without re-arming one-shot");
         }
 #endif
 #if defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) && defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE)
@@ -2137,7 +2165,7 @@ run_t126(void)
 #endif
 
 #if defined(USING_DISMAN_SCHEDULE_SCHEDCORE_MODULE) && defined(USING_DISMAN_SCHEDULE_SCHEDCONF_MODULE)
-    if (srow) {
+    while ((srow = netsnmp_tdata_row_first(schedule_table)) != NULL) {
         struct schedTable_entry *s =
             (struct schedTable_entry *)
             netsnmp_tdata_remove_and_delete_row(schedule_table, srow);
