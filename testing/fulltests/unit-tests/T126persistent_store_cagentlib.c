@@ -3139,6 +3139,16 @@ run_t126(void)
             OK(netsnmp_tdata_row_first(expObject_table_data) == NULL,
                "parse_expOTable rejects 0x hex overflow in expObjectOwner");
         }
+        {
+            char bad_oid[] = "\"o126\" \"obad1\" 1 bad::oid 1 .1.3.6.1";
+            char bad_doid[] =
+                "\"o126\" \"obad2\" 1 .1.3.6.1 2 bad::delta_oid 1 .0.0 1";
+
+            parse_expOTable("_expOTable", bad_oid);
+            parse_expOTable("_expOTable", bad_doid);
+            OK(netsnmp_tdata_row_first(expObject_table_data) == NULL,
+               "parse_expOTable rejects invalid OIDs without leaving partial rows");
+        }
 #ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(expObject_table_data);
         expObject_table_data = NULL;

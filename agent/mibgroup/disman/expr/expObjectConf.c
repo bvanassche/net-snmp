@@ -11,6 +11,7 @@
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectConf.h"
 
+#include <ctype.h>
 #include <limits.h>
 
 netsnmp_feature_require(iquery);
@@ -59,18 +60,37 @@ shutdown_expObjectConf(void)
  *
  * ================================================ */
 
-char *
-_parse_expOCols( char *line, struct expObject *entry )
+static char *
+_expOConf_read_oid(char *line, oid *buf, size_t *len, int *errp)
 {
-    void  *vp;
+    const char *tok;
+    void       *vp = buf;
+
+    if (!line)
+        return NULL;
+    tok = skip_white_const(line);
+    *len = MAX_OID_LEN;
+    line = read_config_read_data(ASN_OBJECT_ID, line, &vp, len);
+    if (tok && *tok && *len == 0 &&
+        !(strncmp(tok, "NULL", 4) == 0 &&
+          (tok[4] == '\0' || isspace((unsigned char)tok[4])))) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    return line;
+}
+
+static char *
+_parse_expOCols_checked(char *line, struct expObject *entry, int *errp)
+{
     unsigned int tmp = 0;
 
-    if (line) {
-        vp   = entry->expObjectID;
-        entry->expObjectID_len = MAX_OID_LEN;
-        line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                    &entry->expObjectID_len);
-    }
+    if (errp)
+        *errp = 0;
+    if (line)
+        line = _expOConf_read_oid(line, entry->expObjectID,
+                                  &entry->expObjectID_len, errp);
 
     if (line) {
         tmp = 0;
@@ -81,12 +101,9 @@ _parse_expOCols( char *line, struct expObject *entry )
             entry->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
     }
 
-    if (line) {
-        vp   = entry->expObjDeltaD;
-        entry->expObjDeltaD_len = MAX_OID_LEN;
-        line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                    &entry->expObjDeltaD_len);
-    }
+    if (line)
+        line = _expOConf_read_oid(line, entry->expObjDeltaD,
+                                  &entry->expObjDeltaD_len, errp);
 
     if (line) {
         tmp = 0;
@@ -97,12 +114,9 @@ _parse_expOCols( char *line, struct expObject *entry )
             entry->expObjDiscontinuityType = EXPDISCID_TIMETICKS;
     }
 
-    if (line) {
-        vp   = entry->expObjCond;
-        entry->expObjCond_len = MAX_OID_LEN;
-        line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                    &entry->expObjCond_len);
-    }
+    if (line)
+        line = _expOConf_read_oid(line, entry->expObjCond,
+                                  &entry->expObjCond_len, errp);
 
     if (line) {
         tmp = 0;
@@ -116,6 +130,12 @@ _parse_expOCols( char *line, struct expObject *entry )
     return line;
 }
 
+char *
+_parse_expOCols( char *line, struct expObject *entry )
+{
+    return _parse_expOCols_checked(line, entry, NULL);
+}
+
 
 void
 parse_expOTable(const char *token, char *line)
@@ -123,7 +143,9 @@ parse_expOTable(const char *token, char *line)
     char   owner[EXP_STR1_LEN+1];
     char   oname[EXP_STR1_LEN+1];
     u_long idx = 0;
+    netsnmp_tdata_row *row;
     struct expObject *entry;
+    int    err = 0;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteObjectTable config...  "));
 
@@ -147,16 +169,22 @@ parse_expOTable(const char *token, char *line)
 #endif
         )
         return;
-    entry = expObject_createEntry( owner, oname, idx, 0 );
-    if (!entry)
+    row = expObject_createRow(owner, oname, idx, 0);
+    if (!row || !row->data)
         return;
+    entry = (struct expObject *)row->data;
 
     DEBUGMSG(("disman:expr:conf", "(%s, %s, %lu) ", owner, oname, idx));
     
     /*
      * Read in the accessible column values.
      */
-    line = _parse_expOCols( line, entry );
+    line = _parse_expOCols_checked(line, entry, &err);
+    if (err) {
+        config_perror("invalid OID in _expOTable");
+        expObject_removeEntry(row);
+        return;
+    }
     /*
      * XXX - Will need to read in the 'iquery' access information
      */
