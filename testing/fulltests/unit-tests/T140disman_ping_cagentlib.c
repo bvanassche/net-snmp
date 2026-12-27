@@ -155,6 +155,56 @@ _t140_count_results(const char *owner, const char *name)
 
 static int _t140_ping_trap_seen;
 static int _t140_ping_trap_objs_ok;
+static int _t140_trap_comp_seen;
+static int _t140_trap_fail_seen;
+static long _t140_trap_comp_oper;
+
+static int
+_t140_oper_trap_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    static const oid tr_oid[]   = { 1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0 };
+    static const oid fail_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 2 };
+    static const oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
+    static const oid oper_oid[] = { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 1 };
+    netsnmp_pdu *pdu = (netsnmp_pdu *)serverarg;
+    netsnmp_variable_list *vp;
+    int is_comp = 0;
+    long oper = 0;
+
+    (void)majorID;
+    (void)minorID;
+    (void)clientarg;
+    if (!pdu)
+        return 0;
+
+    for (vp = pdu->variables; vp; vp = vp->next_variable) {
+        if (vp->name_length == OID_LENGTH(tr_oid) &&
+            snmp_oid_compare(vp->name, vp->name_length,
+                             tr_oid, OID_LENGTH(tr_oid)) == 0 &&
+            vp->type == ASN_OBJECT_ID) {
+            size_t len = vp->val_len / sizeof(oid);
+
+            if (len == OID_LENGTH(comp_oid) &&
+                snmp_oid_compare(vp->val.objid, len,
+                                 comp_oid, OID_LENGTH(comp_oid)) == 0) {
+                is_comp = 1;
+                _t140_trap_comp_seen++;
+            } else if (len == OID_LENGTH(fail_oid) &&
+                       snmp_oid_compare(vp->val.objid, len,
+                                        fail_oid, OID_LENGTH(fail_oid)) == 0) {
+                _t140_trap_fail_seen++;
+            }
+        } else if (vp->name_length > OID_LENGTH(oper_oid) &&
+                   snmp_oidtree_compare(oper_oid, OID_LENGTH(oper_oid),
+                                        vp->name, vp->name_length) == 0 &&
+                   vp->type == ASN_INTEGER && vp->val.integer) {
+            oper = *vp->val.integer;
+        }
+    }
+    if (is_comp)
+        _t140_trap_comp_oper = oper;
+    return 0;
+}
 
 static int
 _t140_ping_trap_cb(int majorID, int minorID, void *serverarg, void *clientarg)
@@ -2051,6 +2101,43 @@ test_main(void)
                ctl->probe_failed == 0 && ctl->test_failed == 0,
                "proc_v4 rejects truncated headers, preserves minrtt on timeout, and resets trap state");
 
+            /* One-shot final trap sees OperStatus=3 and filter=0 ignores 0 failures */
+            if (res) {
+                unsigned long saved_freq = ctl->pingCtlFrequency;
+                unsigned long saved_pc = ctl->pingCtlProbeCount;
+
+                init_resultsTable(ctl);
+                res = ctl->pingResults;
+                ctl->pingCtlFrequency = 0;
+                ctl->pingCtlProbeCount = 1;
+                ctl->pingCtlTrapProbeFailureFilter = 0;
+                ctl->pingCtlTrapTestFailureFilter = 0;
+                ctl->probe_failed = 0;
+                ctl->test_failed = 0;
+                ctl->fail_series = 0;
+                icmp_hdr->icmp_seq = 1;
+                _t140_trap_comp_seen = 0;
+                _t140_trap_fail_seen = 0;
+                _t140_trap_comp_oper = 0;
+                snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                       SNMPD_CALLBACK_SEND_TRAP2,
+                                       _t140_oper_trap_cb, NULL);
+                proc_v4((char *)raw, (ssize_t)(20 + 8 + sizeof(struct timeval)),
+                        &tvrecv, (time_t)1004, ctl, NULL, 56,
+                        &minr, &maxr, &sumr, &avgr, 1, 1, 0, 0, pid);
+                snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                         SNMPD_CALLBACK_SEND_TRAP2,
+                                         _t140_oper_trap_cb, NULL, 0);
+                OK(_t140_trap_comp_seen == 1 &&
+                   _t140_trap_comp_oper == 3 &&
+                   _t140_trap_fail_seen == 0,
+                   "proc_v4 sets completed(3) before pingTestCompleted and ignores 0-failure filter");
+                ctl->pingCtlTrapProbeFailureFilter = 1;
+                ctl->pingCtlTrapTestFailureFilter = 1;
+                ctl->pingCtlFrequency = saved_freq;
+                ctl->pingCtlProbeCount = saved_pc;
+            }
+
             /* send_ping_trap emits all 12 DISMAN-PING-MIB objects */
             if (res) {
                 oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
@@ -2621,20 +2708,38 @@ test_main(void)
 
                         pingProbeHistoryTable_del(ctl6);
                         before_hist = pingProbeHistoryTable_count(ctl6);
+                        ctl6->pingCtlFrequency = 0;
                         ctl6->pingCtlProbeCount = 1;
                         ctl6->pingCtlTimeOut = 1;
                         ctl6->probe_failed = 0;
                         ctl6->test_failed = 0;
                         ctl6->fail_series = 0;
+                        free(ctl6->pingCtlTrapGeneration);
+                        ctl6->pingCtlTrapGeneration = malloc(2);
+                        if (ctl6->pingCtlTrapGeneration) {
+                            ctl6->pingCtlTrapGeneration[0] = (char)0x20;
+                            ctl6->pingCtlTrapGeneration[1] = '\0';
+                            ctl6->pingCtlTrapGenerationLen = 1;
+                        }
+                        _t140_trap_comp_seen = 0;
+                        _t140_trap_comp_oper = 0;
+                        snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                               SNMPD_CALLBACK_SEND_TRAP2,
+                                               _t140_oper_trap_cb, NULL);
                         netsnmp_get_monotonic_clock(&tv_start);
                         main_loop(ctl6, fd_sock, 1, ml_pkt, sizeof(ml_pkt),
                                   0, NULL, &sink_addr, F_QUIET,
                                   0, (char *)"loopback", 1000, 16, 0, 0,
                                   outpack, &ident, &tv_start, &sw, &dl);
+                        snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                                 SNMPD_CALLBACK_SEND_TRAP2,
+                                                 _t140_oper_trap_cb, NULL, 0);
                         OK(res6 != NULL && res6->pingResultsSendProbes == 1 &&
                            res6->pingResultsProbeResponses == 0 &&
+                           _t140_trap_comp_seen == 1 &&
+                           _t140_trap_comp_oper == 3 &&
                            pingProbeHistoryTable_count(ctl6) == before_hist + 1,
-                           "IPv6 main_loop normal mode records timeout once pingCtlTimeOut elapses");
+                           "IPv6 main_loop normal mode records timeout and sets completed(3) before final trap");
 
 #if defined(IPV6_RECVERR) && defined(MSG_ERRQUEUE) && defined(SOL_IPV6) && defined(MSG_DONTWAIT) && defined(SO_EE_ORIGIN_ICMP6)
                         {
