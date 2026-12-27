@@ -15,19 +15,20 @@
 #include "disman/schedule/schedTable.h"
 
 netsnmp_feature_require(iquery);
-netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(table_tdata);
 netsnmp_feature_require(tdata_unregister);
 netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_require(date_n_time);
-netsnmp_feature_require(check_vb_uint);
-netsnmp_feature_require(table_tdata_remove_row);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery_pdu_session);
+netsnmp_feature_require(check_vb_uint);
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_storagetype);
+netsnmp_feature_require(check_vb_rowstatus_with_storagetype);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
+netsnmp_feature_require(table_tdata_remove_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 static netsnmp_handler_registration    *sched_reg;
@@ -56,7 +57,11 @@ init_schedTable(void)
                                             schedTable_handler,
                                             schedTable_oid,
                                             schedTable_oid_len,
+#ifndef NETSNMP_NO_WRITE_SUPPORT
                                             HANDLER_CAN_RWRITE);
+#else /* !NETSNMP_NO_WRITE_SUPPORT */
+                                            HANDLER_CAN_RONLY);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     if (!reg)
         return;
 
@@ -106,7 +111,7 @@ shutdown_schedTable(void)
     }
 }
 
-
+#ifndef NETSNMP_NO_WRITE_SUPPORT
 /** Cleans up unvalidated rows created during RESERVE2 on FREE or UNDO. */
 static void
 _schedTable_cleanup_new_row(netsnmp_request_info *requests)
@@ -143,6 +148,7 @@ _schedTable_cleanup_new_row(netsnmp_request_info *requests)
         }
     }
 }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 /** handles requests for the schedTable table */
 int
@@ -154,13 +160,15 @@ schedTable_handler(netsnmp_mib_handler *handler,
 
     netsnmp_request_info       *request;
     netsnmp_table_request_info *tinfo;
-    netsnmp_tdata_row          *row;
     struct schedTable_entry    *entry;
     size_t len;
     char  *cp;
+    int    ret;
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    netsnmp_tdata_row          *row;
     char   owner[SCHED_STR1_LEN+1];
     char   name[ SCHED_STR1_LEN+1];
-    int    ret;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
     DEBUGMSGTL(("disman:schedule:mib", "Schedule handler (%d)\n",
                                         reqinfo->mode));
@@ -181,7 +189,6 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 continue;
             }
             tinfo = netsnmp_extract_table_info( request);
-
 
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
@@ -242,11 +249,11 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER, ret);
                 break;
             case COLUMN_SCHEDOPERSTATUS:
-                ret = ((entry->flags & SCHEDULE_FLAG_NO_OWNER) ||
-                       (entry->schedStorageType != ST_READONLY &&
-                        !entry->session)) ? 2 :
-                      ((entry->flags & SCHEDULE_FLAG_ENABLED) &&
-                       (entry->flags & SCHEDULE_FLAG_ACTIVE)) ?
+                ret = ((entry->flags & SCHEDULE_FLAG_ENABLED) &&
+                       (entry->flags & SCHEDULE_FLAG_ACTIVE) &&
+                       !(entry->flags & SCHEDULE_FLAG_NO_OWNER) &&
+                       (entry->schedStorageType == ST_READONLY ||
+                        entry->session != NULL)) ?
                           1 /* enabled */ : 2 /* disabled */;
                 /*
                  * Check for one-shot entries that have already fired
@@ -293,6 +300,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
         /*
          * Write-support
          */
+#ifndef NETSNMP_NO_WRITE_SUPPORT
     case MODE_SET_RESERVE1:
         for (request = requests; request; request = request->next) {
             if (request->processed)
@@ -585,38 +593,53 @@ schedTable_handler(netsnmp_mib_handler *handler,
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
                 memset(entry->schedDescr, 0, sizeof(entry->schedDescr));
-                memcpy(entry->schedDescr, request->requestvb->val.string,
-                                          request->requestvb->val_len);
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedDescr, request->requestvb->val.string,
+                                              request->requestvb->val_len);
                 break;
             case COLUMN_SCHEDINTERVAL:
                 entry->schedInterval = *request->requestvb->val.integer;
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDWEEKDAY:
-                entry->schedWeekDay[0] = request->requestvb->val.string[0];
+                memset(entry->schedWeekDay, 0, sizeof(entry->schedWeekDay));
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedWeekDay, request->requestvb->val.string,
+                           request->requestvb->val_len);
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDMONTH:
-                entry->schedMonth[0] = request->requestvb->val.string[0];
-                entry->schedMonth[1] = request->requestvb->val.string[1];
+                memset(entry->schedMonth, 0, sizeof(entry->schedMonth));
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedMonth, request->requestvb->val.string,
+                           request->requestvb->val_len);
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDDAY:
                 memset(entry->schedDay, 0, sizeof(entry->schedDay));
-                memcpy(entry->schedDay, request->requestvb->val.string,
-                                        request->requestvb->val_len);
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedDay, request->requestvb->val.string,
+                                            request->requestvb->val_len);
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDHOUR:
-                entry->schedHour[0]  = request->requestvb->val.string[0];
-                entry->schedHour[1]  = request->requestvb->val.string[1];
-                entry->schedHour[2]  = request->requestvb->val.string[2];
+                memset(entry->schedHour, 0, sizeof(entry->schedHour));
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedHour, request->requestvb->val.string,
+                           request->requestvb->val_len);
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDMINUTE:
                 memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
-                memcpy(entry->schedMinute, request->requestvb->val.string,
-                                           request->requestvb->val_len);
+                if (request->requestvb->val_len > 0 &&
+                    request->requestvb->val.string)
+                    memcpy(entry->schedMinute, request->requestvb->val.string,
+                                               request->requestvb->val_len);
                 recalculate = 1;
                 break;
             case COLUMN_SCHEDCONTEXTNAME:
@@ -688,6 +711,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
         }
         snmp_store_needed(NULL);
         break;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     }
     return SNMP_ERR_NOERROR;
 }

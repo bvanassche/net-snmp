@@ -2507,6 +2507,7 @@ test_main(void)
          *     defer freeing entry and closing entry->session until unwind and
          *     skip post-query error updates and sched_nextTime().
          */
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         cli_ss = _t131_open_cb_client(ag_srv);
         srow = schedTable_createEntry("o131", "sched_nested");
         if (srow && srow->data && cli_ss) {
@@ -2542,6 +2543,7 @@ test_main(void)
             if (cli_ss)
                 snmp_close(cli_ss);
         }
+#endif
 
         /*
          * 3c. Dynamic (non-ST_READONLY) schedTable entry with NULL session

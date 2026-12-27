@@ -24,6 +24,7 @@ return 0;
 #endif
 
 #if defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && \
+    !defined(NETSNMP_NO_WRITE_SUPPORT) && \
     (!defined(NETSNMP_DISABLE_SNMPV2C) || !defined(NETSNMP_DISABLE_SNMPV1))
 static char _t136_last_ctx[SCHED_STR1_LEN + 1];
 static int  _t136_cb_calls;
@@ -386,6 +387,7 @@ init_schedTable();
 
     /* 8. sched_callback honors non-empty schedContextName. */
 #if defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && \
+    !defined(NETSNMP_NO_WRITE_SUPPORT) && \
     (!defined(NETSNMP_DISABLE_SNMPV2C) || !defined(NETSNMP_DISABLE_SNMPV1))
     {
 #ifdef EIGHTBIT_SUBIDS
@@ -404,10 +406,10 @@ init_schedTable();
         OK(srv != NULL && cli != NULL && crow != NULL && crow->data != NULL,
            "created callback session and schedTable row for context test");
         if (cli && crow && crow->data) {
-#ifndef NETSNMP_DISABLE_SNMPV2C
-            cli->version = SNMP_VERSION_2c;
-#else
+#ifdef NETSNMP_DISABLE_SNMPV2C
             cli->version = SNMP_VERSION_1;
+#else
+            cli->version = SNMP_VERSION_2c;
 #endif
             free(cli->community);
             cli->community = (u_char *)strdup("public");

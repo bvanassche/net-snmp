@@ -113,6 +113,9 @@ sched_callback( unsigned int reg, void *magic )
                                              entry->schedVariable_len));
     DEBUGMSG((   "disman:schedule:callback", " = %ld\n", entry->schedValue));
 
+#ifdef NETSNMP_NO_WRITE_SUPPORT
+    ret = SNMP_ERR_NOTWRITABLE;
+#else /* NETSNMP_NO_WRITE_SUPPORT */
     {
         netsnmp_session *sess;
         netsnmp_pdu     *pdu, *response = NULL;
@@ -150,6 +153,7 @@ sched_callback( unsigned int reg, void *magic )
             }
         }
     }
+#endif /* NETSNMP_NO_WRITE_SUPPORT */
     if (!entry->deleted) {
         if ( ret != SNMP_ERR_NOERROR ) {
             DEBUGMSGTL(( "disman:schedule:callback",
