@@ -25,6 +25,7 @@ netsnmp_feature_require(table_tdata_remove_row);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(check_vb_oid);
+netsnmp_feature_require(check_vb_storagetype);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
@@ -174,6 +175,11 @@ schedTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct schedTable_entry *)
                     netsnmp_tdata_extract_entry(request);
+            if (!entry || !(entry->flags & SCHEDULE_FLAG_VALID)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_NOSUCHINSTANCE);
+                continue;
+            }
             tinfo = netsnmp_extract_table_info( request);
 
 
@@ -236,8 +242,12 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER, ret);
                 break;
             case COLUMN_SCHEDOPERSTATUS:
-                ret = (entry->flags & SCHEDULE_FLAG_ENABLED ) ?
-                           TV_TRUE : TV_FALSE;
+                ret = ((entry->flags & SCHEDULE_FLAG_NO_OWNER) ||
+                       (entry->schedStorageType != ST_READONLY &&
+                        !entry->session)) ? 2 :
+                      ((entry->flags & SCHEDULE_FLAG_ENABLED) &&
+                       (entry->flags & SCHEDULE_FLAG_ACTIVE)) ?
+                          1 /* enabled */ : 2 /* disabled */;
                 /*
                  * Check for one-shot entries that have already fired
                  */
@@ -269,7 +279,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_SCHEDROWSTATUS:
                 ret = (entry->flags & SCHEDULE_FLAG_ACTIVE ) ?
-                           TV_TRUE : TV_FALSE;
+                           RS_ACTIVE : RS_NOTINSERVICE;
                 snmp_set_var_typed_integer(request->requestvb, ASN_INTEGER, ret);
                 break;
             case COLUMN_SCHEDTRIGGERS:
@@ -319,34 +329,46 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 }
                 break;
             case COLUMN_SCHEDWEEKDAY:
-                ret = netsnmp_check_vb_type_and_size(
+                ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, 1);
-                /* XXX - check for bit(7) set */
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len == 1 &&
+                    (!request->requestvb->val.string ||
+                     (request->requestvb->val.string[0] & 0x01)))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
                 }
                 break;
             case COLUMN_SCHEDMONTH:
-                ret = netsnmp_check_vb_type_and_size(  /* max_size ?? */
+                ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, 2);
-                /* XXX - check for bit(12)-bit(15) set */
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len == 2 &&
+                    (!request->requestvb->val.string ||
+                     (request->requestvb->val.string[1] & 0x0f)))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
                 }
                 break;
             case COLUMN_SCHEDDAY:
-                ret = netsnmp_check_vb_type_and_size(  /* max_size ?? */
+                ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, 4+4);
-                /* XXX - check for bit(62) or bit(63) set */
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len == 8 &&
+                    (!request->requestvb->val.string ||
+                     (request->requestvb->val.string[7] & 0x03)))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
                 }
                 break;
             case COLUMN_SCHEDHOUR:
-                ret = netsnmp_check_vb_type_and_size(  /* max_size ?? */
+                ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, 3);
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
@@ -354,9 +376,13 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 }
                 break;
             case COLUMN_SCHEDMINUTE:
-                ret = netsnmp_check_vb_type_and_size(  /* max_size ?? */
+                ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, 8);
-                /* XXX - check for bit(60)-bit(63) set */
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len == 8 &&
+                    (!request->requestvb->val.string ||
+                     (request->requestvb->val.string[7] & 0x0f)))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
@@ -395,23 +421,29 @@ schedTable_handler(netsnmp_mib_handler *handler,
             case COLUMN_SCHEDADMINSTATUS:
                 ret = netsnmp_check_vb_truthvalue( request->requestvb );
                 if (ret != SNMP_ERR_NOERROR) {
-                    netsnmp_set_request_error(reqinfo, request,
-                                              SNMP_ERR_WRONGTYPE);
+                    netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
                 }
                 break;
             case COLUMN_SCHEDSTORAGETYPE:
                 ret = netsnmp_check_vb_int_range( request->requestvb,
-                                                  ST_NONE, ST_READONLY );
-                /* XXX - check valid/consistent assignments */
+                                                  ST_OTHER, ST_READONLY );
+                if (ret == SNMP_ERR_NOERROR)
+                    ret = netsnmp_check_vb_storagetype(
+                              request->requestvb,
+                              entry ? entry->schedStorageType : ST_NONE);
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
                 }
                 break;
             case COLUMN_SCHEDROWSTATUS:
-                ret = netsnmp_check_vb_rowstatus( request->requestvb,
-                          (entry ? RS_ACTIVE: RS_NONEXISTENT));
+                ret = netsnmp_check_vb_rowstatus_with_storagetype(
+                          request->requestvb,
+                          (entry ? ((entry->flags & SCHEDULE_FLAG_ACTIVE) ?
+                                    RS_ACTIVE : RS_NOTINSERVICE)
+                                 : RS_NONEXISTENT),
+                          (entry ? entry->schedStorageType : ST_NONE));
                 /* XXX - check consistency assignments */
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
@@ -493,6 +525,11 @@ schedTable_handler(netsnmp_mib_handler *handler,
             tinfo = netsnmp_extract_table_info(request);
             entry = (struct schedTable_entry *)
                     netsnmp_tdata_extract_entry(request);
+            if (!entry && tinfo && tinfo->indexes) {
+                row = netsnmp_tdata_row_get_byidx(schedule_table,
+                                                  tinfo->indexes);
+                entry = (struct schedTable_entry *)netsnmp_tdata_row_entry(row);
+            }
             if (!entry) {
                 if (tinfo && tinfo->colnum == COLUMN_SCHEDROWSTATUS &&
                     *request->requestvb->val.integer == RS_DESTROY)

@@ -462,7 +462,7 @@ init_schedTable();
     }
 #endif
 
-    /* 5. parse_sched_periodic validation, parse_schedTable bounds & NULL container. */
+    /* 9. parse_sched_periodic validation, parse_schedTable bounds & NULL container. */
     {
         char periodic_no_oid[] = "60";
         char periodic_neg[] = "-5 .1.3.6.1.2.1.1.4.0 = 1";
@@ -512,7 +512,7 @@ init_schedTable();
             schedTable_removeEntry(crow);
     }
 
-    /* 6. parse_sched_timed negative reverse days, ranges, and invalid specs. */
+    /* 10. parse_sched_timed negative reverse days, ranges, and invalid specs. */
     {
         char cron_bad[] = "bad * * * * .1.3.6.1.2.1.1.4.0 = 1";
         char cron_range[] = "1-5 * * * * .1.3.6.1.2.1.1.4.0 = 1";
@@ -572,8 +572,6 @@ init_schedTable();
         char r2[] = "30 .1.3.6.1.2.1.1.4.0 = 2";
         netsnmp_tdata_row *dyn_row, *srow;
         struct schedTable_entry *se;
-        size_t before_cnt = CONTAINER_SIZE(schedule_table->container);
-        long rs = RS_CREATEANDWAIT;
 
         dyn_row = schedTable_createEntry("o136", "dyn_keep");
         parse_sched_periodic("repeat", r1);
@@ -598,6 +596,52 @@ init_schedTable();
             schedTable_removeEntry(srow);
         if (dyn_row)
             schedTable_removeEntry(dyn_row);
+    }
+
+    /* 11. MODE_GET returns SNMP_NOSUCHINSTANCE on entries lacking SCHEDULE_FLAG_VALID. */
+    {
+        oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 63, 1, 2 };
+        netsnmp_mib_handler *handler;
+        netsnmp_handler_registration *reginfo;
+        netsnmp_agent_request_info *reqinfo;
+        netsnmp_request_info *req;
+        netsnmp_table_request_info *tinfo;
+        netsnmp_tdata_row *irow;
+        netsnmp_variable_list vb;
+
+        irow = schedTable_createEntry("o136", "inval_get");
+        handler = netsnmp_create_handler("schedTable", schedTable_handler);
+        reginfo = netsnmp_handler_registration_create(
+            "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
+            HANDLER_CAN_RONLY);
+        reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+        req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+        tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+        netsnmp_request_add_list_data(
+            req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+        if (irow) {
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_INSERT_ROW
+            netsnmp_insert_tdata_row(req, irow);
+#else
+            netsnmp_request_add_list_data(
+                req, netsnmp_create_data_list(TABLE_CONTAINER_ROW, irow, NULL));
+#endif
+        }
+        memset(&vb, 0, sizeof(vb));
+        req->requestvb = &vb;
+        reqinfo->mode = MODE_GET;
+        schedTable_handler(handler, reginfo, reqinfo, req);
+        OK(irow != NULL && vb.type == SNMP_NOSUCHINSTANCE && req->processed,
+           "schedTable_handler MODE_GET returns SNMP_NOSUCHINSTANCE on invalid row");
+        snmp_reset_var_buffers(&vb);
+        free(tinfo);
+        netsnmp_free_request_data_sets(req);
+        free(req);
+        free(reqinfo);
+        netsnmp_handler_registration_free(reginfo);
+        if (irow)
+            schedTable_removeEntry(irow);
     }
 
 #if !defined(WIN32) && defined(HAVE_SETENV)
@@ -830,12 +874,8 @@ init_schedTable();
         netsnmp_variable_list vb, vb2;
         netsnmp_tdata_row *created;
         struct schedTable_entry *se;
-
-        handler = netsnmp_create_handler("schedTable", schedTable_handler);
-        reginfo = netsnmp_handler_registration_create(
-            "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
-            HANDLER_CAN_RWRITE);
-
+        size_t before_cnt = CONTAINER_SIZE(schedule_table->container);
+        long rs = RS_CREATEANDWAIT;
 
         handler = netsnmp_create_handler("schedTable", schedTable_handler);
         reginfo = netsnmp_handler_registration_create(
@@ -878,7 +918,6 @@ init_schedTable();
         netsnmp_free_request_data_sets(req);
         free(req);
         free(reqinfo);
-
 
         /* Missing tinfo in RESERVE2 fails cleanly instead of dereferencing NULL */
         reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
@@ -952,6 +991,46 @@ init_schedTable();
             free(req);
             free(req2);
             free(reqinfo);
+        }
+
+        /* schedOperStatus returns disabled(2) when NO_OWNER or missing session;
+         * ST_PERMANENT row rejects RS_DESTROY */
+        created = schedTable_createEntry("o136", "no_own_op");
+        if (created && created->data) {
+            se = (struct schedTable_entry *)created->data;
+            se->schedStorageType = ST_VOLATILE;
+            se->flags = SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ENABLED |
+                        SCHEDULE_FLAG_ACTIVE | SCHEDULE_FLAG_NO_OWNER;
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            tinfo->colnum = COLUMN_SCHEDOPERSTATUS;
+            netsnmp_request_add_list_data(
+                req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+            netsnmp_insert_tdata_row(req, created);
+            memset(&vb, 0, sizeof(vb));
+            req->requestvb = &vb;
+            reqinfo->mode = MODE_GET;
+            schedTable_handler(handler, reginfo, reqinfo, req);
+            OK(vb.type == ASN_INTEGER && vb.val.integer &&
+               *vb.val.integer == 2,
+               "schedTable_handler reports schedOperStatus disabled(2) on NO_OWNER");
+            snmp_reset_var_buffers(&vb);
+
+            se->schedStorageType = ST_PERMANENT;
+            tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+            snmp_set_var_typed_integer(&vb, ASN_INTEGER, RS_DESTROY);
+            req->status = SNMP_ERR_NOERROR;
+            reqinfo->mode = MODE_SET_RESERVE1;
+            schedTable_handler(handler, reginfo, reqinfo, req);
+            OK(req->status == SNMP_ERR_WRONGVALUE,
+               "schedTable_handler rejects RS_DESTROY on ST_PERMANENT row");
+            snmp_reset_var_buffers(&vb);
+            free(tinfo);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+            free(reqinfo);
+            schedTable_removeEntry(created);
         }
 
         netsnmp_handler_registration_free(reginfo);

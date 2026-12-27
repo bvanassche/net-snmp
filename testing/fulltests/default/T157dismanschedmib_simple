@@ -48,12 +48,18 @@ schedTable=${DISMAN_SCHEDULE_MIB}
 schedEntry=${schedTable}.1
 schedDescr=${schedEntry}.3
 schedInterval=${schedEntry}.4
+schedWeekDay=${schedEntry}.5
+schedMonth=${schedEntry}.6
+schedDay=${schedEntry}.7
+schedHour=${schedEntry}.8
+schedMinute=${schedEntry}.9
 schedContextName=${schedEntry}.10
 schedVariable=${schedEntry}.11
 schedValue=${schedEntry}.12
 schedType=${schedEntry}.13
 schedAdminStatus=${schedEntry}.14
 schedOperStatus=${schedEntry}.15
+schedStorageType=${schedEntry}.19
 schedRowStatus=${schedEntry}.20
 
 # Test index: schedOwner="me", schedName="x"
@@ -96,6 +102,70 @@ CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
 
 CHECK "^$schedRowStatus.$IDX = INTEGER: $createAndWait"
 
+# Verify default schedStorageType is volatile(2) and operStatus stays disabled(2)
+# while rowStatus is notInService(2), even if schedAdminStatus is enabled(1)
+CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedStorageType.$IDX $schedOperStatus.$IDX"
+
+CHECK "^$schedStorageType.$IDX = INTEGER: 2"
+CHECK "^$schedOperStatus.$IDX = INTEGER: 2"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedAdminStatus.$IDX i 1"
+
+CHECK "^$schedAdminStatus.$IDX = INTEGER: 1"
+
+CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedOperStatus.$IDX"
+
+CHECK "^$schedOperStatus.$IDX = INTEGER: 2"
+
+# Verify invalid BITS, StorageType, and AdminStatus values are rejected
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedWeekDay.$IDX x 01"
+
+CHECK "wrongValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedMonth.$IDX x 0001"
+
+CHECK "wrongValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedDay.$IDX x 0000000000000001"
+
+CHECK "wrongValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedMinute.$IDX x 0000000000000001"
+
+CHECK "wrongValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedStorageType.$IDX i 0"
+
+CHECK "wrongValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedStorageType.$IDX i 5"
+
+CHECK "inconsistentValue"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedAdminStatus.$IDX i 3"
+
+CHECK "wrongValue"
+
 CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
          $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
          $schedInterval.$IDX u 60 \
@@ -105,6 +175,12 @@ CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
          $schedRowStatus.$IDX i $active"
 
 CHECK "^$schedRowStatus.$IDX = INTEGER: $active"
+
+CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedOperStatus.$IDX"
+
+CHECK "^$schedOperStatus.$IDX = INTEGER: 1"
 
 CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
          $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
@@ -117,6 +193,36 @@ CAPTURE "snmpget -One $SNMP_FLAGS -c testcommunity -v 2c \
          $schedRowStatus.$IDX"
 
 CHECK "No Such Instance"
+
+# Single-PDU createAndGo with short BITS and notInService <-> active transition
+IDX2="3.111.119.110.2.99.50"
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedInterval.$IDX2 u 60 \
+         $schedWeekDay.$IDX2 x 80 \
+         $schedMonth.$IDX2 x 80 \
+         $schedDay.$IDX2 x 80 \
+         $schedHour.$IDX2 x 80 \
+         $schedMinute.$IDX2 x 80 \
+         $schedVariable.$IDX2 o .1.3.6.1.2.1.1.4.0 \
+         $schedValue.$IDX2 i 0 \
+         $schedAdminStatus.$IDX2 i 2 \
+         $schedStorageType.$IDX2 i 3 \
+         $schedRowStatus.$IDX2 i 4"
+
+CHECK "^$schedRowStatus.$IDX2 = INTEGER: 4"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedRowStatus.$IDX2 i 2"
+
+CHECK "^$schedRowStatus.$IDX2 = INTEGER: 2"
+
+CAPTURE "snmpset -One $SNMP_FLAGS -c testcommunity -v 2c \
+         $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT \
+         $schedRowStatus.$IDX2 i $destroy"
+
+CHECK "^$schedRowStatus.$IDX2 = INTEGER: $destroy"
 
 # Verify same-PDU RS_DESTROY followed by sibling column succeeds cleanly without UAF
 IDX3="3.111.119.110.2.99.51"

@@ -793,6 +793,7 @@ schedTable_createEntry(const char *schedOwner, const char *schedName)
      * Set the (non-zero) default values in the row data structure.
      */
     entry->schedType         = SCHED_TYPE_PERIODIC;
+    entry->schedStorageType  = ST_VOLATILE;
     entry->schedVariable_len = 2;   /* .0.0 */
 
     if (netsnmp_tdata_add_row(schedule_table, row) != SNMPERR_SUCCESS) {
