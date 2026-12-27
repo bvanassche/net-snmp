@@ -1509,8 +1509,11 @@ _expValue_aggResult(const struct expTempSample *acc, const char *fname, void *po
     res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
     if (!res)
         return NULL;
-    if (acc->count == 0)
-        return _expValue_errorVar(res, EXPERRCODE_RESOURCE, pos);
+    if (acc->count == 0) {
+        _expValue_errorVar(res, EXPERRCODE_RESOURCE, pos);
+        res->index = 2;
+        return res;
+    }
 
     if (acc->is_c64) {
         if (acc->has_neg_best && strcmp(fname, "minimum") == 0) {
@@ -3222,12 +3225,20 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
      */
     if (var && var->type == ASN_NULL) {
         /*
-         * Error explicitly reported from the evaluation routines.
+         * Uninstantiated, inaccessible, or conditional-excluded object
+         * instances (var->index == 2) are not expression evaluation errors per
+         * RFC 2982: do not increment expErrorCount or overwrite existing
+         * expErrorTable state.
          */
-        if (record_err)
-            _expValue_setError( exp, *(var->val.integer), suffix, suffix_len, var );
-        else
+        if (record_err && var->index == 2) {
+            if (exp->expErrorCount == 0 && var->val.integer)
+                exp->expErrorCode = *(var->val.integer);
             _expValue_freeVarbind(var);
+        } else if (record_err) {
+            _expValue_setError( exp, *(var->val.integer), suffix, suffix_len, var );
+        } else {
+            _expValue_freeVarbind(var);
+        }
         expExpression_release(exp);
         return NULL;
     }

@@ -3475,6 +3475,70 @@ test_main(void)
         if (srv_t) snmp_close(srv_t);
     }
 
+    /* Missing/uninstantiated objects do not increment expExpressionErrors */
+    {
+        static const oid miss_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+        netsnmp_session *srv_m = NULL, *cli_m = NULL;
+        netsnmp_tdata_row *er_m = expExpression_createRow("o138", "miss_err", 0);
+        netsnmp_tdata_row *or_m = expObject_createRow("o138", "miss_err", 1, 0);
+        struct expExpression *em = er_m ? (struct expExpression *)er_m->data : NULL;
+        struct expObject *om = or_m ? (struct expObject *)or_m->data : NULL;
+
+        _t138_open_callback_pair(&srv_m, &cli_m);
+        if (em && om && cli_m) {
+            netsnmp_variable_list *res;
+            int saved_inst1 = _t138_inst1;
+
+            em->session = cli_m;
+            em->expValueType = EXPVALTYPE_UNSIGNED;
+            em->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            strlcpy(em->expExpression, "$1 + 1", sizeof(em->expExpression));
+
+            memcpy(om->expObjectID, miss_oid, sizeof(miss_oid));
+            om->expObjectID_len = OID_LENGTH(miss_oid);
+            om->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+            _t138_inst1 = -1;
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res == NULL && em->expErrorCount == 0,
+               "missing object does not increment expExpressionErrors");
+            snmp_free_varbind(res);
+
+            om->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+            _t138_inst1 = 10;
+            expExpression_getData(0, em); /* only 1st sample, no old_vars yet */
+            res = expValue_evaluateExpressionCached(em, NULL, 0);
+            OK(res == NULL && em->expErrorCount == 0,
+               "unready DELTA parameter does not increment expExpressionErrors");
+            snmp_free_varbind(res);
+            om->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+
+            /* Real DIVZERO increments expErrorCount and missing keeps prior error */
+            strlcpy(em->expExpression, "1/0", sizeof(em->expExpression));
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res == NULL && em->expErrorCount == 1 &&
+               em->expErrorCode == EXPERRCODE_DIVZERO,
+               "divideByZero increments expExpressionErrors");
+            snmp_free_varbind(res);
+
+            strlcpy(em->expExpression, "$1 + 1", sizeof(em->expExpression));
+            _t138_inst1 = -1;
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res == NULL && em->expErrorCount == 1 &&
+               em->expErrorCode == EXPERRCODE_DIVZERO,
+               "missing object preserves prior expErrorCode and expErrorCount");
+            snmp_free_varbind(res);
+
+            _t138_inst1 = saved_inst1;
+        } else {
+            OK(0, "setup missing object expErrorCount test");
+        }
+        if (or_m) expObject_removeEntry(or_m);
+        if (er_m) expExpression_removeEntry(er_m);
+        if (cli_m) snmp_close(cli_m);
+        if (srv_m) snmp_close(srv_m);
+    }
+
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();
