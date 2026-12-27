@@ -1060,7 +1060,8 @@ run_t126(void)
         s->schedValue = -99;
         s->schedType = SCHED_TYPE_PERIODIC;
         s->schedStorageType = ST_NONVOLATILE;
-        s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE;
+        s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                   SCHEDULE_FLAG_VALID;
     }
     srow = schedTable_createEntry("o126", "schz1");
     if (srow && srow->data) {
@@ -1070,7 +1071,31 @@ run_t126(void)
         s->schedType = SCHED_TYPE_ONESHOT;
         s->schedStorageType = ST_NONVOLATILE;
         s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
-                   SCHEDULE_FLAG_DONE;
+                   SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_DONE;
+    }
+    srow = schedTable_createEntry("o126", "schinv");
+    if (srow && srow->data) {
+        struct schedTable_entry *s = (struct schedTable_entry *)srow->data;
+
+        s->schedType = SCHED_TYPE_PERIODIC;
+        s->schedStorageType = ST_NONVOLATILE;
+        s->flags = SCHEDULE_FLAG_ENABLED; /* missing SCHEDULE_FLAG_VALID */
+    }
+    srow = schedTable_createEntry("o126", "schbig");
+    if (srow && srow->data) {
+        struct schedTable_entry *s = (struct schedTable_entry *)srow->data;
+        size_t i;
+
+        memset(s->schedDescr, '\x0a', SCHED_STR2_LEN);
+        s->schedDescr[SCHED_STR2_LEN] = '\0';
+        for (i = 0; i < MAX_OID_LEN; i++)
+            s->schedVariable[i] = MAX_SUBID;
+        s->schedVariable_len = MAX_OID_LEN;
+        s->schedType = SCHED_TYPE_PERIODIC;
+        s->schedInterval = 30;
+        s->schedStorageType = ST_NONVOLATILE;
+        s->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                   SCHEDULE_FLAG_VALID;
     }
     store_schedTable(0, 0, NULL, NULL);
 #endif
@@ -1742,8 +1767,15 @@ run_t126(void)
             char           *dcpy = t126_find_line_payload(content,
                                                           "_schedTable ",
                                                           "\"schz1\"", NULL);
+            char           *bcpy = t126_find_line_payload(content,
+                                                          "_schedTable ",
+                                                          "\"schbig\"", NULL);
             struct schedTable_entry *rs;
             struct schedTable_entry *ds;
+            struct schedTable_entry *bs;
+
+            OK(strstr(content, "\"schinv\"") == NULL,
+               "store_schedTable skips unvalidated rows lacking SCHEDULE_FLAG_VALID");
 
             while ((srow = netsnmp_tdata_row_first(schedule_table)) != NULL) {
                 struct schedTable_entry *s =
@@ -1786,6 +1818,21 @@ run_t126(void)
                (ds->flags & SCHEDULE_FLAG_DONE) == SCHEDULE_FLAG_DONE &&
                ds->schedCallbackID == 0,
                "store/parse_schedTable preserve SCHEDULE_FLAG_DONE without re-arming one-shot");
+
+            if (bcpy) {
+                parse_schedTable("_schedTable", bcpy);
+                srow = schedTable_findEntry("o126", "schbig");
+                free(bcpy);
+            } else {
+                srow = NULL;
+            }
+            bs = (srow && srow->data) ?
+                 (struct schedTable_entry *)srow->data : NULL;
+            OK(bs != NULL && bs->schedVariable_len == MAX_OID_LEN &&
+               bs->schedVariable[MAX_OID_LEN - 1] == MAX_SUBID &&
+               strlen(bs->schedDescr) == SCHED_STR2_LEN &&
+               (unsigned char)bs->schedDescr[SCHED_STR2_LEN - 1] == '\x0a',
+               "store/parse_schedTable round-trip long MAX_OID_LEN and 255-byte hex row");
         }
 #endif
 #if defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) && defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE)

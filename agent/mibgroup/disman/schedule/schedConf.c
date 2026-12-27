@@ -520,18 +520,79 @@ parse_schedTable( const char *token, char *line )
     DEBUGMSG(("disman:schedule:conf", "\n"));
 }
 
+static char *
+_format_schedTable(void *ctx, char *buf, size_t len)
+{
+    struct schedTable_entry *entry = ctx;
+    const char       *const end = buf + len;
+    char              time_bits[22];  /* schedWeekDay..schedMinute */
+    char             *cptr, *cp;
+    void             *vp;
+    size_t            tint;
+    int               n;
+
+    n = snprintf(buf, len, "_schedTable ");
+    if (n < 0 || (size_t) n >= len)
+        return NULL;
+    cptr = buf + n;
+
+    cp   = entry->schedOwner;     tint = strlen( cp );
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &cp, &tint);
+    cp   = entry->schedName;      tint = strlen( cp );
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &cp, &tint);
+    cp   = entry->schedDescr;     tint = strlen( cp );
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &cp, &tint);
+    cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
+                                         cptr ? end - cptr : 0,
+                                         entry->schedInterval);
+
+    /* Combine all the timed bits into a single field */
+    time_bits[0]  = entry->schedWeekDay[0];
+    time_bits[1]  = entry->schedMonth[0];
+    time_bits[2]  = entry->schedMonth[1];
+    time_bits[11] = entry->schedHour[0];
+    time_bits[12] = entry->schedHour[1];
+    time_bits[13] = entry->schedHour[2];
+    memcpy(time_bits+3,  entry->schedDay,    8);
+    memcpy(time_bits+14, entry->schedMinute, 8);
+    vp   = time_bits;    tint = 22;
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &vp, &tint);
+
+    cp   = entry->schedContextName; tint = strlen( cp );
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &cp, &tint);
+    vp   = entry->schedVariable;
+    tint = entry->schedVariable_len;
+    cptr = read_config_store_data2(ASN_OBJECT_ID, cptr,
+                                   cptr ? end - cptr : 0, &vp, &tint);
+    cptr = read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                        entry->schedValue);
+    cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
+                                         cptr ? end - cptr : 0,
+                                         (u_long)entry->schedType);
+    cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
+                                         cptr ? end - cptr : 0,
+                                         (u_long)(entry->flags &
+                                                  (SCHEDULE_FLAG_ENABLED |
+                                                   SCHEDULE_FLAG_ACTIVE  |
+                                                   ((entry->schedType ==
+                                                     SCHED_TYPE_ONESHOT) ?
+                                                    SCHEDULE_FLAG_DONE : 0))));
+    if (cptr && entry->session)
+        cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
+    return cptr;
+}
+
 /*
  * Save dynamically-configured schedTable entries into persistent storage
  */
 int
 store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
 {
-    char              line[SNMP_MAXBUF];
-    const char       *const end = line + sizeof(line);
-    char              time_bits[22];  /* schedWeekDay..schedMinute */
-    char             *cptr, *cp;
-    void             *vp;
-    size_t            tint;
     netsnmp_tdata_row *row;
     struct schedTable_entry *entry;
 
@@ -549,70 +610,17 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
         entry = (struct schedTable_entry *)row->data;
 
         /*
-         * Only save (dynamically-created) 'nonVolatile' entries
+         * Only save (dynamically-created) validated 'nonVolatile' entries
          *    (XXX - what about dynamic 'permanent' entries ??)
          */
-        if (entry->schedStorageType != ST_NONVOLATILE )
+        if (entry->schedStorageType != ST_NONVOLATILE ||
+            !(entry->flags & SCHEDULE_FLAG_VALID))
             continue;
         DEBUGMSGTL(( "disman:schedule:conf", "  Storing (%s, %s)\n",
                              entry->schedOwner, entry->schedName));
 
-        memset(line, 0, sizeof(line));
-        strcpy(line, "_schedTable ");
-        cptr = line + strlen(line);
-
-        cp   = entry->schedOwner;     tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr, end - cptr,
-                                       &cp, &tint);
-        cp   = entry->schedName;      tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
-                                       cptr ? end - cptr : 0, &cp, &tint);
-        cp   = entry->schedDescr;     tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
-                                       cptr ? end - cptr : 0, &cp, &tint);
-        cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
-                                             cptr ? end - cptr : 0,
-                                             entry->schedInterval);
-
-        /* Combine all the timed bits into a single field */
-        time_bits[0]  = entry->schedWeekDay[0];
-        time_bits[1]  = entry->schedMonth[0];
-        time_bits[2]  = entry->schedMonth[1];
-        time_bits[11] = entry->schedHour[0];
-        time_bits[12] = entry->schedHour[1];
-        time_bits[13] = entry->schedHour[2];
-        memcpy(time_bits+3,  entry->schedDay,    8);
-        memcpy(time_bits+14, entry->schedMinute, 8);
-        vp   = time_bits;    tint = 22;
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
-                                       cptr ? end - cptr : 0, &vp, &tint);
-
-        cp   = entry->schedContextName; tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
-                                       cptr ? end - cptr : 0, &cp, &tint);
-        vp   = entry->schedVariable;
-        tint = entry->schedVariable_len;
-        cptr = read_config_store_data2(ASN_OBJECT_ID, cptr,
-                                       cptr ? end - cptr : 0, &vp, &tint);
-        cptr = read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
-                                            entry->schedValue);
-        cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
-                                             cptr ? end - cptr : 0,
-                                             (u_long)entry->schedType);
-        cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
-                                             cptr ? end - cptr : 0,
-                                             (u_long)(entry->flags &
-                                                      (SCHEDULE_FLAG_ENABLED |
-                                                       SCHEDULE_FLAG_ACTIVE  |
-                                                       ((entry->schedType ==
-                                                         SCHED_TYPE_ONESHOT) ?
-                                                        SCHEDULE_FLAG_DONE : 0))));
-        if (cptr && entry->session)
-            cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
-        if (cptr)
-            snmpd_store_config(line);
-        else
-            snmp_log(LOG_ERR, "store_schedTable: line buffer too small\n");
+        snmpd_store_config_formatted("store_schedTable",
+                                     _format_schedTable, entry);
     }
     schedTable_clearDestroyed();
     DEBUGMSGTL(( "disman:schedule:conf", "  done.\n"));
