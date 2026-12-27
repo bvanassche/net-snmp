@@ -2314,6 +2314,87 @@ test_main(void)
             }
         }
 
+        /* 2b. Deferred oneshot_reg triggers immediate gather on GET/GETNEXT */
+        {
+            netsnmp_tdata_row *er_ds = expExpression_createRow("o138", "def_sc", 0);
+            netsnmp_tdata_row *or_ds = expObject_createRow("o138", "def_sc", 1, 0);
+            netsnmp_tdata_row *er_dw = expExpression_createRow("o138", "def_wd", 0);
+            netsnmp_tdata_row *or_dw = expObject_createRow("o138", "def_wd", 1, 0);
+            struct expExpression *ed_s = er_ds ? (struct expExpression *)er_ds->data : NULL;
+            struct expObject *od_s = or_ds ? (struct expObject *)or_ds->data : NULL;
+            struct expExpression *ed_w = er_dw ? (struct expExpression *)er_dw->data : NULL;
+            struct expObject *od_w = or_dw ? (struct expObject *)or_dw->data : NULL;
+            static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+
+            if (ed_s && od_s && ed_w && od_w && cli) {
+                netsnmp_variable_list idx_o, idx_n, idx_i, *vr;
+
+                ed_s->session = cli;
+                ed_s->expValueType = EXPVALTYPE_INTEGER;
+                ed_s->expDeltaInterval = 10;
+                ed_s->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                strlcpy(ed_s->expExpression, "$1",
+                        sizeof(ed_s->expExpression));
+                od_s->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+                od_s->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                memcpy(od_s->expObjectID, inst1_oid, sizeof(inst1_oid));
+                od_s->expObjectID_len = OID_LENGTH(inst1_oid);
+
+                expExpression_enable_deferred(ed_s);
+                _t138_inst1 = 41;
+                res = expValue_evaluateExpression(ed_s, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 41 &&
+                   ed_s->oneshot_reg == 0,
+                   "scalar GET before deferred oneshot fires populates samples");
+                snmp_free_varbind(res);
+
+                _t138_inst1 = 88;
+                res = expValue_evaluateExpression(ed_s, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 41,
+                   "subsequent scalar GET uses cached sample while alarm is active");
+                snmp_free_varbind(res);
+                expExpression_disable(ed_s);
+
+                ed_w->session = cli;
+                ed_w->expValueType = EXPVALTYPE_INTEGER;
+                ed_w->expDeltaInterval = 10;
+                ed_w->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                strlcpy(ed_w->expExpression, "$1",
+                        sizeof(ed_w->expExpression));
+                memcpy(ed_w->expPrefix, pfx_oid, sizeof(pfx_oid));
+                ed_w->expPrefix_len = OID_LENGTH(pfx_oid);
+                od_w->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                               EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX;
+                od_w->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                memcpy(od_w->expObjectID, pfx_oid, sizeof(pfx_oid));
+                od_w->expObjectID_len = OID_LENGTH(pfx_oid);
+
+                expExpression_enable_deferred(ed_w);
+                _t138_inst1 = 42;
+                memset(&idx_o, 0, sizeof(idx_o));
+                memset(&idx_n, 0, sizeof(idx_n));
+                memset(&idx_i, 0, sizeof(idx_i));
+                snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR, "o138", 4);
+                snmp_set_var_typed_value(&idx_n, ASN_OCTET_STR, "def_wd", 6);
+                snmp_set_var_typed_value(&idx_i, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                         NULL, 0);
+                idx_o.next_variable = &idx_n;
+                idx_n.next_variable = &idx_i;
+                vr = expValueTable_getEntry(&idx_o, MODE_GETNEXT,
+                                            COLUMN_EXPVALUEINTEGER32VAL);
+                OK(vr != NULL && vr->val.integer && *vr->val.integer == 42 &&
+                   ed_w->oneshot_reg == 0,
+                   "wildcard GETNEXT before deferred oneshot fires populates samples");
+                snmp_free_varbind(vr);
+                snmp_reset_var_buffers(&idx_o);
+                expExpression_disable(ed_w);
+            }
+            if (or_ds) expObject_removeEntry(or_ds);
+            if (er_ds) expExpression_removeEntry(er_ds);
+            if (or_dw) expObject_removeEntry(or_dw);
+            if (er_dw) expExpression_removeEntry(er_dw);
+        }
+
         /* 3. Parser, constants, aggregates, counter32, arraySection, string shift */
         {
             struct expExpression *ep = expExpression_createEntry("o138", "edge", 0);

@@ -343,7 +343,7 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
                 at_start = 1;
                 continue;
             }
-            if (!exp->alarm && !exp->deleted) {
+            if ((!exp->alarm || exp->oneshot_reg) && !exp->deleted) {
                 exp->flags &= ~EXP_FLAG_REC_HIT;
                 exp->flags |= EXP_FLAG_EVALUATING;
                 expExpression_getData(0, exp);

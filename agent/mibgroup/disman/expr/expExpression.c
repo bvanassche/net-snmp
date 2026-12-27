@@ -414,8 +414,13 @@ expExpression_getData( unsigned int reg, void *clientarg )
      *    is invoked on-demand (reg == 0), then use the most
      *    recent sampled values, rather than retrieving them again.
      */
-    if ( !reg && entry->alarm )
+    if ( !reg && entry->alarm && !entry->oneshot_reg )
         return;
+
+    if (entry->oneshot_reg) {
+        snmp_alarm_unregister(entry->oneshot_reg);
+        entry->oneshot_reg = 0;
+    }
 
     if (reg && (entry->flags & EXP_FLAG_EVALUATING))
         return;
