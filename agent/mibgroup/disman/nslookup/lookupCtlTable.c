@@ -26,11 +26,17 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 netsnmp_feature_require(header_complex_find_entry);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
+#ifdef HAVE_ARPA_INET_H
 #include <arpa/inet.h>
+#endif
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#ifdef HAVE_NETDB_H
 #include <netdb.h>
+#endif
+#include "inet_pton.h"
+#include "inet_ntop.h"
 
 #include "lookupCtlTable.h"
 #include "lookupResultsTable.h"
@@ -484,7 +490,6 @@ parse_lookupCtlTable(const char *token, char *line)
     line =
         read_config_read_data_long(line, &StorageTmp->lookupCtlRowStatus);
 
-
     StorageTmp->storagetype = ST_NONVOLATILE;
     line = skip_white(line);
     if (line != NULL) {
@@ -761,6 +766,32 @@ _lookup_append_result(struct lookupTable_data *item,
     return 0;
 }
 
+static int64_t
+_lookup_elapsed_us(const struct timeval *start, const struct timeval *end)
+{
+    int64_t us;
+
+    us = ((int64_t)end->tv_sec - (int64_t)start->tv_sec) * 1000000LL +
+         ((int64_t)end->tv_usec - (int64_t)start->tv_usec);
+    return us < 0 ? 0 : us;
+}
+
+static int
+_lookup_get_h_errno(void)
+{
+#ifdef WIN32
+    int             err = WSAGetLastError();
+
+    return err ? err : -1;
+#elif defined(HAVE_NETDB_H)
+    int             err = h_errno;
+
+    return err ? err : -1;
+#else
+    return -1;
+#endif
+}
+
 /* Records reverse-lookup hostnames and sets lookupCtlRc. */
 void
 lookup_record_reverse_hostent(struct lookupTable_data *item,
@@ -787,13 +818,13 @@ lookup_record_reverse_hostent(struct lookupTable_data *item,
             }
         }
     }
-    if (item->ResultsTable != NULL) {
-        if (lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
-            DEBUGMSGTL(("lookupResultsTable", "registered an entry error\n"));
-        }
-        _lookup_free_results_list(item->ResultsTable);
-        item->ResultsTable = NULL;
+    if (rc == 0 && item->ResultsTable != NULL &&
+        lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
+        rc = -1;
+        DEBUGMSGTL(("lookupResultsTable", "registered an entry error\n"));
     }
+    _lookup_free_results_list(item->ResultsTable);
+    item->ResultsTable = NULL;
     modify_lookupCtlRc(item, rc);
 }
 
@@ -807,27 +838,43 @@ run_lookup(struct lookupTable_data *item)
     int             i = 0, n = 1;
 
     struct timeval  tpstart, tpend;
-    unsigned long   timeuse, timeuse4 = 0, timeuse6 = 0;
+    unsigned long   timeuse;
+    int64_t         us4 = 0, us6 = 0;
 
     if (item == NULL)
         return;
 
+    modify_lookupCtlOperStatus(item, 1L);
+
     addressType = (long) item->lookupCtlTargetAddressType;
     addresslen = (size_t) item->lookupCtlTargetAddressLen;
-    address = (char *) malloc(addresslen + 1);
-    if (!address) {
+    if (addresslen > 0 && !item->lookupCtlTargetAddress) {
+        modify_lookupCtlTime(item, 0);
+        modify_lookupCtlOperStatus(item, 3L);
+        modify_lookupCtlRc(item, 99);
         return;
     }
-    memcpy(address, item->lookupCtlTargetAddress, addresslen + 1);
+    address = (char *) malloc(addresslen + 1);
+    if (!address) {
+        modify_lookupCtlTime(item, 0);
+        modify_lookupCtlOperStatus(item, 3L);
+        modify_lookupCtlRc(item, 99);
+        return;
+    }
+    if (addresslen > 0)
+        memcpy(address, item->lookupCtlTargetAddress, addresslen);
     address[addresslen] = '\0';
 
     if (addressType == INETADDRESSTYPE_IPV4) {
         struct in_addr addr_in;
         struct hostent *lookup;
 
+        memset(&addr_in, 0, sizeof(addr_in));
         if (inet_pton(AF_INET, address, &addr_in) != 1) {
             DEBUGMSGTL(("lookupResultsTable", "Invalid argument: %s\n",
                         address));
+            modify_lookupCtlTime(item, 0);
+            modify_lookupCtlOperStatus(item, 3L);
             modify_lookupCtlRc(item, 99);
             free(address);
             return;
@@ -836,9 +883,7 @@ run_lookup(struct lookupTable_data *item)
         netsnmp_get_monotonic_clock(&tpstart);
         lookup = netsnmp_gethostbyaddr(&addr_in, sizeof(addr_in), AF_INET);
         netsnmp_get_monotonic_clock(&tpend);
-        timeuse = 1000000 * (tpend.tv_sec - tpstart.tv_sec) +
-            tpend.tv_usec - tpstart.tv_usec;
-        timeuse /= 1000;
+        timeuse = (unsigned long)(_lookup_elapsed_us(&tpstart, &tpend) / 1000LL);
         modify_lookupCtlTime(item, timeuse);
         modify_lookupCtlOperStatus(item, 3L);
 
@@ -846,7 +891,7 @@ run_lookup(struct lookupTable_data *item)
             DEBUGMSGTL(("lookupCtlTable",
                         "Can't get a network host entry for ipv4 address: %s\n",
                         address));
-            modify_lookupCtlRc(item, h_errno);
+            modify_lookupCtlRc(item, _lookup_get_h_errno());
             free(address);
             return;
         }
@@ -858,23 +903,26 @@ run_lookup(struct lookupTable_data *item)
 
     else if (addressType == INETADDRESSTYPE_DNS) {
         struct hostent *lookup;
-        int             oom = 0;
-#ifdef HAVE_GETADDRINFO
+        int             rc4 = 0, rc6 = 0, oom = 0;
+#if defined(NETSNMP_ENABLE_IPV6) && defined(HAVE_GETADDRINFO)
         int             res;
-        struct addrinfo *ais;
-        struct addrinfo hints = { 0, AF_INET6, SOCK_DGRAM };
+        struct addrinfo *ais = NULL;
+        struct addrinfo hints;
+
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET6;
+        hints.ai_socktype = SOCK_DGRAM;
 #endif
 
         netsnmp_get_monotonic_clock(&tpstart);
         lookup = netsnmp_gethostbyname(address);
         netsnmp_get_monotonic_clock(&tpend);
-        timeuse4 = 1000000 * (tpend.tv_sec - tpstart.tv_sec) +
-            tpend.tv_usec - tpstart.tv_usec;
+        us4 = _lookup_elapsed_us(&tpstart, &tpend);
         if (lookup == NULL) {
             DEBUGMSGTL(("lookupCtlTable",
                         "Can't get a network host entry for %s\n",
                         address));
-            modify_lookupCtlRc(item, h_errno);
+            rc4 = _lookup_get_h_errno();
         } else if (lookup->h_addr_list) {
             i = 0;
             while (lookup->h_addr_list[i]) {
@@ -891,6 +939,7 @@ run_lookup(struct lookupTable_data *item)
                             oom = 1;
                     }
                     break;
+#ifdef NETSNMP_ENABLE_IPV6
                 case AF_INET6:
                     if (inet_ntop(AF_INET6, lookup->h_addr_list[i],
                                   buf, sizeof(buf))) {
@@ -901,6 +950,7 @@ run_lookup(struct lookupTable_data *item)
                             oom = 1;
                     }
                     break;
+#endif /* NETSNMP_ENABLE_IPV6 */
                 default:
                     snmp_log(LOG_ERR, "nslookup-mib/run_lookup: Unknown address type %d\n", lookup->h_addrtype);
                     break;
@@ -911,21 +961,20 @@ run_lookup(struct lookupTable_data *item)
             }
         }
 
+#ifdef NETSNMP_ENABLE_IPV6
 #ifdef HAVE_GETADDRINFO
         netsnmp_get_monotonic_clock(&tpstart);
         res = netsnmp_getaddrinfo(address, NULL, &hints, &ais);
         netsnmp_get_monotonic_clock(&tpend);
-        timeuse6 = 1000000 * (tpend.tv_sec - tpstart.tv_sec) +
-            tpend.tv_usec - tpstart.tv_usec;
+        us6 = _lookup_elapsed_us(&tpstart, &tpend);
 
         if (res != 0) {
             DEBUGMSGTL(("lookupCtlTable",
                         "Can't get a ipv6 network host entry for %s\n",
                         address));
-            modify_lookupCtlRc(item, res);
+            rc6 = res;
         } else {
             struct addrinfo *aip = ais;
-
             while (aip && !oom) {
                 char buf[64];
 
@@ -969,14 +1018,13 @@ run_lookup(struct lookupTable_data *item)
         netsnmp_get_monotonic_clock(&tpstart);
         lookup = gethostbyname2(address, AF_INET6);
         netsnmp_get_monotonic_clock(&tpend);
-        timeuse6 = 1000000 * (tpend.tv_sec - tpstart.tv_sec) +
-            tpend.tv_usec - tpstart.tv_usec;
+        us6 = _lookup_elapsed_us(&tpstart, &tpend);
 
         if (lookup == NULL) {
             DEBUGMSGTL(("lookupCtlTable",
                         "Can't get a ipv6 network host entry for %s\n",
                         address));
-            modify_lookupCtlRc(item, h_errno);
+            rc6 = _lookup_get_h_errno();
         } else if (lookup->h_addr_list) {
             i = 0;
             while (lookup->h_addr_list[i] && !oom) {
@@ -1011,37 +1059,49 @@ run_lookup(struct lookupTable_data *item)
             }
         }
 #endif
+#endif /* NETSNMP_ENABLE_IPV6 */
 
-        timeuse = timeuse4 + timeuse6;
-        timeuse /= 1000;
+        timeuse = (unsigned long)((us4 + us6) / 1000LL);
         modify_lookupCtlTime(item, timeuse);
         modify_lookupCtlOperStatus(item, 3L);
 
         if (item->ResultsTable != NULL) {
-            modify_lookupCtlRc(item, 0L);
-            if (lookupResultsTable_add(item) != SNMPERR_SUCCESS)
+            if (lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
+                modify_lookupCtlRc(item, -1);
                 DEBUGMSGTL(("lookupResultsTable",
                             "registered an entry error\n"));
+            } else {
+                modify_lookupCtlRc(item, oom ? -1 : 0L);
+            }
+        } else if (oom) {
+            modify_lookupCtlRc(item, -1);
+        } else {
+            modify_lookupCtlRc(item, rc4 ? rc4 : (rc6 ? rc6 : -1));
         }
         SNMP_FREE(address);
         return;
     }
 
+#ifdef NETSNMP_ENABLE_IPV6
     else if (addressType == INETADDRESSTYPE_IPV6) {
         struct in6_addr addr_in6;
         struct hostent *lookup;
 
-        if (inet_pton(AF_INET6, address, &addr_in6) == 1)
-            DEBUGMSGTL(("lookupCtlTable", "success! \n"));
-        else
-            DEBUGMSGTL(("lookupCtlTable", "error! \n"));
+        memset(&addr_in6, 0, sizeof(addr_in6));
+        if (inet_pton(AF_INET6, address, &addr_in6) != 1) {
+            DEBUGMSGTL(("lookupResultsTable", "Invalid IPv6 argument: %s\n",
+                        address));
+            modify_lookupCtlTime(item, 0);
+            modify_lookupCtlOperStatus(item, 3L);
+            modify_lookupCtlRc(item, 99);
+            free(address);
+            return;
+        }
 
         netsnmp_get_monotonic_clock(&tpstart);
         lookup = netsnmp_gethostbyaddr(&addr_in6, sizeof(addr_in6), AF_INET6);
         netsnmp_get_monotonic_clock(&tpend);
-        timeuse = 1000000 * (tpend.tv_sec - tpstart.tv_sec) +
-            tpend.tv_usec - tpstart.tv_usec;
-        timeuse /= 1000;
+        timeuse = (unsigned long)(_lookup_elapsed_us(&tpstart, &tpend) / 1000LL);
         modify_lookupCtlTime(item, timeuse);
         modify_lookupCtlOperStatus(item, 3L);
 
@@ -1049,7 +1109,7 @@ run_lookup(struct lookupTable_data *item)
             DEBUGMSGTL(("lookupCtlTable",
                         "Can't get a network host entry for %s\n",
                         address));
-            modify_lookupCtlRc(item, h_errno);
+            modify_lookupCtlRc(item, _lookup_get_h_errno());
             free(address);
             return;
         }
@@ -1057,7 +1117,12 @@ run_lookup(struct lookupTable_data *item)
 
         SNMP_FREE(address);
         return;
-    } else {
+    }
+#endif /* NETSNMP_ENABLE_IPV6 */
+    else {
+        modify_lookupCtlTime(item, 0);
+        modify_lookupCtlOperStatus(item, 3L);
+        modify_lookupCtlRc(item, 99);
         SNMP_FREE(address);
         return;
     }

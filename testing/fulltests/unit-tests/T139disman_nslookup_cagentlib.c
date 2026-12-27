@@ -684,6 +684,41 @@ test_main(void)
         lookupResultsTableStorage = NULL;
     }
 
+    /*
+     * lookupResultsTable_add failure during run_lookup must propagate into
+     * non-zero lookupCtlRc (128-subid ctl row fits, 129-subid result row fails).
+     */
+    {
+        char ow64[65], op62[63];
+
+        memset(ow64, 'w', 64);
+        ow64[64] = '\0';
+        memset(op62, 'p', 62);
+        op62[62] = '\0';
+        ctl = _t139_make_ctl(ow64, op62, 1, "127.0.0.1");
+        if (ctl) {
+            run_lookup(ctl);
+            OK(ctl->lookupCtlOperStatus == 3 &&
+               ctl->lookupCtlRc != 0 &&
+               ctl->ResultsTable == NULL &&
+               _t139_count_results(ow64, op62) == 0,
+               "run_lookup propagates IPv4 lookupResultsTable_add failure into lookupCtlRc");
+        } else {
+            OK(0, "setup IPv4 lookupResultsTable_add failure test");
+        }
+        op62[0] = 'd';
+        ctl = _t139_make_ctl(ow64, op62, 16, "localhost");
+        if (ctl) {
+            run_lookup(ctl);
+            OK(ctl->lookupCtlOperStatus == 3 &&
+               ctl->lookupCtlRc != 0 &&
+               ctl->ResultsTable == NULL &&
+               _t139_count_results(ow64, op62) == 0,
+               "run_lookup propagates DNS lookupResultsTable_add failure into lookupCtlRc");
+        } else {
+            OK(0, "setup DNS lookupResultsTable_add failure test");
+        }
+    }
 
     /* ST_VOLATILE skip, ST_PERMANENT round-trip, and parse bounds validation */
     {
@@ -854,6 +889,51 @@ test_main(void)
         OK(0, "setup IPv4 reverse lookup test");
     }
 
+
+    /* Invalid IPv4/IPv6/unsupported address types set completed(3) + error Rc */
+    ctl = _t139_make_ctl("o139", "bad4", 1, "not-an-ipv4");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->lookupCtlRc == 99 &&
+           _t139_count_results("o139", "bad4") == 0,
+           "run_lookup transitions invalid IPv4 input to completed(3) with error Rc");
+    } else {
+        OK(0, "setup invalid IPv4 lookup test");
+    }
+
+    ctl = _t139_make_ctl("o139", "bad6", 2, "not-an-ipv6");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->lookupCtlRc == 99 &&
+           _t139_count_results("o139", "bad6") == 0,
+           "run_lookup rejects invalid IPv6 without querying uninitialized addr_in6");
+    } else {
+        OK(0, "setup invalid IPv6 lookup test");
+    }
+
+    ctl = _t139_make_ctl("o139", "badtype", 99, "127.0.0.1");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->lookupCtlRc == 99 &&
+           _t139_count_results("o139", "badtype") == 0,
+           "run_lookup marks unsupported addressType completed(3) with error Rc");
+    } else {
+        OK(0, "setup unsupported addressType lookup test");
+    }
+
+
+    /* DNS localhost dual-stack family status check */
+    ctl = _t139_make_ctl("o139", "dnsloc", 16, "localhost");
+    if (ctl) {
+        run_lookup(ctl);
+        OK(ctl->lookupCtlOperStatus == 3 &&
+           (_t139_count_results("o139", "dnsloc") == 0 ||
+            ctl->lookupCtlRc == 0) &&
+           ctl->ResultsTable == NULL,
+           "run_lookup does not overwrite DNS lookupCtlRc=0 across families");
+    } else {
+        OK(0, "setup DNS localhost lookup test");
+    }
 
     shutdown_lookupResultsTable();
     shutdown_lookupCtlTable();
