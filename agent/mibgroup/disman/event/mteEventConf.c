@@ -12,6 +12,7 @@
 #include "disman/event/mteObjects.h"
 #include "disman/event/mteEvent.h"
 #include "disman/event/mteEventConf.h"
+#include <ctype.h>
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(mteevent_removeentry);
@@ -141,7 +142,6 @@ parse_notificationEvent( const char *token, char *line )
 #ifndef NETSNMP_DISABLE_MIB_LOADING
     struct tree         *tp;
 #endif
-    struct varbind_list *var;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing notificationEvent config\n"));
 
@@ -155,7 +155,7 @@ parse_notificationEvent( const char *token, char *line )
     memset(ename, 0, sizeof(ename));
     ename[0] = '_';
     ename[1] = 'E';
-    cp = copy_nword(line, ename+2,  MTE_STR1_LEN-2);
+    cp = copy_nword(line, ename+2, sizeof(ename) - 2);
     if (!cp || ename[2] == '\0') {
         config_perror("syntax error: no event name");
         return;
@@ -177,13 +177,41 @@ parse_notificationEvent( const char *token, char *line )
     }
 
     /*
+     * Reject duplicate notification events before registering
+     * any payload objects under ("snmpd.conf", ename).
+     */
+    if (event_table_data) {
+        netsnmp_variable_list owner_var, ename_var;
+        netsnmp_tdata_row    *dup_row;
+
+        memset(&owner_var, 0, sizeof(owner_var));
+        memset(&ename_var, 0, sizeof(ename_var));
+        snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR,
+                                 "snmpd.conf", 10);
+        snmp_set_var_typed_value(&ename_var, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 ename + 2, strlen(ename + 2));
+        owner_var.next_variable = &ename_var;
+        dup_row = netsnmp_tdata_row_get_byidx(event_table_data, &owner_var);
+        if (dup_row && dup_row->data &&
+            (((struct mteEvent *)dup_row->data)->flags & MTE_EVENT_FLAG_VALID) &&
+            (((struct mteEvent *)dup_row->data)->mteEventActions &
+             MTE_EVENT_NOTIFICATION)) {
+            config_perror("error: duplicate event name");
+            return;
+        }
+    }
+
+    /*
      *  ... and the relevant object/instances.
      */
-    if ( cp && *cp=='-' && *(cp+1)=='m' ) {
+    if ( cp && *cp=='-' && *(cp+1)=='m' &&
+         (cp[2] == '\0' || isspace((unsigned char)cp[2])) ) {
 #ifdef NETSNMP_DISABLE_MIB_LOADING
         config_perror("Can't use -m if MIB loading is disabled");
         return;
 #else
+        struct varbind_list *var;
+
         /*
          * Use the MIB definition to add the standard
          *   notification payload to the mteObjectsTable.
@@ -199,8 +227,10 @@ parse_notificationEvent( const char *token, char *line )
             object = mteObjects_addOID( "snmpd.conf", ename, idx,
                                          var->vblabel, wild );
             if (!object) {
-                 return;
-             }
+                config_perror("invalid object in notificationEvent");
+                mteObjects_removeEntries("snmpd.conf", ename);
+                return;
+            }
             idx    = object->mteOIndex;
         }
 #endif
@@ -210,6 +240,7 @@ parse_notificationEvent( const char *token, char *line )
             switch (*(cp+1)) {
             case 'm':
                 config_perror("-m option must come first");
+                mteObjects_removeEntries("snmpd.conf", ename);
                 return;
             case 'i':   /* exact instance */
             case 'w':   /* "not-wild" (backward compatibility) */
@@ -220,18 +251,24 @@ parse_notificationEvent( const char *token, char *line )
                 break;
             default:
                 config_perror("unrecognised option");
+                mteObjects_removeEntries("snmpd.conf", ename);
                 return;
             }
             cp = skip_token( cp );
             if (!cp) {
                 config_perror("missing parameter");
+                mteObjects_removeEntries("snmpd.conf", ename);
                 return;
             }
         }
         idx++;
+        buf[0] = '\0';
         cp     = copy_nword(cp, buf,  SPRINT_MAX_LEN);
-        object = mteObjects_addOID( "snmpd.conf", ename, idx, buf, wild );
+        object = buf[0] ?
+            mteObjects_addOID( "snmpd.conf", ename, idx, buf, wild ) : NULL;
         if (!object) {
+            config_perror("invalid object in notificationEvent");
+            mteObjects_removeEntries("snmpd.conf", ename);
             return;
         }
         idx    = object->mteOIndex;
@@ -251,7 +288,7 @@ parse_notificationEvent( const char *token, char *line )
     entry->mteNotification_len = name_buf_len;
     memcpy( entry->mteNotification, name_buf, name_buf_len*sizeof(oid));
     memcpy( entry->mteNotifyOwner,  "snmpd.conf",  10 );
-    memcpy( entry->mteNotifyObjects, ename, MTE_STR1_LEN );
+    strlcpy(entry->mteNotifyObjects, ename, sizeof(entry->mteNotifyObjects));
     entry->mteEventActions |= MTE_EVENT_NOTIFICATION;
     entry->flags           |= MTE_EVENT_FLAG_ENABLED |
                               MTE_EVENT_FLAG_ACTIVE  |

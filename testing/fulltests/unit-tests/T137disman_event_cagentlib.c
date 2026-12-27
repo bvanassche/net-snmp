@@ -26,6 +26,9 @@ return 0;
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteTriggerConf.h"
 #include "disman/event/mteEvent.h"
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+#include "disman/event/mteEventConf.h"
+#endif
 
 static int
 _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -162,6 +165,34 @@ test_main(void)
         while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
             mteObjects_removeEntry(row);
     }
+
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+    /*
+     * 3. parse_notificationEvent cleans up objects on error and preserves
+     *    existing event objects on duplicate definitions.
+     */
+    {
+        char bad_notif[] = "evbad .1.3.6.1.2.1.1.3.0 -o .1.3.6.1.2.1.1.4.0 -z";
+        char ok_notif[] = "evok .1.3.6.1.2.1.1.3.0 -o .1.3.6.1.2.1.1.4.0";
+        char dup_notif[] = "evok .1.3.6.1.2.1.1.3.0 -o .1.3.6.1.2.1.1.5.0";
+
+        parse_notificationEvent("notificationEvent", bad_notif);
+        OK(netsnmp_tdata_row_first(objects_table_data) == NULL &&
+           netsnmp_tdata_row_first(event_table_data) == NULL,
+           "parse_notificationEvent removes partial mteObjects on option error");
+
+        parse_notificationEvent("notificationEvent", ok_notif);
+        parse_notificationEvent("notificationEvent", dup_notif);
+        OK(netsnmp_tdata_row_first(objects_table_data) != NULL &&
+           netsnmp_tdata_row_next(objects_table_data,
+                                  netsnmp_tdata_row_first(objects_table_data)) == NULL,
+           "duplicate notificationEvent preserves original objects cleanly");
+
+        clear_mteETable(0, 0, NULL, NULL);
+        while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
+            mteObjects_removeEntry(row);
+    }
+#endif
 
     netsnmp_query_set_default_session(NULL);
     if (cli)
