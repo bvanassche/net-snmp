@@ -470,11 +470,21 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 _t137_sysut_queries++;
                 if (_t137_phase == 95) {
                     resp->errstat = SNMP_ERR_GENERR;
+                } else if (_t137_phase == 97) {
+                    snmp_pdu_add_variable(resp, req_oid, req_len, ASN_OCTET_STR,
+                                          "bad_sysut", 9);
                 } else {
                     val = 100;
                     snmp_pdu_add_variable(resp, req_oid, req_len,
                                           ASN_TIMETICKS, &val, sizeof(val));
                 }
+            } else if (req_len == 10 && req_oid[8] == 31) {
+                struct counter64 c64;
+
+                c64.high = 1;
+                c64.low = (_t137_phase == 31) ? 20UL : 10UL;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_COUNTER64,
+                                      &c64, sizeof(c64));
             } else if (_t137_phase == 96 && req_len == 10 && req_oid[8] == 24) {
                 resp->errstat = SNMP_ERR_GENERR;
             } else if (req_len == 10 && req_oid[8] == 25) {
@@ -1388,6 +1398,49 @@ test_main(void)
             mteTrigger_removeEntry(trow);
         } else {
             OK(0, "setup DateAndTime discontinuity trigger");
+        }
+        {
+            static const oid c64d_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 31, 0
+            };
+
+            trow = mteTrigger_createEntry("o137", "c64_disc", 1);
+            if (trow && trow->data) {
+                trig = (struct mteTrigger *)trow->data;
+                trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+                trig->mteTriggerValueID_len = OID_LENGTH(val_oid);
+                memcpy(trig->mteTriggerValueID, val_oid, sizeof(val_oid));
+                trig->mteDeltaDiscontID_len = OID_LENGTH(c64d_oid);
+                memcpy(trig->mteDeltaDiscontID, c64d_oid, sizeof(c64d_oid));
+                trig->mteDeltaDiscontIDType = MTE_DELTAD_TSTAMP;
+                trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_FIXED |
+                              MTE_TRIGGER_FLAG_ENABLED |
+                              MTE_TRIGGER_FLAG_ACTIVE |
+                              MTE_TRIGGER_FLAG_VALID;
+                trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+                trig->mteTBoolValue = 20;
+                if (erow) {
+                    strlcpy(trig->mteTBoolEvOwner, "o137",
+                            sizeof(trig->mteTBoolEvOwner));
+                    strlcpy(trig->mteTBoolEvent, "dt_ev",
+                            sizeof(trig->mteTBoolEvent));
+                }
+                _t137_phase = 30; /* c64 = {1, 10}, val = 10 */
+                _t137_set_calls = 0;
+                mteTrigger_run(0, trig);
+                _t137_phase = 31; /* c64 = {1, 20} (low differs), val = 30 */
+                mteTrigger_run(0, trig);
+                OK(_t137_set_calls == 0,
+                   "ASN_COUNTER64 discontinuity change in low word suppresses delta");
+
+                _t137_phase = 97; /* wrong sysUpTime.0 ASN type preserves old_results */
+                mteTrigger_run(0, trig);
+                OK(_t137_set_calls == 0 && trig->old_results != NULL,
+                   "non-TimeTicks sysUpTime.0 response aborts delta trigger cleanly");
+                mteTrigger_removeEntry(trow);
+            } else {
+                OK(0, "setup Counter64 discontinuity trigger");
+            }
         }
         if (erow)
             mteEvent_removeEntry(erow);

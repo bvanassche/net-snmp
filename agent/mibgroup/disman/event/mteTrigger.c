@@ -532,6 +532,21 @@ _mteTrigger_discont_changed(const struct mteTrigger *entry,
         return memcmp(dv1->val.string, dv2->val.string, dv1->val_len) != 0;
     }
 
+    if (dv1->type == ASN_COUNTER64
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+        || dv1->type == ASN_OPAQUE_COUNTER64
+        || dv1->type == ASN_OPAQUE_U64
+        || dv1->type == ASN_OPAQUE_I64
+#endif
+       ) {
+        if (!dv1->val.counter64 || !dv2->val.counter64 ||
+            dv1->val_len < sizeof(struct counter64) ||
+            dv2->val_len < sizeof(struct counter64))
+            return 1;
+        return dv1->val.counter64->high != dv2->val.counter64->high ||
+               dv1->val.counter64->low != dv2->val.counter64->low;
+    }
+
     if (!dv1->val.integer || !dv2->val.integer ||
         dv1->val_len < sizeof(long) || dv2->val_len < sizeof(long))
         return 1;
@@ -655,7 +670,8 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
         n = netsnmp_query_get(&sysUT_var, entry->session);
         if (_mteTrigger_run_aborted(entry))
             goto out;
-        if (n != SNMP_ERR_NOERROR || !sysUT_var.val.integer) {
+        if (n != SNMP_ERR_NOERROR || sysUT_var.type != ASN_TIMETICKS ||
+            !sysUT_var.val.integer || sysUT_var.val_len < sizeof(u_long)) {
             _mteTrigger_failure("failed to retrieve mteTrigger sysUpTime");
             goto out;
         }

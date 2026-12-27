@@ -336,9 +336,22 @@ _t131_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                                           SNMP_ENDOFMIBVIEW, NULL, 0);
                 }
             } else {
-                snmp_pdu_add_variable(resp, pdu->variables->name,
-                                      pdu->variables->name_length, ASN_INTEGER,
-                                      &val, sizeof(val));
+                static const oid sysut_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
+
+                if (pdu->variables->name_length == OID_LENGTH(sysut_oid) &&
+                    snmp_oid_compare(pdu->variables->name,
+                                     pdu->variables->name_length,
+                                     sysut_oid, OID_LENGTH(sysut_oid)) == 0) {
+                    u_long tval = (u_long)val;
+
+                    snmp_pdu_add_variable(resp, pdu->variables->name,
+                                          pdu->variables->name_length,
+                                          ASN_TIMETICKS, &tval, sizeof(tval));
+                } else {
+                    snmp_pdu_add_variable(resp, pdu->variables->name,
+                                          pdu->variables->name_length,
+                                          ASN_INTEGER, &val, sizeof(val));
+                }
             }
         }
         if (!snmp_send(sess, resp))
