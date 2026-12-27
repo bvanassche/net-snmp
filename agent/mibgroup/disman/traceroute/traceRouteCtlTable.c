@@ -5090,14 +5090,12 @@ int
 ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
 {
     int    fd, nipaddr;
-#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
-    int    n;
-#endif
-    struct ifreq *ifrp, *ifend, *ifnext;
-    struct sockaddr_in *sin;
+    const char *ptr, *ifend;
+    size_t step;
+    struct sockaddr_in sin;
     struct ifaddrlist *al;
     struct ifconf   ifc;
-    struct ifreq    ibuf[(32 * 1024) / sizeof(struct ifreq)], ifr;
+    struct ifreq    ibuf[(32 * 1024) / sizeof(struct ifreq)], cur_ifr, ifr;
     char            device[sizeof(ifr.ifr_name) + 1];
 
     free_ifaddrlist();
@@ -5125,22 +5123,27 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
     }
     if (ifc.ifc_len > (int) sizeof(ibuf))
         ifc.ifc_len = (int) sizeof(ibuf);
-    ifrp = ibuf;
-    ifend = (struct ifreq *) ((char *) ibuf + ifc.ifc_len);
+    ptr = (const char *) ibuf;
+    ifend = ptr + ifc.ifc_len;
 
     al = tr_ifaddrlist;
     nipaddr = 0;
-    for (; (const char *) (ifrp + 1) <= (const char *) ifend; ifrp = ifnext) {
+    for (; (size_t) (ifend - ptr) >= sizeof(cur_ifr); ptr += step) {
+        memcpy(&cur_ifr, ptr, sizeof(cur_ifr));
 #ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
-        n = ifrp->ifr_addr.sa_len + sizeof(ifrp->ifr_name);
-        if (n < (int) sizeof(*ifrp))
-            ifnext = ifrp + 1;
-        else
-            ifnext = (struct ifreq *) ((char *) ifrp + n);
-        if (ifrp->ifr_addr.sa_family != AF_INET)
-            continue;
+        {
+            size_t slen = cur_ifr.ifr_addr.sa_len;
+
+            step = sizeof(cur_ifr.ifr_name) + slen;
+            if (step < sizeof(cur_ifr))
+                step = sizeof(cur_ifr);
+            if ((size_t) (ifend - ptr) < step)
+                break;
+            if (cur_ifr.ifr_addr.sa_family != AF_INET)
+                continue;
+        }
 #else
-        ifnext = ifrp + 1;
+        step = sizeof(cur_ifr);
 #endif
         /*
          * Need a template to preserve address info that is
@@ -5148,7 +5151,8 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
          * SIOCGIFFLAGS stomps over it because the requests
          * are returned in a union.)
          */
-        strlcpy(ifr.ifr_name, ifrp->ifr_name, sizeof(ifr.ifr_name));
+        memset(&ifr, 0, sizeof(ifr));
+        memcpy(ifr.ifr_name, cur_ifr.ifr_name, sizeof(ifr.ifr_name));
         if (ioctl(fd, SIOCGIFFLAGS, (char *) &ifr) < 0) {
             if (errno == ENXIO)
                 continue;
@@ -5193,8 +5197,8 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
             (void) close(fd);
             return (-1);
         }
-        sin = (struct sockaddr_in *) &ifr.ifr_addr;
-        al->addr = sin->sin_addr.s_addr;
+        memcpy(&sin, &ifr.ifr_addr, sizeof(sin));
+        al->addr = sin.sin_addr.s_addr;
         al->device = strdup(device);
         if (!al->device) {
             snprintf(errbuf, errbuf_len, "strdup: %s", strerror(errno));
