@@ -149,6 +149,17 @@ _schedTable_cleanup_new_row(netsnmp_request_info *requests)
         }
     }
 }
+
+static int
+_sched_check_admin_str(const netsnmp_variable_list *vb, size_t max_len)
+{
+    int ret = netsnmp_check_vb_type_and_max_size(vb, ASN_OCTET_STR, max_len);
+
+    if (ret == SNMP_ERR_NOERROR && vb->val_len > 0 &&
+        (!vb->val.string || memchr(vb->val.string, '\0', vb->val_len) != NULL))
+        ret = SNMP_ERR_WRONGVALUE;
+    return ret;
+}
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 /** handles requests for the schedTable table */
@@ -323,8 +334,8 @@ schedTable_handler(netsnmp_mib_handler *handler,
 
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
-                ret = netsnmp_check_vb_type_and_max_size(
-                          request->requestvb, ASN_OCTET_STR, SCHED_STR2_LEN);
+                ret = _sched_check_admin_str(request->requestvb,
+                                             SCHED_STR2_LEN);
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
@@ -398,8 +409,8 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 }
                 break;
             case COLUMN_SCHEDCONTEXTNAME:
-                ret = netsnmp_check_vb_type_and_max_size(
-                          request->requestvb, ASN_OCTET_STR, SCHED_STR1_LEN);
+                ret = _sched_check_admin_str(request->requestvb,
+                                             SCHED_STR1_LEN);
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;

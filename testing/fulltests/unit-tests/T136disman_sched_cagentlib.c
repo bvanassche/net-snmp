@@ -1381,6 +1381,26 @@ init_schedTable();
                    "fired oneshot sets SCHEDULE_FLAG_DONE and reports finished(3)");
 
                 snmp_reset_var_buffers(&vb);
+                ose->schedStorageType = ST_VOLATILE;
+                tinfo->colnum = COLUMN_SCHEDDESCR;
+                snmp_set_var_typed_value(&vb, ASN_OCTET_STR, "d\0x", 3);
+                req->processed = 0;
+                req->status = SNMP_ERR_NOERROR;
+                reqinfo->mode = MODE_SET_RESERVE1;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK(req->status == SNMP_ERR_WRONGVALUE,
+                   "schedTable_handler RESERVE1 rejects embedded NUL in schedDescr");
+
+                snmp_reset_var_buffers(&vb);
+                tinfo->colnum = COLUMN_SCHEDCONTEXTNAME;
+                snmp_set_var_typed_value(&vb, ASN_OCTET_STR, "c\0x", 3);
+                req->processed = 0;
+                req->status = SNMP_ERR_NOERROR;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK(req->status == SNMP_ERR_WRONGVALUE,
+                   "schedTable_handler RESERVE1 rejects embedded NUL in schedContextName");
+
+                snmp_reset_var_buffers(&vb);
                 snmp_free_varbind(tinfo->indexes);
                 free(tinfo);
                 netsnmp_free_request_data_sets(req);
