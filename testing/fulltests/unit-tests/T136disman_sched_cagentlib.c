@@ -515,8 +515,21 @@ init_schedTable();
         parse_sched_periodic("repeat", periodic_no_oid);
         parse_sched_periodic("repeat", periodic_neg);
         parse_sched_periodic("repeat", periodic_zero);
+        parse_sched_periodic("repeat", NULL);
+        {
+            char periodic_bad_eq[] = "60 .1.3.6.1.2.1.1.4.0 = abc";
+            char periodic_trail[] = "60 .1.3.6.1.2.1.1.4.0 = 12foo";
+            char periodic_miss[] = "60 .1.3.6.1.2.1.1.4.0 = ";
+            char cron_bad_eq[] = "* * * * * .1.3.6.1.2.1.1.4.0 = nope";
+
+            parse_sched_periodic("repeat", periodic_bad_eq);
+            parse_sched_periodic("repeat", periodic_trail);
+            parse_sched_periodic("repeat", periodic_miss);
+            parse_sched_timed("cron", NULL);
+            parse_sched_timed("cron", cron_bad_eq);
+        }
         OK(netsnmp_tdata_row_first(schedule_table) == NULL,
-           "parse_sched_periodic rejects missing OID, negative, and zero frequencies");
+           "parse_sched_{periodic,timed} reject NULL, missing OID, bad/zero freq, and non-integer values");
         parse_sched_periodic("repeat", periodic_ok);
         crow = netsnmp_tdata_row_first(schedule_table);
         pe = (crow && crow->data) ? (struct schedTable_entry *)crow->data : NULL;

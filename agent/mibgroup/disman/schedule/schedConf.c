@@ -96,6 +96,46 @@ shutdown_schedConf(void)
  *
  * ======================================================= */
  
+static int
+_sched_parse_opt_value(char *line, long *val_out)
+{
+    char  tok[64];
+    char *endp = NULL;
+    char *rest;
+    long  v;
+
+    *val_out = 0;
+    while (line && isspace((unsigned char)(*line)))
+        line++;
+    if (!line || !*line)
+        return 0;
+    if (*line == '=') {
+        line++;
+        while (line && isspace((unsigned char)(*line)))
+            line++;
+        if (!*line) {
+            config_perror("missing value after '='");
+            return -1;
+        }
+    }
+    tok[0] = '\0';
+    rest = copy_nword(line, tok, sizeof(tok));
+    if (tok[0] == '\0') {
+        config_perror("missing value specification");
+        return -1;
+    }
+    errno = 0;
+    v = strtol(tok, &endp, 0);
+    if (errno != 0 || endp == tok || *endp != '\0' ||
+        v < INT_MIN || v > INT_MAX ||
+        (rest != NULL && *rest != '\0')) {
+        config_perror("invalid integer value specification");
+        return -1;
+    }
+    *val_out = v;
+    return 0;
+}
+
 void
 parse_sched_periodic( const char *token, char *line )
 {
@@ -107,7 +147,12 @@ parse_sched_periodic( const char *token, char *line )
     oid    variable[ MAX_OID_LEN], *var_ptr = variable;
     size_t var_len = MAX_OID_LEN;
 
+    if (!line) {
+        config_perror("missing schedule specification");
+        return;
+    }
     memset(variable, 0, sizeof(variable));
+    tmpbuf[0] = '\0';
 
     DEBUGMSGTL(( "disman:schedule:conf", "periodic: %s %s\n", token, line));
     /*
@@ -129,22 +174,8 @@ parse_sched_periodic( const char *token, char *line )
         config_perror("invalid specification for schedVariable");
         return;
     }
-    /*
-     * Skip over optional assignment in "var = value"
-     */
-    while (line && isspace((unsigned char)(*line)))
-        line++;
-    if (line && *line == '=' ) {
-        line++;
-        while (line && isspace((unsigned char)(*line))) {
-            line++;
-        }
-        if (!line || !*line) {
-            config_perror("missing value after '='");
-            return;
-        }
-    }
-    line = read_config_read_data_long(line, &value);
+    if (_sched_parse_opt_value(line, &value) < 0)
+        return;
     
     /*
      * Create an entry in the schedTable
@@ -286,7 +317,11 @@ parse_sched_timed( const char *token, char *line )
     long   value = 0;
     oid    variable[ MAX_OID_LEN], *var_ptr = variable;
     size_t var_len = MAX_OID_LEN;
-    
+
+    if (!line) {
+        config_perror("missing schedule specification");
+        return;
+    }
     DEBUGMSGTL(( "sched", "config: %s %s\n", token, line));
     minConf[0] = hourConf[0] = dateConf[0] = monConf[0] = dayConf[0] = '\0';
 
@@ -314,22 +349,8 @@ parse_sched_timed( const char *token, char *line )
         config_perror("invalid specification for schedVariable");
         return;
     }
-    /*
-     * Skip over optional assignment in "var = value"
-     */
-    while (line && isspace((unsigned char)(*line)))
-        line++;
-    if (line && *line == '=') {
-        line++;
-        while (line && isspace((unsigned char)(*line))) {
-            line++;
-        }
-        if (!line || !*line) {
-            config_perror("missing value after '='");
-            return;
-        }
-    }
-    line = read_config_read_data_long(line, &value);
+    if (_sched_parse_opt_value(line, &value) < 0)
+        return;
 
     /*
      * Convert from cron-style specifications into bits
