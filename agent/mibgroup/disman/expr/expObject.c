@@ -545,6 +545,15 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
         obj->old_dvars = obj->dvars;
         obj->dvars     = new_dvars;
         new_dvars      = NULL;
+    } else {
+        if (obj->dvars) {
+            snmp_free_varbind(obj->dvars);
+            obj->dvars = NULL;
+        }
+        if (obj->old_dvars) {
+            snmp_free_varbind(obj->old_dvars);
+            obj->old_dvars = NULL;
+        }
     }
 
     if (need_cvars) {
@@ -552,6 +561,15 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
             snmp_free_varbind( obj->cvars );
         obj->cvars = new_cvars;
         new_cvars  = NULL;
+    } else {
+        if (obj->cvars) {
+            snmp_free_varbind(obj->cvars);
+            obj->cvars = NULL;
+        }
+        if (obj->old_cvars) {
+            snmp_free_varbind(obj->old_cvars);
+            obj->old_cvars = NULL;
+        }
     }
 
 out:

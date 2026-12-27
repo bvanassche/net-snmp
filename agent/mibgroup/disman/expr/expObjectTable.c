@@ -31,6 +31,20 @@ static netsnmp_handler_registration *object_table_reg;
 
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+
+static void
+_expObject_clear_vars(netsnmp_variable_list **cur,
+                      netsnmp_variable_list **old)
+{
+    if (*cur) {
+        snmp_free_varbind(*cur);
+        *cur = NULL;
+    }
+    if (*old) {
+        snmp_free_varbind(*old);
+        *old = NULL;
+    }
+}
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -498,6 +512,9 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 memcpy(entry->expObjectID, request->requestvb->val.string,
                                            request->requestvb->val_len);
                 entry->expObjectID_len = request->requestvb->val_len/sizeof(oid);
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
+                _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                 if (entry->flags & EXP_OBJ_FLAG_OWILD)
                     ret = 1;
                 break;
@@ -506,10 +523,16 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     entry->flags |=  EXP_OBJ_FLAG_OWILD;
                 else
                     entry->flags &= ~EXP_OBJ_FLAG_OWILD;
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
+                _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                 ret = 1;
                 break;
             case COLUMN_EXPOBJECTSAMPLETYPE:
                 entry->expObjectSampleType = *request->requestvb->val.integer;
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
+                _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                 break;
             case COLUMN_EXPOBJECTDELTADISCONTINUITYID:
                 memset(entry->expObjDeltaD, 0, sizeof(entry->expObjDeltaD));
@@ -517,28 +540,36 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                             request->requestvb->val_len);
                 entry->expObjDeltaD_len = request->requestvb->val_len/sizeof(oid);
                 expObject_update_ddisc_flag(entry);
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
                     entry->flags |=  EXP_OBJ_FLAG_DWILD;
                 else
                     entry->flags &= ~EXP_OBJ_FLAG_DWILD;
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDTYPE:
                 entry->expObjDiscontinuityType =
                            *request->requestvb->val.integer;
+                _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 break;
             case COLUMN_EXPOBJECTCONDITIONAL:
                 memset(entry->expObjCond, 0, sizeof(entry->expObjCond));
                 memcpy(entry->expObjCond, request->requestvb->val.string,
                                           request->requestvb->val_len);
                 entry->expObjCond_len = request->requestvb->val_len/sizeof(oid);
+                _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                 break;
             case COLUMN_EXPOBJECTCONDITIONALWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
                     entry->flags |=  EXP_OBJ_FLAG_CWILD;
                 else
                     entry->flags &= ~EXP_OBJ_FLAG_CWILD;
+                _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                 break;
             case COLUMN_EXPOBJECTENTRYSTATUS:
                 switch (*request->requestvb->val.integer) {

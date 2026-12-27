@@ -2097,10 +2097,43 @@ test_main(void)
                                           sizeof(oa->expObjectIndex));
                 snmp_set_var_typed_value(&vb, ASN_OBJECT_ID,
                                          zero_oid, sizeof(zero_oid));
+                snmp_varlist_add_variable(&oa->vars, zero_oid, 2,
+                                          ASN_INTEGER, NULL, 0);
+                snmp_varlist_add_variable(&oa->old_vars, zero_oid, 2,
+                                          ASN_INTEGER, NULL, 0);
+                snmp_varlist_add_variable(&oa->dvars, zero_oid, 2,
+                                          ASN_TIMETICKS, NULL, 0);
+                snmp_varlist_add_variable(&oa->old_dvars, zero_oid, 2,
+                                          ASN_TIMETICKS, NULL, 0);
+                snmp_varlist_add_variable(&oa->cvars, zero_oid, 2,
+                                          ASN_INTEGER, NULL, 0);
                 reqinfo->mode = MODE_SET_COMMIT;
                 netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
-                OK(!(oa->flags & EXP_OBJ_FLAG_DDISC),
-                   "expObjectTable COMMIT zeroDotZero clears EXP_OBJ_FLAG_DDISC");
+                OK(!(oa->flags & EXP_OBJ_FLAG_DDISC) &&
+                   oa->vars == NULL && oa->old_vars == NULL &&
+                   oa->dvars == NULL && oa->old_dvars == NULL &&
+                   oa->cvars != NULL,
+                   "expObjectTable COMMIT zeroDotZero clears EXP_OBJ_FLAG_DDISC and delta samples");
+
+                req->processed = 0;
+                req->status = 0;
+                tinfo->colnum = COLUMN_EXPOBJECTCONDITIONAL;
+                reqinfo->mode = MODE_SET_COMMIT;
+                netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
+                OK(oa->cvars == NULL && oa->old_cvars == NULL,
+                   "expObjectTable COMMIT conditional update clears stale cvars");
+
+                snmp_varlist_add_variable(&oa->vars, zero_oid, 2,
+                                          ASN_INTEGER, NULL, 0);
+                snmp_varlist_add_variable(&oa->old_vars, zero_oid, 2,
+                                          ASN_INTEGER, NULL, 0);
+                req->processed = 0;
+                req->status = 0;
+                tinfo->colnum = COLUMN_EXPOBJECTID;
+                reqinfo->mode = MODE_SET_COMMIT;
+                netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
+                OK(oa->vars == NULL && oa->old_vars == NULL,
+                   "expObjectTable COMMIT expObjectID update clears stale sample varbinds");
 
                 snmp_reset_var_buffers(&vb);
                 snmp_free_varbind(tinfo->indexes);
