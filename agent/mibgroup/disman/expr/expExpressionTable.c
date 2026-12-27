@@ -12,6 +12,7 @@
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expExpression.h"
+#include "disman/expr/expObject.h"
 #include "disman/expr/expExpressionTable.h"
 
 netsnmp_feature_require(iquery);
@@ -446,9 +447,20 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                     break;
 
                 case RS_DESTROY:
-                    netsnmp_remove_tdata_row(request, row);
-                    expExpression_removeEntry(row);
-                    entry = NULL;
+                    {
+                        netsnmp_tdata_row *orow;
+                        char delOwner[EXP_STR1_LEN + 1];
+                        char delName[EXP_STR1_LEN + 1];
+
+                        strlcpy(delOwner, entry->expOwner, sizeof(delOwner));
+                        strlcpy(delName, entry->expName, sizeof(delName));
+                        netsnmp_remove_tdata_row(request, row);
+                        expExpression_removeEntry(row);
+                        entry = NULL;
+                        while ((orow = expObject_getFirst(delOwner, delName)) !=
+                               NULL)
+                            expObject_removeEntry(orow);
+                    }
                 }
             }
         }

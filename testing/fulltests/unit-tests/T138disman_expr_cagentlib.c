@@ -418,6 +418,66 @@ test_main(void)
         if (srv)
             snmp_close(srv);
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    {
+        static const oid exp_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
+        netsnmp_subtree *exp_sub;
+        netsnmp_mib_handler *exp_h = NULL;
+
+        exp_sub = netsnmp_subtree_find(exp_oid, OID_LENGTH(exp_oid), NULL, "");
+        if (exp_sub && exp_sub->reginfo)
+            exp_h = netsnmp_find_handler_by_name(exp_sub->reginfo,
+                                                 "expExpressionTable");
+
+        /* RS_DESTROY on expExpression removes child expObjectTable rows */
+        {
+            netsnmp_tdata_row *er_c = expExpression_createRow("o138", "cdel", 0);
+            netsnmp_tdata_row *or_c1 = expObject_createRow("o138", "cdel", 1, 0);
+            netsnmp_tdata_row *or_c2 = expObject_createRow("o138", "cdel", 2, 0);
+            netsnmp_agent_request_info *reqinfo;
+            netsnmp_request_info *req;
+            netsnmp_table_request_info *tinfo;
+            netsnmp_variable_list vb;
+            long rs_del = RS_DESTROY;
+
+            if (er_c && or_c1 && or_c2 && exp_h && exp_sub && exp_sub->reginfo) {
+                ((struct expExpression *)er_c->data)->flags |=
+                    EXP_FLAG_VALID | EXP_FLAG_ACTIVE;
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_EXPEXPRESSIONENTRYSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o138", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "cdel", 4);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                  tinfo, NULL));
+                _t138_insert_tdata_row(req, er_c);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs_del);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                reqinfo->mode = MODE_SET_COMMIT;
+                netsnmp_call_handler(exp_h, exp_sub->reginfo, reqinfo, req);
+                OK(expExpression_getEntry("o138", "cdel") == NULL &&
+                   expObject_getFirst("o138", "cdel") == NULL,
+                   "expExpressionTable RS_DESTROY deletes child expObjectTable rows");
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+            } else {
+                OK(0, "setup expExpressionTable RS_DESTROY child cleanup test");
+            }
+        }
+
+    }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     {
         netsnmp_session *srv, *cli;
 
