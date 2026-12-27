@@ -467,7 +467,9 @@ _mteTrigger_sample_val(const netsnmp_variable_list *vp1,
     if (_mteTrigger_decode_var(vp2, &s2, &u2, &unsig2) < 0)
         return -1;
 
-    if (vp1->type == ASN_COUNTER && vp2->type == ASN_COUNTER) {
+    if ((vp1->type == ASN_COUNTER || vp1->type == ASN_GAUGE ||
+         vp1->type == ASN_TIMETICKS || vp1->type == ASN_UINTEGER) &&
+        vp1->type == vp2->type) {
         *val_out = (int64_t)(uint32_t)((uint32_t)u1 - (uint32_t)u2);
     } else if ((vp1->type == ASN_COUNTER64
 #ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES

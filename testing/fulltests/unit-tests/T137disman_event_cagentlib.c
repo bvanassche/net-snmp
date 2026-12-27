@@ -422,6 +422,16 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
 
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_COUNTER,
                                       &c32, sizeof(c32));
+            } else if (req_len == 10 && req_oid[8] == 28) {
+                u_long u32 = (_t137_phase == 20) ? 0xFFFFFFFCUL : 4UL;
+
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
+                                      &u32, sizeof(u32));
+            } else if (req_len == 10 && req_oid[8] == 30) {
+                u_long g32 = (_t137_phase == 20) ? 20UL : 10UL;
+
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_GAUGE,
+                                      &g32, sizeof(g32));
             } else if (req_len == 10 && req_oid[8] == 22) {
                 static const u_char dt_a[11] = {
                     0x07, 0xEA, 12, 26, 10, 0, 0, 0, '+', 0, 0
@@ -1014,6 +1024,85 @@ test_main(void)
             mteTrigger_removeEntry(trow);
         } else {
             OK(0, "setup Counter32 wrap trigger");
+        }
+
+        {
+            static const oid tt_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 28, 0
+            };
+            static const oid ga_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 30, 0
+            };
+
+            trow = mteTrigger_createEntry("o137", "tt32wrap", 1);
+            if (trow && trow->data) {
+                trig = (struct mteTrigger *)trow->data;
+                trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+                trig->mteTriggerValueID_len = OID_LENGTH(tt_oid);
+                memcpy(trig->mteTriggerValueID, tt_oid, sizeof(tt_oid));
+                trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                              MTE_TRIGGER_FLAG_FIXED |
+                              MTE_TRIGGER_FLAG_ENABLED |
+                              MTE_TRIGGER_FLAG_ACTIVE |
+                              MTE_TRIGGER_FLAG_VALID;
+                trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+                trig->mteTBoolValue = 8;
+                if (erow) {
+                    strlcpy(trig->mteTBoolEvOwner, "o137",
+                            sizeof(trig->mteTBoolEvOwner));
+                    strlcpy(trig->mteTBoolEvent, "c_ev",
+                            sizeof(trig->mteTBoolEvent));
+                }
+                _t137_phase = 20;
+                _t137_set_calls = 0;
+                mteTrigger_run(0, trig);
+                _t137_phase = 21;
+                mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                OK(_t137_set_calls == 1,
+                   "TimeTicks wrap-around computes modulo-2^32 delta (+8)");
+#else
+                OK(1, "TimeTicks wrap check skipped under NO_WRITE_SUPPORT");
+#endif
+                mteTrigger_removeEntry(trow);
+            } else {
+                OK(0, "setup TimeTicks wrap trigger");
+            }
+
+            trow = mteTrigger_createEntry("o137", "ga32wrap", 1);
+            if (trow && trow->data) {
+                trig = (struct mteTrigger *)trow->data;
+                trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+                trig->mteTriggerValueID_len = OID_LENGTH(ga_oid);
+                memcpy(trig->mteTriggerValueID, ga_oid, sizeof(ga_oid));
+                trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                              MTE_TRIGGER_FLAG_FIXED |
+                              MTE_TRIGGER_FLAG_ENABLED |
+                              MTE_TRIGGER_FLAG_ACTIVE |
+                              MTE_TRIGGER_FLAG_VALID;
+                trig->mteTBoolComparison = MTE_BOOL_GREATER;
+                trig->mteTBoolValue = 0;
+                if (erow) {
+                    strlcpy(trig->mteTBoolEvOwner, "o137",
+                            sizeof(trig->mteTBoolEvOwner));
+                    strlcpy(trig->mteTBoolEvent, "c_ev",
+                            sizeof(trig->mteTBoolEvent));
+                }
+                _t137_phase = 20; /* 20 */
+                _t137_set_calls = 0;
+                mteTrigger_run(0, trig);
+                _t137_phase = 21; /* 10 -> unsigned (10 - 20) mod 2^32 > 0 */
+                mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                OK(_t137_set_calls == 1,
+                   "Gauge32 decreasing delta uses unsigned arithmetic (> 0)");
+#else
+                OK(1, "Gauge32 unsigned delta check skipped under NO_WRITE_SUPPORT");
+#endif
+                mteTrigger_removeEntry(trow);
+            } else {
+                OK(0, "setup Gauge32 unsigned delta trigger");
+            }
         }
 
         trow = mteTrigger_createEntry("o137", "c64_gt_less", 1);
