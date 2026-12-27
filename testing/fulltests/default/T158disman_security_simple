@@ -1,0 +1,594 @@
+#!/bin/sh
+
+. ../support/simple_eval_tools.sh
+
+SNMP_TEST_TIMEOUT=300
+HEADER DISMAN privilege boundary and session persistence
+
+ISDEFINED USING_UTILITIES_IQUERY_MODULE ||
+SKIP "utilities/iquery is not available"
+
+ISDEFINED USING_DISMAN_SCHEDULE_SCHEDTABLE_MODULE ||
+SKIP "DISMAN SCHEDULE MIB is not available"
+
+ISDEFINED USING_DISMAN_SCHEDULE_SCHEDCONF_MODULE ||
+SKIP "DISMAN SCHEDULE config handler is not available"
+
+for _t158_mod in \
+    USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE \
+    USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE \
+    USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE \
+    USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE \
+    USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE \
+    USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE \
+    USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE \
+    USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE \
+    USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE \
+    USING_DISMAN_EVENT_MTEEVENTCONF_MODULE \
+    USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE; do
+    ISDEFINED "$_t158_mod" || SKIP "$_t158_mod is not available"
+done
+
+for _t158_mod in \
+    USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE \
+    USING_DISMAN_EXPR_EXPOBJECTTABLE_MODULE \
+    USING_DISMAN_EXPR_EXPVALUETABLE_MODULE; do
+    ISDEFINED "$_t158_mod" || SKIP "$_t158_mod is not available"
+done
+
+ISDEFINED USING_MIBII_SNMP_MIB_MODULE ||
+SKIP "SNMPv2-MIB::snmp is not available"
+
+ISDEFINED USING_MIBII_VACM_CONF_MODULE ||
+SKIP "mibII/vacm_conf is not available"
+
+SKIPIF NETSNMP_DISABLE_APPS
+SKIPIF NETSNMP_DISABLE_SET_SUPPORT
+SKIPIF NETSNMP_NO_WRITE_SUPPORT
+SKIPIF NETSNMP_DISABLE_SNMPV2C
+
+case "$SNMP_TRANSPORT_SPEC" in
+    udp|"")
+        SKIPIFNOT NETSNMP_TRANSPORT_UDP_DOMAIN
+        ;;
+    udp6)
+        SKIPIFNOT NETSNMP_TRANSPORT_UDPIPV6_DOMAIN
+        ;;
+    tcp)
+        SKIPIFNOT NETSNMP_TRANSPORT_TCP_DOMAIN
+        SKIPIFNOT NETSNMP_TRANSPORT_UDP_DOMAIN
+        ;;
+    tcp6)
+        SKIPIFNOT NETSNMP_TRANSPORT_TCPIPV6_DOMAIN
+        SKIPIFNOT NETSNMP_TRANSPORT_UDPIPV6_DOMAIN
+        ;;
+    unix)
+        SKIPIFNOT NETSNMP_TRANSPORT_UNIX_DOMAIN
+        ;;
+    *)
+        SKIP "Unsupported transport '$SNMP_TRANSPORT_SPEC'"
+        ;;
+esac
+
+SNMPGET="${SNMP_UPDIR}/apps/snmpget"
+SNMPSET="${SNMP_UPDIR}/apps/snmpset"
+[ -x "$SNMPGET" ] || SKIP "snmpget not compiled"
+[ -x "$SNMPSET" ] || SKIP "snmpset not compiled"
+
+. ./Sv3config
+
+CONFIGAGENT agentSecName initial
+CONFIGAGENT iquerySecName initial
+CONFIGAGENT iquerySecLevel authNoPriv
+CONFIGAGENT rwuser initial auth
+if ISDEFINED NETSNMP_TRANSPORT_UDP_DOMAIN; then
+    CONFIGAGENT com2sec limited_sec default rwlimited
+fi
+if [ "$SNMP_TRANSPORT_SPEC" = "udp6" -o "$SNMP_TRANSPORT_SPEC" = "tcp6" ]; then
+    CONFIGAGENT com2sec6 limited_sec default rwlimited
+fi
+if [ "$SNMP_TRANSPORT_SPEC" = "unix" ]; then
+    CONFIGAGENT com2secunix limited_sec rwlimited
+fi
+CONFIGAGENT group limited_grp v2c limited_sec
+CONFIGAGENT view disman_view included .1.3.6.1.2.1.63
+CONFIGAGENT view disman_view included .1.3.6.1.2.1.88
+CONFIGAGENT view disman_view included .1.3.6.1.2.1.90
+CONFIGAGENT 'access limited_grp "" any noauth exact disman_view disman_view none'
+CONFIGAGENT repeat 60 .1.3.6.1.2.1.11.30.0 = 2
+CONFIGAGENT setEvent admset -I .1.3.6.1.2.1.11.30.0 = 1
+
+STARTAGENT
+
+AGENT_ADDR="$SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT"
+ADMIN_ARGS="-On -Oe $SNMP_FLAGS $AUTHTESTARGS $AGENT_ADDR"
+LOW_ARGS="-On -Oe $SNMP_FLAGS -v2c -c rwlimited $AGENT_ADDR"
+
+AUTH_TRAP_OID=".1.3.6.1.2.1.11.30.0"
+
+# Poll snmpget up to ~5s (50 * SLEEP) until output matches a pattern.
+WAITFOR_SNMPGET() {
+    _wf_args="$1"
+    _wf_oid="$2"
+    _wf_pat="$3"
+    _wf_i=0
+    while [ $_wf_i -lt 50 ]; do
+        _wf_out=`"$SNMPGET" $_wf_args "$_wf_oid" 2>&1`
+        if printf '%s\n' "$_wf_out" | grep -q "$_wf_pat"; then
+            return 0
+        fi
+        _wf_i=`expr $_wf_i + 1`
+        SLEEP
+    done
+    FAILED 1 "WAITFOR_SNMPGET timed out waiting for $_wf_oid matching $_wf_pat"
+    return 1
+}
+
+# Ensure snmpEnableAuthenTraps.0 starts disabled(2) and rwlimited cannot access it
+CAPTURE "$SNMPSET $ADMIN_ARGS $AUTH_TRAP_OID i 2"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+CAPTURE "$SNMPGET $LOW_ARGS $AUTH_TRAP_OID"
+CHECK "No Such"
+
+# 1. Static repeat entry (ST_READONLY) is readable but cannot be modified or destroyed
+#    Owner="snmpd.conf" (len 10), Name="_conf001" (len 8)
+RO_IDX="10.115.110.109.112.100.46.99.111.110.102.8.95.99.111.110.102.48.48.49"
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.4.$RO_IDX .1.3.6.1.2.1.63.1.2.1.19.$RO_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.4\.$RO_IDX = Gauge32: 60"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.19\.$RO_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$RO_IDX i 1"
+CHECKORDIE "notWritable"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$RO_IDX i 6"
+CHECKORDIE "notWritable"
+
+# 2. Schedule entry created by rwlimited executes as rwlimited, not agentSecName
+#    Owner="low" (len 3), Name="sch" (len 3)
+SCH_IDX="3.108.111.119.3.115.99.104"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$SCH_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$SCH_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.63.1.2.1.4.$SCH_IDX u 1 \
+  .1.3.6.1.2.1.63.1.2.1.11.$SCH_IDX o $AUTH_TRAP_OID \
+  .1.3.6.1.2.1.63.1.2.1.12.$SCH_IDX i 1 \
+  .1.3.6.1.2.1.63.1.2.1.13.$SCH_IDX i 1 \
+  .1.3.6.1.2.1.63.1.2.1.14.$SCH_IDX i 1 \
+  .1.3.6.1.2.1.63.1.2.1.19.$SCH_IDX i 3 \
+  .1.3.6.1.2.1.63.1.2.1.20.$SCH_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$SCH_IDX = INTEGER: 1"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.21.$SCH_IDX" "Counter32: [1-9]"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.16.$SCH_IDX"
+CHECKORDIE "Counter32: [1-9]"
+
+CAPTURE "$SNMPGET $ADMIN_ARGS $AUTH_TRAP_OID"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+# 2b. Schedule entry created by rwlimited CAN write within its own view
+#     Owner="low" (len 3), Name="dst" (len 3) and "sok" (len 3)
+DST_IDX="3.108.111.119.3.100.115.116"
+OK_IDX="3.108.111.119.3.115.111.107"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$DST_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$DST_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DST_IDX i 7"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DST_IDX = INTEGER: 7"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$OK_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$OK_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.63.1.2.1.4.$OK_IDX u 1 \
+  .1.3.6.1.2.1.63.1.2.1.11.$OK_IDX o .1.3.6.1.2.1.63.1.2.1.12.$DST_IDX \
+  .1.3.6.1.2.1.63.1.2.1.12.$OK_IDX i 42 \
+  .1.3.6.1.2.1.63.1.2.1.13.$OK_IDX i 1 \
+  .1.3.6.1.2.1.63.1.2.1.14.$OK_IDX i 1 \
+  .1.3.6.1.2.1.63.1.2.1.19.$OK_IDX i 3 \
+  .1.3.6.1.2.1.63.1.2.1.20.$OK_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$OK_IDX = INTEGER: 1"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DST_IDX" "= INTEGER: 42"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DST_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DST_IDX = INTEGER: 42"
+
+# 3. Expression created by admin loses admin session when modified by rwlimited
+#    Owner="adm" (len 3), Name="exp" (len 3)
+EXP_IDX="3.97.100.109.3.101.120.112"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.90.1.2.1.1.9.$EXP_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.90\.1\.2\.1\.1\.9\.$EXP_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $ADMIN_ARGS \
+  .1.3.6.1.2.1.90.1.2.1.1.3.$EXP_IDX s \$1 \
+  .1.3.6.1.2.1.90.1.2.1.1.4.$EXP_IDX i 2 \
+  .1.3.6.1.2.1.90.1.2.1.1.9.$EXP_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.90\.1\.2\.1\.1\.9\.$EXP_IDX = INTEGER: 1"
+
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.90.1.2.3.1.10.$EXP_IDX.1 i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.90\.1\.2\.3\.1\.10\.$EXP_IDX\.1 = INTEGER: 5"
+CAPTURE "$SNMPSET $ADMIN_ARGS \
+  .1.3.6.1.2.1.90.1.2.3.1.2.$EXP_IDX.1 o $AUTH_TRAP_OID \
+  .1.3.6.1.2.1.90.1.2.3.1.4.$EXP_IDX.1 i 1 \
+  .1.3.6.1.2.1.90.1.2.3.1.10.$EXP_IDX.1 i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.90\.1\.2\.3\.1\.10\.$EXP_IDX\.1 = INTEGER: 1"
+
+CAPTURE "$SNMPGET $ADMIN_ARGS .1.3.6.1.2.1.90.1.3.1.1.3.$EXP_IDX.0.0.0"
+CHECKORDIE "= Gauge32: 2"
+
+# Now rwlimited modifies an object on admin's expression -> session downgrades
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.90.1.2.3.1.4.$EXP_IDX.1 i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.90\.1\.2\.3\.1\.4\.$EXP_IDX\.1 = INTEGER: 1"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.90.1.3.1.1.3.$EXP_IDX.0.0.0"
+CHECK "No Such"
+
+# 4. Trigger created by rwlimited cannot hijack static setEvent 'admset'
+#    Owner="low" (len 3), Name="trg" (implied string "116.114.103")
+TRG_IDX="3.108.111.119.116.114.103"
+SCH_INT=".1.3.6.1.2.1.63.1.2.1.4.$SCH_IDX"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TRG_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TRG_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$TRG_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$TRG_IDX o $SCH_INT \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$TRG_IDX u 1 \
+  .1.3.6.1.2.1.88.1.2.4.1.1.$TRG_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.2.$TRG_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.5.$TRG_IDX s snmpd.conf \
+  .1.3.6.1.2.1.88.1.2.4.1.6.$TRG_IDX s admset \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$TRG_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$TRG_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TRG_IDX = INTEGER: 1"
+
+DELAY
+DELAY
+
+CAPTURE "$SNMPGET $ADMIN_ARGS $AUTH_TRAP_OID"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+# 4b. Dynamic trigger/event owned by rwlimited survives restart and fires within view
+#     Target: sched row ("low", "ds2"), Event: ("low", "evok"),
+#     Trigger: ("low", "tok"), Monitored after restart: ("low", "mon")
+DS2_IDX="3.108.111.119.3.100.115.50"
+MON_IDX="3.108.111.119.3.109.111.110"
+EV_OK_IDX="3.108.111.119.101.118.111.107"
+TOK_IDX="3.108.111.119.116.111.107"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$DS2_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$DS2_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX i 7 \
+  .1.3.6.1.2.1.63.1.2.1.19.$DS2_IDX i 3 \
+  .1.3.6.1.2.1.63.1.2.1.20.$DS2_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$DS2_IDX = INTEGER: 1"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.4.2.1.5.$EV_OK_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EV_OK_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.4.2.1.2.$EV_OK_IDX s 0123456789012345678901234567890123456789 \
+  .1.3.6.1.2.1.88.1.4.2.1.3.$EV_OK_IDX x 40 \
+  .1.3.6.1.2.1.88.1.4.4.1.1.$EV_OK_IDX o .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX \
+  .1.3.6.1.2.1.88.1.4.4.1.3.$EV_OK_IDX i 99 \
+  .1.3.6.1.2.1.88.1.4.2.1.4.$EV_OK_IDX i 1 \
+  .1.3.6.1.2.1.88.1.4.2.1.5.$EV_OK_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EV_OK_IDX = INTEGER: 1"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TOK_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TOK_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$TOK_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$TOK_IDX o .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$TOK_IDX u 1 \
+  .1.3.6.1.2.1.88.1.2.4.1.1.$TOK_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.2.$TOK_IDX x 00 \
+  .1.3.6.1.2.1.88.1.2.4.1.5.$TOK_IDX s low \
+  .1.3.6.1.2.1.88.1.2.4.1.6.$TOK_IDX s evok \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$TOK_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$TOK_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TOK_IDX = INTEGER: 1"
+
+DELAY
+DELAY
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 7"
+
+# 5. Restart agent cleanly with persistent state and verify no escalation
+STOPAGENT
+
+SNMPCONFPATH="${SNMP_TMPDIR}${SNMP_ENV_SEPARATOR}${SNMP_TMP_PERSISTENTDIR}"
+export SNMPCONFPATH
+SNMP_PERSISTENT_DIR="$SNMP_TMP_PERSISTENTDIR"
+export SNMP_PERSISTENT_DIR
+SNMP_CONFIG_FILE="does-not-exist"
+SNMP_SNMPD_LOG_FILE="${SNMP_TMPDIR}/snmpd2.log"
+case "$SNMP_TRANSPORT_SPEC" in
+    *udp*|*tcp*)
+        SNMP_SNMPD_PORT=0
+        ;;
+esac
+STARTAGENT
+
+ADMIN_ARGS="-On -Oe $SNMP_FLAGS $AUTHTESTARGS $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT"
+LOW_ARGS="-On -Oe $SNMP_FLAGS -v2c -c rwlimited $SNMP_TRANSPORT_SPEC:$SNMP_TEST_DEST$SNMP_SNMPD_PORT"
+
+# Wait for persisted schedule SCH_IDX to run at least once after restart
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.21.$SCH_IDX" "Counter32: [1-9]"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$SCH_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$SCH_IDX = INTEGER: 1"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TRG_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TRG_IDX = INTEGER: 1"
+
+CAPTURE "$SNMPGET $ADMIN_ARGS $AUTH_TRAP_OID"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.90.1.3.1.1.3.$EXP_IDX.0.0.0"
+CHECK "No Such"
+
+# Create the monitored object after restart so the persisted trigger must run
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 7"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$MON_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$MON_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX i 55 \
+  .1.3.6.1.2.1.63.1.2.1.19.$MON_IDX i 3 \
+  .1.3.6.1.2.1.63.1.2.1.20.$MON_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$MON_IDX = INTEGER: 1"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX" "= INTEGER: 99"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 99"
+
+# 6. Verify trigger enable/disable, frequency update, and delta discont OID reset
+# Disable TOK_IDX and verify it stops firing
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.14.$TOK_IDX i 2"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.14\.$TOK_IDX = INTEGER: 2"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX i 7"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 7"
+DELAY
+DELAY
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 7"
+
+# Active trigger rejects notInService transition per RFC 2981
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TOK_IDX i 2"
+CHECK "inconsistentValue"
+
+# Create inactive trigger ("low", "dis") to test delta discontinuity OID reset
+# and out-of-order EntryStatus/Enabled/Frequency activation
+DIS_IDX="3.108.111.119.100.105.115"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$DIS_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$DIS_IDX = INTEGER: 5"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.5.$DIS_IDX i 2"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.5\.$DIS_IDX = INTEGER: 2"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.3.1.1.$DIS_IDX o .1.3.6.1.2.1.2.2.1.19.1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.3\.1\.1\.$DIS_IDX = OID: \.1\.3\.6\.1\.2\.1\.2\.2\.1\.19\.1"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.3.1.1.$DIS_IDX o .1.3.6.1.2.1.1.3.0"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.3\.1\.1\.$DIS_IDX = OID: \.1\.3\.6\.1\.2\.1\.1\.3\.0"
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.88.1.2.3.1.1.$DIS_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.3\.1\.1\.$DIS_IDX = OID: \.1\.3\.6\.1\.2\.1\.1\.3\.0"
+
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$DIS_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$DIS_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.2.1.5.$DIS_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$DIS_IDX o .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX \
+  .1.3.6.1.2.1.88.1.2.4.1.1.$DIS_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.2.$DIS_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.5.$DIS_IDX s low \
+  .1.3.6.1.2.1.88.1.2.4.1.6.$DIS_IDX s evok \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$DIS_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$DIS_IDX u 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$DIS_IDX = INTEGER: 1"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX" "= INTEGER: 99"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 99"
+
+# 7. Verify single-PDU createAndGo across mteObjects, mteEvent, and mteTrigger tables
+OBJ_CGO_IDX="3.108.111.119.3.99.103.111.1"
+OBJ_CGO_IDX2="3.108.111.119.3.99.103.111.2"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.3.1.1.3.$OBJ_CGO_IDX o .1.3.6.1.2.1.1.3.0 \
+  .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CGO_IDX i 4 \
+  .1.3.6.1.2.1.88.1.3.1.1.3.$OBJ_CGO_IDX2 o .1.3.6.1.2.1.1.1.0 \
+  .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CGO_IDX2 i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.3\.1\.1\.5\.$OBJ_CGO_IDX2 = INTEGER: 4"
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.88.1.3.1.1.3.$OBJ_CGO_IDX .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CGO_IDX .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CGO_IDX2"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.3\.1\.1\.5\.$OBJ_CGO_IDX2 = INTEGER: 1"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CGO_IDX2 i 6"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.3\.1\.1\.5\.$OBJ_CGO_IDX2 = INTEGER: 6"
+
+EV_CGO_IDX="3.108.111.119.101.99.103.111"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.4.2.1.3.$EV_CGO_IDX x 40 \
+  .1.3.6.1.2.1.88.1.4.4.1.1.$EV_CGO_IDX o .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX \
+  .1.3.6.1.2.1.88.1.4.4.1.3.$EV_CGO_IDX i 77 \
+  .1.3.6.1.2.1.88.1.4.2.1.4.$EV_CGO_IDX i 1 \
+  .1.3.6.1.2.1.88.1.4.2.1.5.$EV_CGO_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EV_CGO_IDX = INTEGER: 4"
+
+TCGO_IDX="3.108.111.119.116.99.103.111"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$TCGO_IDX x 40 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$TCGO_IDX o .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$TCGO_IDX u 1 \
+  .1.3.6.1.2.1.88.1.2.5.1.1.$TCGO_IDX i 5 \
+  .1.3.6.1.2.1.88.1.2.5.1.2.$TCGO_IDX i 50 \
+  .1.3.6.1.2.1.88.1.2.5.1.3.$TCGO_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.5.1.6.$TCGO_IDX s low \
+  .1.3.6.1.2.1.88.1.2.5.1.7.$TCGO_IDX s ecgo \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$TCGO_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$TCGO_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TCGO_IDX = INTEGER: 4"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX" "= INTEGER: 77"
+
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 77"
+
+# Cover remaining Event MIB subtables with single-PDU createAndGo
+EVN_CGO_IDX="3.108.111.119.101.110.116.102"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.4.2.1.3.$EVN_CGO_IDX x 80 \
+  .1.3.6.1.2.1.88.1.4.3.1.1.$EVN_CGO_IDX o .1.3.6.1.2.1.88.2.0.1 \
+  .1.3.6.1.2.1.88.1.4.2.1.4.$EVN_CGO_IDX i 1 \
+  .1.3.6.1.2.1.88.1.4.2.1.5.$EVN_CGO_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EVN_CGO_IDX = INTEGER: 4"
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.88.1.4.3.1.1.$EVN_CGO_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.3\.1\.1\.$EVN_CGO_IDX = OID: \.1\.3\.6\.1\.2\.1\.88\.2\.0\.1"
+
+TDCGO_IDX="3.108.111.119.116.100.116"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$TDCGO_IDX x 20 \
+  .1.3.6.1.2.1.88.1.2.2.1.5.$TDCGO_IDX i 2 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$TDCGO_IDX o .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$TDCGO_IDX u 60 \
+  .1.3.6.1.2.1.88.1.2.3.1.1.$TDCGO_IDX o .1.3.6.1.2.1.1.3.0 \
+  .1.3.6.1.2.1.88.1.2.6.1.1.$TDCGO_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.6.1.2.$TDCGO_IDX i 10 \
+  .1.3.6.1.2.1.88.1.2.6.1.8.$TDCGO_IDX s low \
+  .1.3.6.1.2.1.88.1.2.6.1.9.$TDCGO_IDX s entf \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$TDCGO_IDX i 2 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$TDCGO_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TDCGO_IDX = INTEGER: 4"
+CAPTURE "$SNMPGET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.3.1.1.$TDCGO_IDX \
+  .1.3.6.1.2.1.88.1.2.6.1.2.$TDCGO_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.3\.1\.1\.$TDCGO_IDX = OID: \.1\.3\.6\.1\.2\.1\.1\.3\.0"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.6\.1\.2\.$TDCGO_IDX = INTEGER: 10"
+
+# 8. Verify RS_ACTIVE with mteTriggerEnabled=false does not fire until enabled
+EN0_IDX="3.108.111.119.101.110.48"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX i 12"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 12"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$EN0_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$EN0_IDX = INTEGER: 5"
+
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$EN0_IDX x 40 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$EN0_IDX o .1.3.6.1.2.1.63.1.2.1.12.$MON_IDX \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$EN0_IDX u 1 \
+  .1.3.6.1.2.1.88.1.2.5.1.1.$EN0_IDX i 5 \
+  .1.3.6.1.2.1.88.1.2.5.1.2.$EN0_IDX i 50 \
+  .1.3.6.1.2.1.88.1.2.5.1.3.$EN0_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.5.1.6.$EN0_IDX s low \
+  .1.3.6.1.2.1.88.1.2.5.1.7.$EN0_IDX s ecgo \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$EN0_IDX i 2 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$EN0_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$EN0_IDX = INTEGER: 1"
+
+DELAY
+DELAY
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 12"
+
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.14.$EN0_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.14\.$EN0_IDX = INTEGER: 1"
+
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX" "= INTEGER: 77"
+CAPTURE "$SNMPGET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 77"
+
+# 9. Negative FIXED/reserved/cross-principal isolation across DISMAN tables
+# Fixed static setEvent ("snmpd.conf", "admset") rejects SET with notWritable
+ADMSET_IDX="10.115.110.109.112.100.46.99.111.110.102.97.100.109.115.101.116"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.4.2.1.2.$ADMSET_IDX s hijack"
+CHECKORDIE "notWritable"
+
+# Reserved _snmpd owner creation in mteTriggerTable rejects with noAccess
+RSV_IDX="6.95.115.110.109.112.100.114.115.118"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$RSV_IDX i 5"
+CHECKORDIE "noAccess"
+
+# Cross-principal dynamic setEvent owned by admin cannot be hijacked by rwlimited
+CAPTURE "$SNMPSET $ADMIN_ARGS $AUTH_TRAP_OID i 2"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+EV_ADM_IDX="3.97.100.109.97.100.109.100.121.110"
+CAPTURE "$SNMPSET $ADMIN_ARGS \
+  .1.3.6.1.2.1.88.1.4.2.1.3.$EV_ADM_IDX x 40 \
+  .1.3.6.1.2.1.88.1.4.4.1.1.$EV_ADM_IDX o $AUTH_TRAP_OID \
+  .1.3.6.1.2.1.88.1.4.4.1.3.$EV_ADM_IDX i 1 \
+  .1.3.6.1.2.1.88.1.4.2.1.4.$EV_ADM_IDX i 1 \
+  .1.3.6.1.2.1.88.1.4.2.1.5.$EV_ADM_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EV_ADM_IDX = INTEGER: 4"
+
+HJK_IDX="3.108.111.119.104.106.107"
+CAPTURE "$SNMPSET $LOW_ARGS \
+  .1.3.6.1.2.1.88.1.2.2.1.4.$HJK_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.2.1.6.$HJK_IDX o $SCH_INT \
+  .1.3.6.1.2.1.88.1.2.2.1.11.$HJK_IDX u 1 \
+  .1.3.6.1.2.1.88.1.2.4.1.1.$HJK_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.2.$HJK_IDX x 80 \
+  .1.3.6.1.2.1.88.1.2.4.1.5.$HJK_IDX s adm \
+  .1.3.6.1.2.1.88.1.2.4.1.6.$HJK_IDX s admdyn \
+  .1.3.6.1.2.1.88.1.2.2.1.14.$HJK_IDX i 1 \
+  .1.3.6.1.2.1.88.1.2.2.1.15.$HJK_IDX i 4"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$HJK_IDX = INTEGER: 4"
+
+DELAY
+DELAY
+CAPTURE "$SNMPGET $ADMIN_ARGS $AUTH_TRAP_OID"
+CHECKORDIE "^$AUTH_TRAP_OID = INTEGER: 2"
+
+# 10. Non-owners cannot modify another user's trigger, event, or objects rows,
+#     including createAndWait rows; the owner still controls ("low", "en0").
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.88.1.2.2.1.14.$EN0_IDX i 2"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.14.$EN0_IDX i 2"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.14\.$EN0_IDX = INTEGER: 2"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX i 13"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.12\.$DS2_IDX = INTEGER: 13"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.14.$EN0_IDX i 1"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.14\.$EN0_IDX = INTEGER: 1"
+WAITFOR_SNMPGET "$LOW_ARGS" ".1.3.6.1.2.1.63.1.2.1.12.$DS2_IDX" "= INTEGER: 77"
+
+# Admin createAndWait trigger/event and mteObjects rows reject rwlimited writes
+TRG_CW_IDX="3.97.100.109.116.99.119"
+EV_CW_IDX="3.97.100.109.101.99.119"
+OBJ_CW_IDX="3.97.100.109.3.111.99.119.1"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TRG_CW_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.2\.2\.1\.15\.$TRG_CW_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.3.$TRG_CW_IDX s hijack"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.2.1.15.$TRG_CW_IDX i 6"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.2.5.1.2.$TRG_CW_IDX i 99"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.88.1.4.2.1.5.$EV_CW_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.4\.2\.1\.5\.$EV_CW_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.4.2.1.2.$EV_CW_IDX s hijack"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.4.4.1.3.$EV_CW_IDX i 99"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.4.2.1.5.$EV_CW_IDX i 6"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CW_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.88\.1\.3\.1\.1\.5\.$OBJ_CW_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.3.1.1.3.$OBJ_CW_IDX o .1.3.6.1.2.1.1.3.0"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.88.1.3.1.1.5.$OBJ_CW_IDX i 6"
+CHECKORDIE "noAccess"
+
+# Non-owners cannot modify or destroy another user's schedTable row
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.63.1.2.1.3.$SCH_IDX s hijack"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.63.1.2.1.20.$SCH_IDX i 6"
+CHECKORDIE "noAccess"
+SCH_CW_IDX="3.97.100.109.3.115.99.119"
+CAPTURE "$SNMPSET $ADMIN_ARGS .1.3.6.1.2.1.63.1.2.1.20.$SCH_CW_IDX i 5"
+CHECKORDIE "\.1\.3\.6\.1\.2\.1\.63\.1\.2\.1\.20\.$SCH_CW_IDX = INTEGER: 5"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.3.$SCH_CW_IDX s hijack"
+CHECKORDIE "noAccess"
+CAPTURE "$SNMPSET $LOW_ARGS .1.3.6.1.2.1.63.1.2.1.20.$SCH_CW_IDX i 6"
+CHECKORDIE "noAccess"
+
+STOPAGENT
+
+FINISHED
