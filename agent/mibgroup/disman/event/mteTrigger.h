@@ -204,7 +204,8 @@ void          init_mteTrigger(void);
 void          shutdown_mteTrigger(void);
 void               mteTrigger_removeEntry(netsnmp_tdata_row *row);
 netsnmp_tdata_row *mteTrigger_createEntry(const char *mteOwner,
-                                          char *mteTriggerName, int fixed);
+                                          const char *mteTriggerName,
+                                          int fixed);
 void               mteTrigger_enable(    struct mteTrigger *entry );
 void               mteTrigger_disable(   struct mteTrigger *entry );
 void               mteTrigger_release(struct mteTrigger *entry);

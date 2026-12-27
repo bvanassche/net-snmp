@@ -7,6 +7,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <ctype.h>
 #include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
@@ -536,4 +537,29 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
     vp->next_variable     = vblist->next_variable;
     vblist->next_variable = var;
     return 0;
+}
+
+int
+mteObjects_read_str(char **linep, char *buf, size_t buf_size)
+{
+    const char *tok;
+    u_char     *str = NULL;
+    size_t      len = 0;
+    int         ret = -1;
+
+    if (!buf || buf_size == 0)
+        return -1;
+    if (!linep || !*linep)
+        return 0;
+    tok = skip_white_const(*linep);
+    if (!tok || !*tok)
+        return 0;
+    *linep = read_config_read_octet_string(tok, &str, &len);
+    if (str && len < buf_size && !memchr(str, '\0', len)) {
+        memcpy(buf, str, len);
+        buf[len] = '\0';
+        ret = 1;
+    }
+    free(str);
+    return ret;
 }

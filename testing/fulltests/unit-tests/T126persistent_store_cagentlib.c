@@ -2412,6 +2412,42 @@ run_t126(void)
                "parse_mteTBlTable rejects index-only line and truncated trigger preserves BoolComparison");
         }
 
+        {
+            char hex_owner[128];
+            char hex_cmt[2 * (MTE_STR2_LEN + 2) + 64];
+            netsnmp_variable_list empty_o;
+
+            snprintf(hex_owner, sizeof(hex_owner), "0x");
+            memset(hex_owner + 2, '4', 2 * (MTE_STR1_LEN + 1));
+            strcpy(hex_owner + 2 + 2 * (MTE_STR1_LEN + 1),
+                   " \"hxtrig\" \"cmt\"");
+            parse_mteTTable("_mteTTable", hex_owner);
+            memset(&empty_o, 0, sizeof(empty_o));
+            snmp_set_var_typed_value(&empty_o, ASN_OCTET_STR, "", 0);
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "hxtrig", 6);
+            empty_o.next_variable = &nvar;
+            crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &empty_o);
+            OK(crow == NULL,
+               "parse_mteTTable rejects 0x hex overflow in mteOwner");
+            snmp_reset_var_buffers(&empty_o);
+
+            {
+                size_t hlen;
+
+                strcpy(hex_cmt, "\"o126\" \"hxcmt\" 0x");
+                hlen = strlen(hex_cmt);
+                memset(hex_cmt + hlen, '4', 2 * (MTE_STR2_LEN + 1));
+                strcpy(hex_cmt + hlen + 2 * (MTE_STR2_LEN + 1), " .1.3.6.1");
+            }
+            parse_mteTTable("_mteTTable", hex_cmt);
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "hxcmt", 5);
+            crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
+            OK(crow == NULL,
+               "parse_mteTTable rejects 0x hex overflow in mteTriggerComment");
+        }
+
         while ((crow = netsnmp_tdata_row_first(trigger_table_data)) != NULL) {
             struct mteTrigger *te =
                 (struct mteTrigger *)
@@ -3251,6 +3287,62 @@ run_t126(void)
             free(sl);
             free(ol);
             free(big_content);
+        }
+        {
+            char hex_eown[128];
+            char hex_ecmt[2 * (MTE_STR2_LEN + 2) + 64];
+            netsnmp_variable_list ovar, nvar, ivar;
+            u_long idx1 = 1;
+
+            memset(&ovar, 0, sizeof(ovar));
+            memset(&nvar, 0, sizeof(nvar));
+            memset(&ivar, 0, sizeof(ivar));
+            snprintf(hex_eown, sizeof(hex_eown), "0x");
+            memset(hex_eown + 2, '4', 2 * (MTE_STR1_LEN + 1));
+            strcpy(hex_eown + 2 + 2 * (MTE_STR1_LEN + 1),
+                   " \"hxev\" \"cmt\" 0");
+            parse_mteETable("_mteETable", hex_eown);
+            snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "", 0);
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "hxev", 4);
+            ovar.next_variable = &nvar;
+            OK(event_table_data &&
+               netsnmp_tdata_row_get_byidx(event_table_data, &ovar) == NULL,
+               "parse_mteETable rejects 0x hex overflow in mteOwner");
+
+            {
+                size_t hlen;
+
+                strcpy(hex_ecmt, "\"o126big\" \"hxevcmt\" 0x");
+                hlen = strlen(hex_ecmt);
+                memset(hex_ecmt + hlen, '4', 2 * (MTE_STR2_LEN + 1));
+                strcpy(hex_ecmt + hlen + 2 * (MTE_STR2_LEN + 1), " 0");
+            }
+            parse_mteETable("_mteETable", hex_ecmt);
+            snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126big", 7);
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "hxevcmt", 7);
+            OK(event_table_data &&
+               netsnmp_tdata_row_get_byidx(event_table_data, &ovar) == NULL,
+               "parse_mteETable rejects 0x hex overflow in mteEventComment");
+
+            snprintf(hex_eown, sizeof(hex_eown), "0x");
+            memset(hex_eown + 2, '4', 2 * (MTE_STR1_LEN + 1));
+            strcpy(hex_eown + 2 + 2 * (MTE_STR1_LEN + 1),
+                   " \"hxobj\" 1 .1.3.6.1 0");
+            parse_mteOTable("_mteOTable", hex_eown);
+            snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "", 0);
+            snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "hxobj", 5);
+            snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx1, sizeof(idx1));
+            ovar.next_variable = &nvar;
+            nvar.next_variable = &ivar;
+            OK(objects_table_data &&
+               netsnmp_tdata_row_get_byidx(objects_table_data, &ovar) == NULL,
+               "parse_mteOTable rejects 0x hex overflow in mteOwner");
+
+            snmp_reset_var_buffers(&ovar);
+            snmp_reset_var_buffers(&nvar);
+            snmp_reset_var_buffers(&ivar);
         }
         while (event_table_data &&
                (erbig = netsnmp_tdata_row_first(event_table_data)) != NULL) {

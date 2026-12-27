@@ -74,7 +74,7 @@ parse_mteOTable(const char *token, char *line)
     void  *vp;
     u_long index = 0;
     unsigned int tmpint = 0;
-    size_t len;
+    size_t len = 0;
     int    flags_ok = 0;
     netsnmp_tdata_row *row;
     struct mteObject  *entry;
@@ -87,10 +87,11 @@ parse_mteOTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( oname, 0, sizeof(oname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,    &len);
-    len   = sizeof(oname); vp = oname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,    &len);
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, oname, sizeof(oname)) <= 0) {
+        config_perror("invalid mteObjectsTable index");
+        return;
+    }
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &index);
     if (!line || oname[0] == '\0' || index == 0) {
         config_perror("invalid mteObjectsTable index");
@@ -122,10 +123,17 @@ parse_mteOTable(const char *token, char *line)
             config_perror("cannot overwrite fixed mteObjects entry");
             return;
         }
+        if (entry->flags & MTE_OBJECT_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&entry->session);
+        else
+            entry->session = NULL;
         memset(entry->mteObjectID, 0, sizeof(entry->mteObjectID));
         entry->mteObjectID_len = 2;
         entry->flags &= ~(MTE_OBJECT_FLAG_WILD | MTE_OBJECT_FLAG_ACTIVE |
-                          MTE_OBJECT_FLAG_VALID);
+                          MTE_OBJECT_FLAG_VALID |
+                          MTE_OBJECT_FLAG_OWN_SESSION |
+                          MTE_OBJECT_FLAG_DEF_SESSION |
+                          MTE_OBJECT_FLAG_NO_OWNER);
     } else {
         row = mteObjects_createEntry(owner, oname, index, 0);
         if (!row || !row->data) {

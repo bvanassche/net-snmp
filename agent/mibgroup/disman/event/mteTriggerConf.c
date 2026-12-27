@@ -110,33 +110,49 @@ shutdown_mteTriggerConf(void)
     /*
      * Find or create the specified trigger entry
      */
-struct mteTrigger *
-_find_mteTrigger_entry( const char *owner, char *tname )
+static netsnmp_tdata_row *
+_find_or_create_mteTrigger_row(const char *owner, const char *tname,
+                               int *created_out)
 {
     netsnmp_variable_list owner_var, tname_var;
-    netsnmp_tdata_row *row;
+    netsnmp_tdata_row    *row;
 
-        /*
-         * If there's already an existing entry,
-         *   then use that...
-         */
+    *created_out = 0;
+    if (!trigger_table_data)
+        return NULL;
     memset(&owner_var, 0, sizeof(netsnmp_variable_list));
     memset(&tname_var, 0, sizeof(netsnmp_variable_list));
     snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR, owner, strlen(owner));
     snmp_set_var_typed_value(&tname_var, ASN_PRIV_IMPLIED_OCTET_STR,
-                                                        tname, strlen(tname));
+                             tname, strlen(tname));
     owner_var.next_variable = &tname_var;
-    row = netsnmp_tdata_row_get_byidx( trigger_table_data, &owner_var );
-        /*
-         * ... otherwise, create a new one
-         */
-    if (!row)
-        row = mteTrigger_createEntry( owner, tname, 0 );
-    if (!row)
-        return NULL;
-    
-    /* return (struct mteTrigger *)netsnmp_tdata_row_entry( row ); */
-    return (struct mteTrigger *)row->data;
+    row = netsnmp_tdata_row_get_byidx(trigger_table_data, &owner_var);
+    if (!row) {
+        row = mteTrigger_createEntry(owner, tname, 0);
+        if (row)
+            *created_out = 1;
+    }
+    return row;
+}
+
+struct mteTrigger *
+_find_mteTrigger_entry( const char *owner, char *tname )
+{
+    int created = 0;
+    netsnmp_tdata_row *row =
+        _find_or_create_mteTrigger_row(owner, tname, &created);
+
+    return row ? (struct mteTrigger *)row->data : NULL;
+}
+
+static void
+_mteTConf_read_col_str(char **linep, char *buf, size_t size, int *errp)
+{
+    memset(buf, 0, size);
+    if (linep && *linep && mteObjects_read_str(linep, buf, size) < 0) {
+        if (errp)
+            *errp = 1;
+    }
 }
 
 struct mteTrigger *
@@ -970,16 +986,17 @@ parse_default_mteMonitors(const char *token, const char *line)
  *  Entries for the main mteTriggerTable
  */
 
-char *
-_parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
+static char *
+_parse_mteTCols_checked(char *line, struct mteTrigger *entry, int bcomp,
+                        int *errp)
 {
     void  *vp;
     unsigned int tmp = 0;
-    size_t len;
 
-    memset(entry->mteTriggerComment, 0, sizeof(entry->mteTriggerComment));
-    len  = sizeof(entry->mteTriggerComment); vp = entry->mteTriggerComment;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    if (errp)
+        *errp = 0;
+    _mteTConf_read_col_str(&line, entry->mteTriggerComment,
+                           sizeof(entry->mteTriggerComment), errp);
     if ( bcomp ) {
         /*
          * The newer style of config directive skips the
@@ -990,7 +1007,8 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
          *   style reads these in explicitly.
          */
         if (line) {
-            char tmp_test[2];
+            char   tmp_test[2];
+            size_t len;
 
             memset(tmp_test, 0, sizeof(tmp_test));
             len  = sizeof(tmp_test);
@@ -1026,12 +1044,10 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
                 entry->flags |= MTE_TRIGGER_FLAG_VWILD;
         }
     }
-    memset(entry->mteTriggerTarget, 0, sizeof(entry->mteTriggerTarget));
-    len  = sizeof(entry->mteTriggerTarget); vp = entry->mteTriggerTarget;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTriggerContext, 0, sizeof(entry->mteTriggerContext));
-    len  = sizeof(entry->mteTriggerContext); vp = entry->mteTriggerContext;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    _mteTConf_read_col_str(&line, entry->mteTriggerTarget,
+                           sizeof(entry->mteTriggerTarget), errp);
+    _mteTConf_read_col_str(&line, entry->mteTriggerContext,
+                           sizeof(entry->mteTriggerContext), errp);
     if (bcomp) {
         if (line) {
             tmp = 0;
@@ -1044,12 +1060,10 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_ulong(ASN_UNSIGNED, line,
                                       &entry->mteTriggerFrequency);
 
-    memset(entry->mteTriggerOOwner, 0, sizeof(entry->mteTriggerOOwner));
-    len  = sizeof(entry->mteTriggerOOwner); vp = entry->mteTriggerOOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTriggerObjects, 0, sizeof(entry->mteTriggerObjects));
-    len  = sizeof(entry->mteTriggerObjects); vp = entry->mteTriggerObjects;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    _mteTConf_read_col_str(&line, entry->mteTriggerOOwner,
+                           sizeof(entry->mteTriggerOOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTriggerObjects,
+                           sizeof(entry->mteTriggerObjects), errp);
 
     /*
      * Assorted boolean flag values, combined into a single field
@@ -1088,14 +1102,20 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     return line;
 }
 
+char *
+_parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
+{
+    return _parse_mteTCols_checked(line, entry, bcomp, NULL);
+}
+
 void
 parse_mteTTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct mteTrigger *entry;
+    int    created = 0, err = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerTable config...\n"));
 
@@ -1108,15 +1128,14 @@ parse_mteTTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
-    entry = _find_mteTrigger_entry( owner, tname );
-    if (!entry)
+    row = _find_or_create_mteTrigger_row(owner, tname, &created);
+    if (!row || !row->data)
         return;
+    entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
         return;
@@ -1146,7 +1165,13 @@ parse_mteTTable(const char *token, char *line)
     /*
      * Read in the accessible (trigger-independent) column values.
      */
-    line = _parse_mteTCols( line, entry, 0 );
+    line = _parse_mteTCols_checked(line, entry, 0, &err);
+    if (err) {
+        config_perror("invalid specification for mteTriggerTable");
+        if (created)
+            mteTrigger_removeEntry(row);
+        return;
+    }
     netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
                                  MTE_TRIGGER_FLAG_OWN_SESSION,
                                  MTE_TRIGGER_FLAG_NO_OWNER);
@@ -1213,8 +1238,6 @@ parse_mteTDTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
     struct mteTrigger *entry;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerDeltaTable config... "));
@@ -1228,11 +1251,9 @@ parse_mteTDTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
@@ -1260,13 +1281,16 @@ parse_mteTDTable(const char *token, char *line)
  *  Entries from the mteTriggerExistenceTable
  */
 
-char *
-_parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
+static char *
+_parse_mteTExCols_checked(char *line, struct mteTrigger *entry, int bcomp,
+                          int *errp)
 {
     void  *vp;
     unsigned int tmp = 0;
     size_t len;
 
+    if (errp)
+        *errp = 0;
     if (bcomp) {
         char tmp_bit[2];
 
@@ -1295,21 +1319,23 @@ _parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
         }
     }
 
-    memset(entry->mteTExObjOwner, 0, sizeof(entry->mteTExObjOwner));
-    len  = sizeof(entry->mteTExObjOwner); vp = entry->mteTExObjOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    memset(entry->mteTExObjects, 0, sizeof(entry->mteTExObjects));
-    len  = sizeof(entry->mteTExObjects); vp = entry->mteTExObjects;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    _mteTConf_read_col_str(&line, entry->mteTExObjOwner,
+                           sizeof(entry->mteTExObjOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTExObjects,
+                           sizeof(entry->mteTExObjects), errp);
 
-    memset(entry->mteTExEvOwner, 0, sizeof(entry->mteTExEvOwner));
-    len  = sizeof(entry->mteTExEvOwner); vp = entry->mteTExEvOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    memset(entry->mteTExEvent, 0, sizeof(entry->mteTExEvent));
-    len  = sizeof(entry->mteTExEvent); vp = entry->mteTExEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    _mteTConf_read_col_str(&line, entry->mteTExEvOwner,
+                           sizeof(entry->mteTExEvOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTExEvent,
+                           sizeof(entry->mteTExEvent), errp);
 
     return line;
+}
+
+char *
+_parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
+{
+    return _parse_mteTExCols_checked(line, entry, bcomp, NULL);
 }
 
 void
@@ -1317,9 +1343,9 @@ parse_mteTExTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct mteTrigger *entry;
+    int    created = 0, err = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerExistenceTable config...  "));
 
@@ -1332,15 +1358,14 @@ parse_mteTExTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
-    entry = _find_mteTrigger_entry( owner, tname );
-    if (!entry)
+    row = _find_or_create_mteTrigger_row(owner, tname, &created);
+    if (!row || !row->data)
         return;
+    entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
         return;
@@ -1352,7 +1377,13 @@ parse_mteTExTable(const char *token, char *line)
      * Read in the accessible column values.
      *  (Note that the first two are combined into a single field)
      */
-    line = _parse_mteTExCols( line, entry, 0 );
+    line = _parse_mteTExCols_checked(line, entry, 0, &err);
+    if (err) {
+        config_perror("invalid specification for mteTriggerExistenceTable");
+        if (created)
+            mteTrigger_removeEntry(row);
+        return;
+    }
 
     entry->mteTriggerTest |= MTE_TRIGGER_EXISTENCE;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
@@ -1367,13 +1398,14 @@ parse_mteTExTable(const char *token, char *line)
  *  Entries from the mteTriggerBooleanTable
  */
 
-char *
-_parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
+static char *
+_parse_mteTBlCols_checked(char *line, struct mteTrigger *entry, int bcomp,
+                          int *errp)
 {
-    void  *vp;
     unsigned int tmp = 0;
-    size_t len;
 
+    if (errp)
+        *errp = 0;
     if (bcomp) {
         if (line) {
             tmp = 0;
@@ -1410,22 +1442,23 @@ _parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
         line = read_config_read_data_long(line, &entry->mteTBoolValue);
     }
 
+    _mteTConf_read_col_str(&line, entry->mteTBoolObjOwner,
+                           sizeof(entry->mteTBoolObjOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTBoolObjects,
+                           sizeof(entry->mteTBoolObjects), errp);
 
-    memset(entry->mteTBoolObjOwner, 0, sizeof(entry->mteTBoolObjOwner));
-    len  = sizeof(entry->mteTBoolObjOwner); vp = entry->mteTBoolObjOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    memset(entry->mteTBoolObjects, 0, sizeof(entry->mteTBoolObjects));
-    len  = sizeof(entry->mteTBoolObjects); vp = entry->mteTBoolObjects;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-
-    memset(entry->mteTBoolEvOwner, 0, sizeof(entry->mteTBoolEvOwner));
-    len  = sizeof(entry->mteTBoolEvOwner); vp = entry->mteTBoolEvOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    memset(entry->mteTBoolEvent, 0, sizeof(entry->mteTBoolEvent));
-    len  = sizeof(entry->mteTBoolEvent); vp = entry->mteTBoolEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    _mteTConf_read_col_str(&line, entry->mteTBoolEvOwner,
+                           sizeof(entry->mteTBoolEvOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTBoolEvent,
+                           sizeof(entry->mteTBoolEvent), errp);
 
     return line;
+}
+
+char *
+_parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
+{
+    return _parse_mteTBlCols_checked(line, entry, bcomp, NULL);
 }
 
 void
@@ -1433,9 +1466,9 @@ parse_mteTBlTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct mteTrigger *entry;
+    int    created = 0, err = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerBooleanTable config...  "));
 
@@ -1448,15 +1481,14 @@ parse_mteTBlTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
-    entry = _find_mteTrigger_entry( owner, tname );
-    if (!entry)
+    row = _find_or_create_mteTrigger_row(owner, tname, &created);
+    if (!row || !row->data)
         return;
+    entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
         return;
@@ -1468,7 +1500,13 @@ parse_mteTBlTable(const char *token, char *line)
      * Read in the accessible column values.
      *  (Note that the first & third are combined into a single field)
      */
-    line = _parse_mteTBlCols( line, entry, 0 );
+    line = _parse_mteTBlCols_checked(line, entry, 0, &err);
+    if (err) {
+        config_perror("invalid specification for mteTriggerBooleanTable");
+        if (created)
+            mteTrigger_removeEntry(row);
+        return;
+    }
 
     entry->mteTriggerTest |= MTE_TRIGGER_BOOLEAN;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
@@ -1483,13 +1521,14 @@ parse_mteTBlTable(const char *token, char *line)
  *  Entries from the mteTriggerThresholdTable
  */
 
-char *
-_parse_mteTThCols( char *line, struct mteTrigger *entry, int bcomp )
+static char *
+_parse_mteTThCols_checked(char *line, struct mteTrigger *entry, int bcomp,
+                          int *errp)
 {
-    void  *vp;
     unsigned int tmp = 0;
-    size_t len;
 
+    if (errp)
+        *errp = 0;
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
@@ -1500,40 +1539,36 @@ _parse_mteTThCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_long(line, &entry->mteTThDRiseValue);
     line = read_config_read_data_long(line, &entry->mteTThDFallValue);
 
-    memset(entry->mteTThObjOwner, 0, sizeof(entry->mteTThObjOwner));
-    len  = sizeof(entry->mteTThObjOwner);   vp = entry->mteTThObjOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThObjects, 0, sizeof(entry->mteTThObjects));
-    len  = sizeof(entry->mteTThObjects);    vp = entry->mteTThObjects;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    _mteTConf_read_col_str(&line, entry->mteTThObjOwner,
+                           sizeof(entry->mteTThObjOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThObjects,
+                           sizeof(entry->mteTThObjects), errp);
 
-    memset(entry->mteTThRiseOwner, 0, sizeof(entry->mteTThRiseOwner));
-    len  = sizeof(entry->mteTThRiseOwner);  vp = entry->mteTThRiseOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThRiseEvent, 0, sizeof(entry->mteTThRiseEvent));
-    len  = sizeof(entry->mteTThRiseEvent);  vp = entry->mteTThRiseEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThFallOwner, 0, sizeof(entry->mteTThFallOwner));
-    len  = sizeof(entry->mteTThFallOwner);  vp = entry->mteTThFallOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThFallEvent, 0, sizeof(entry->mteTThFallEvent));
-    len  = sizeof(entry->mteTThFallEvent);  vp = entry->mteTThFallEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    _mteTConf_read_col_str(&line, entry->mteTThRiseOwner,
+                           sizeof(entry->mteTThRiseOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThRiseEvent,
+                           sizeof(entry->mteTThRiseEvent), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThFallOwner,
+                           sizeof(entry->mteTThFallOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThFallEvent,
+                           sizeof(entry->mteTThFallEvent), errp);
 
-    memset(entry->mteTThDRiseOwner, 0, sizeof(entry->mteTThDRiseOwner));
-    len  = sizeof(entry->mteTThDRiseOwner); vp = entry->mteTThDRiseOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThDRiseEvent, 0, sizeof(entry->mteTThDRiseEvent));
-    len  = sizeof(entry->mteTThDRiseEvent); vp = entry->mteTThDRiseEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThDFallOwner, 0, sizeof(entry->mteTThDFallOwner));
-    len  = sizeof(entry->mteTThDFallOwner); vp = entry->mteTThDFallOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    memset(entry->mteTThDFallEvent, 0, sizeof(entry->mteTThDFallEvent));
-    len  = sizeof(entry->mteTThDFallEvent); vp = entry->mteTThDFallEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    _mteTConf_read_col_str(&line, entry->mteTThDRiseOwner,
+                           sizeof(entry->mteTThDRiseOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThDRiseEvent,
+                           sizeof(entry->mteTThDRiseEvent), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThDFallOwner,
+                           sizeof(entry->mteTThDFallOwner), errp);
+    _mteTConf_read_col_str(&line, entry->mteTThDFallEvent,
+                           sizeof(entry->mteTThDFallEvent), errp);
 
     return line;
+}
+
+char *
+_parse_mteTThCols( char *line, struct mteTrigger *entry, int bcomp )
+{
+    return _parse_mteTThCols_checked(line, entry, bcomp, NULL);
 }
 
 void
@@ -1541,9 +1576,9 @@ parse_mteTThTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct mteTrigger *entry;
+    int    created = 0, err = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerThresholdTable config...  "));
 
@@ -1556,15 +1591,14 @@ parse_mteTThTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
-    entry = _find_mteTrigger_entry( owner, tname );
-    if (!entry)
+    row = _find_or_create_mteTrigger_row(owner, tname, &created);
+    if (!row || !row->data)
         return;
+    entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
         return;
@@ -1575,7 +1609,13 @@ parse_mteTThTable(const char *token, char *line)
     /*
      * Read in the accessible column values.
      */
-    line = _parse_mteTThCols( line, entry, 0 );
+    line = _parse_mteTThCols_checked(line, entry, 0, &err);
+    if (err) {
+        config_perror("invalid specification for mteTriggerThresholdTable");
+        if (created)
+            mteTrigger_removeEntry(row);
+        return;
+    }
 
     entry->mteTriggerTest |= MTE_TRIGGER_THRESHOLD;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
@@ -1595,9 +1635,9 @@ parse_mteTriggerTable(const char *token, char *line)
 {
     char   owner[MTE_STR1_LEN+1];
     char   tname[MTE_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct mteTrigger *entry;
+    int    created = 0, err = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing previous mteTriggerTable config...  "));
 
@@ -1610,15 +1650,14 @@ parse_mteTriggerTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(tname); vp = tname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || tname[0] == '\0')
+    if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        mteObjects_read_str(&line, tname, sizeof(tname)) <= 0 ||
+        !line || tname[0] == '\0')
         return;
-    entry = _find_mteTrigger_entry( owner, tname );
-    if (!entry)
+    row = _find_or_create_mteTrigger_row(owner, tname, &created);
+    if (!row || !row->data)
         return;
+    entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
         return;
@@ -1649,11 +1688,21 @@ parse_mteTriggerTable(const char *token, char *line)
      * Read in the accessible column values for each table in turn...
      *   (similar, though not identical to the newer style).
      */
-    line = _parse_mteTCols(   line, entry, 1 );
-    line = _parse_mteTDCols(  line, entry, 1 );
-    line = _parse_mteTExCols( line, entry, 1 );
-    line = _parse_mteTBlCols( line, entry, 1 );
-    line = _parse_mteTThCols( line, entry, 1 );
+    line = _parse_mteTCols_checked(line, entry, 1, &err);
+    if (!err)
+        line = _parse_mteTDCols(line, entry, 1);
+    if (!err)
+        line = _parse_mteTExCols_checked(line, entry, 1, &err);
+    if (!err)
+        line = _parse_mteTBlCols_checked(line, entry, 1, &err);
+    if (!err)
+        line = _parse_mteTThCols_checked(line, entry, 1, &err);
+    if (err) {
+        config_perror("invalid specification for mteTriggerTable");
+        if (created)
+            mteTrigger_removeEntry(row);
+        return;
+    }
 
     /*
      * ... and then read in the "local internal variables"

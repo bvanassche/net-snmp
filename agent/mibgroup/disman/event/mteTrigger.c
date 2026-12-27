@@ -130,7 +130,7 @@ _mteTrigger_dump(void)
  * Create a new row in the trigger table 
  */
 netsnmp_tdata_row *
-mteTrigger_createEntry(const char *mteOwner, char *mteTName, int fixed)
+mteTrigger_createEntry(const char *mteOwner, const char *mteTName, int fixed)
 {
     struct mteTrigger *entry;
     netsnmp_tdata_row *row;

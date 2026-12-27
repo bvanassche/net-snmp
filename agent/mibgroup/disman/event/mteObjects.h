@@ -65,5 +65,6 @@ int  mteObjects_vblist(          netsnmp_variable_list *vblist,
 int  mteObjects_internal_vblist( netsnmp_variable_list *vblist,
                                  char *oname,   struct mteTrigger *trigger,
                                  netsnmp_session *s);
+int  mteObjects_read_str(char **linep, char *buf, size_t buf_size);
 
 #endif                          /* MTEOBJECTS_H */

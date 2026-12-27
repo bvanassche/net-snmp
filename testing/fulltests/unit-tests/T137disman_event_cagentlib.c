@@ -2203,6 +2203,25 @@ test_main(void)
         parse_setEvent("setEvent", line_badflag);
         parse_setEvent("setEvent", line_inst);
         parse_mteETable("mteEventTable", line_empty_ev);
+        {
+            char buf[9], *p;
+            char s_ok[] = "\"12345678\" next", s_long[] = "\"123456789\" next";
+            char s_nul[] = "0x610062 next", s_empty[] = "\"\" next";
+
+            p = s_ok;
+            OK(mteObjects_read_str(&p, buf, sizeof(buf)) == 1 &&
+               strcmp(buf, "12345678") == 0 && p && strcmp(p, "next") == 0,
+               "mteObjects_read_str accepts a string that fits");
+            p = s_empty;
+            OK(mteObjects_read_str(&p, buf, sizeof(buf)) == 1 && !buf[0],
+               "mteObjects_read_str accepts an empty string");
+            p = s_long;
+            OK(mteObjects_read_str(&p, buf, sizeof(buf)) == -1,
+               "mteObjects_read_str rejects a string that is too long");
+            p = s_nul;
+            OK(mteObjects_read_str(&p, buf, sizeof(buf)) == -1,
+               "mteObjects_read_str rejects an embedded NUL byte");
+        }
 
         memset(&idx_ev, 0, sizeof(idx_ev));
         memset(&idx_nm, 0, sizeof(idx_nm));
