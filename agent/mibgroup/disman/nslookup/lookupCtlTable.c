@@ -272,11 +272,8 @@ free_lookupTable_data(struct lookupTable_data *StorageDel)
     SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
     SNMP_FREE(StorageDel->lookupCtlOperationName);
     SNMP_FREE(StorageDel->lookupCtlTargetAddress);
-    while (StorageDel->ResultsTable) {
-        struct lookupResultsTable_data *next = StorageDel->ResultsTable->next;
-        _lookup_free_result(StorageDel->ResultsTable);
-        StorageDel->ResultsTable = next;
-    }
+    _lookup_free_results_list(StorageDel->ResultsTable);
+    StorageDel->ResultsTable = NULL;
     free(StorageDel);
 }
 
@@ -321,11 +318,8 @@ lookupResultsTable_add(struct lookupTable_data *thedata)
 
 err_free:
     _lookup_free_result(p);
-    while (next != NULL) {
-        p = next;
-        next = p->next;
-        _lookup_free_result(p);
-    }
+    _lookup_free_results_list(next);
+    lookupResultsTable_del(thedata);
     return SNMPERR_GENERR;
 }
 
@@ -1078,18 +1072,21 @@ run_lookup(struct lookupTable_data *item)
         modify_lookupCtlTime(item, timeuse);
         modify_lookupCtlOperStatus(item, 3L);
 
-        if (item->ResultsTable != NULL) {
+        if (!oom && item->ResultsTable != NULL) {
             if (lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
                 modify_lookupCtlRc(item, -1);
                 DEBUGMSGTL(("lookupResultsTable",
                             "registered an entry error\n"));
             } else {
-                modify_lookupCtlRc(item, oom ? -1 : 0L);
+                modify_lookupCtlRc(item, 0L);
             }
-        } else if (oom) {
-            modify_lookupCtlRc(item, -1);
         } else {
-            modify_lookupCtlRc(item, rc4 ? rc4 : (rc6 ? rc6 : -1));
+            _lookup_free_results_list(item->ResultsTable);
+            item->ResultsTable = NULL;
+            if (oom)
+                modify_lookupCtlRc(item, -1);
+            else
+                modify_lookupCtlRc(item, rc4 ? rc4 : (rc6 ? rc6 : -1));
         }
         SNMP_FREE(address);
         return;

@@ -1094,6 +1094,67 @@ test_main(void)
         OK(0, "setup DNS localhost lookup test");
     }
 
+    /* Partial lookupResultsTable_add failure must roll back earlier rows */
+    ctl = _t139_make_ctl("o139", "part", 1, "127.0.0.1");
+    if (ctl) {
+        struct lookupResultsTable_data *r1, *r2, *r3;
+        char *longname;
+
+        r1 = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
+        r2 = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
+        r3 = SNMP_MALLOC_STRUCT(lookupResultsTable_data);
+        longname = malloc(MAX_OID_LEN + 1);
+        if (r1 && r2 && r3 && longname) {
+            memset(longname, 'x', MAX_OID_LEN);
+            longname[MAX_OID_LEN] = '\0';
+
+            r1->lookupCtlOwnerIndex = strdup("o139");
+            r1->lookupCtlOwnerIndexLen = 4;
+            r1->lookupCtlOperationName = strdup("part");
+            r1->lookupCtlOperationNameLen = 4;
+            r1->lookupResultsIndex = 1;
+            r1->lookupResultsAddressType = 1;
+            r1->lookupResultsAddress = strdup("127.0.0.1");
+            r1->lookupResultsAddressLen = 9;
+
+            r2->lookupCtlOwnerIndex = strdup("o139");
+            r2->lookupCtlOwnerIndexLen = 4;
+            r2->lookupCtlOperationName = longname;
+            r2->lookupCtlOperationNameLen = MAX_OID_LEN;
+            r2->lookupResultsIndex = 2;
+            r2->lookupResultsAddressType = 1;
+            r2->lookupResultsAddress = strdup("127.0.0.2");
+            r2->lookupResultsAddressLen = 9;
+
+            r3->lookupCtlOwnerIndex = strdup("o139");
+            r3->lookupCtlOwnerIndexLen = 4;
+            r3->lookupCtlOperationName = strdup("part");
+            r3->lookupCtlOperationNameLen = 4;
+            r3->lookupResultsIndex = 3;
+            r3->lookupResultsAddressType = 1;
+            r3->lookupResultsAddress = strdup("127.0.0.3");
+            r3->lookupResultsAddressLen = 9;
+
+            r1->next = r2;
+            r2->next = r3;
+            r3->next = NULL;
+            ctl->ResultsTable = r1;
+
+            OK(lookupResultsTable_add(ctl) == SNMPERR_GENERR &&
+               ctl->ResultsTable == NULL &&
+               _t139_count_results("o139", "part") == 0,
+               "lookupResultsTable_add rolls back partial inserts and frees remainder");
+        } else {
+            free(longname);
+            free(r3);
+            free(r2);
+            free(r1);
+            OK(0, "setup lookupResultsTable_add rollback test");
+        }
+    } else {
+        OK(0, "setup lookupResultsTable_add rollback ctl test");
+    }
+
     shutdown_lookupResultsTable();
     shutdown_lookupCtlTable();
 
