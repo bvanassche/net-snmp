@@ -47,6 +47,7 @@ void send_ping_trap(struct pingCtlTable_data *item, oid *trap_oid,
                     size_t trap_oid_len);
 void run_ping(unsigned int clientreg, void *clientarg);
 int readable_timeo(int fd, int sec);
+char *sock_ntop_host(const struct sockaddr *sa, socklen_t salen);
 
 static int _t140_trap_seen;
 static int _t140_trap_vars_ok;
@@ -2825,6 +2826,40 @@ test_main(void)
         OK(ctl != NULL && ctl->pingResults == NULL && ctl->pingProbeHis == NULL,
            "child table cleaners clear parent pingCtlTable pointers cleanly");
         shutdown_pingCtlTable();
+    }
+
+    /* sock_ntop_host NULL and sockaddr length validation */
+    {
+        struct sockaddr_in sin4;
+#if defined(AF_UNIX) && defined(HAVE_SYS_UN_H)
+        struct sockaddr_un sun;
+        const char *u_res;
+#endif
+        const char *s4;
+
+        memset(&sin4, 0, sizeof(sin4));
+        sin4.sin_family = AF_INET;
+        sin4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        s4 = sock_ntop_host((const struct sockaddr *)&sin4, sizeof(sin4));
+        OK(sock_ntop_host(NULL, sizeof(sin4)) == NULL &&
+           sock_ntop_host((const struct sockaddr *)&sin4, 1) == NULL &&
+           sock_ntop_host((const struct sockaddr *)&sin4,
+                          (socklen_t)(offsetof(struct sockaddr, sa_family) +
+                                      sizeof(sin4.sin_family) - 1)) == NULL &&
+           sock_ntop_host((const struct sockaddr *)&sin4, 2) == NULL &&
+           s4 != NULL && strcmp(s4, "127.0.0.1") == 0,
+           "sock_ntop_host validates NULL/short salen and formats AF_INET");
+#if defined(AF_UNIX) && defined(HAVE_SYS_UN_H)
+        memset(&sun, 0, sizeof(sun));
+        sun.sun_family = AF_UNIX;
+        memcpy(sun.sun_path, "/tmp/ping", 9);
+        u_res = sock_ntop_host((const struct sockaddr *)&sun,
+                               (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 4));
+        OK(sock_ntop_host((const struct sockaddr *)&sun,
+                          (socklen_t)offsetof(struct sockaddr_un, sun_path)) == NULL &&
+           u_res != NULL && strcmp(u_res, "/tmp") == 0,
+           "sock_ntop_host bounds AF_UNIX path reads by salen");
+#endif
     }
 
     snmp_shutdown("T140ping");

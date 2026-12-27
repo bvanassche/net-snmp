@@ -1493,11 +1493,19 @@ sock_ntop_host(const struct sockaddr *sa, socklen_t salen)
 {
     static char     str[128];   /* Unix domain is largest */
 
+    if (!sa ||
+        salen < (socklen_t) (offsetof(struct sockaddr, sa_family) +
+                             sizeof(sa->sa_family)))
+        return NULL;
+
     switch (sa->sa_family) {
     case AF_INET:{
-            const struct sockaddr_in *sin = (const struct sockaddr_in *) sa;
+            struct sockaddr_in sin_buf;
 
-            if (inet_ntop(AF_INET, &sin->sin_addr, str, sizeof(str)) ==
+            if (salen < (socklen_t) sizeof(sin_buf))
+                return NULL;
+            memcpy(&sin_buf, sa, sizeof(sin_buf));
+            if (inet_ntop(AF_INET, &sin_buf.sin_addr, str, sizeof(str)) ==
                 NULL)
                 return (NULL);
             return (str);
@@ -1505,48 +1513,62 @@ sock_ntop_host(const struct sockaddr *sa, socklen_t salen)
 
 #ifdef NETSNMP_ENABLE_IPV6
     case AF_INET6:{
-            const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *) sa;
+            struct sockaddr_in6 sin6_buf;
 
-            if (inet_ntop(AF_INET6, &sin6->sin6_addr, str, sizeof(str)) ==
+            if (salen < (socklen_t) sizeof(sin6_buf))
+                return NULL;
+            memcpy(&sin6_buf, sa, sizeof(sin6_buf));
+            if (inet_ntop(AF_INET6, &sin6_buf.sin6_addr, str, sizeof(str)) ==
                 NULL)
                 return (NULL);
             return (str);
         }
 #endif
 
-#ifdef	AF_UNIX
+#if defined(AF_UNIX) && defined(HAVE_SYS_UN_H)
     case AF_UNIX:{
             const struct sockaddr_un *unp = (const struct sockaddr_un *) sa;
+            size_t          path_max;
 
-            /*
-             * OK to have no pathname bound to the socket: happens on
-             * every connect() unless client calls bind() first. 
-             */
+            if ((size_t) salen <= offsetof(struct sockaddr_un, sun_path))
+                return NULL;
+            path_max = (size_t) salen - offsetof(struct sockaddr_un, sun_path);
+            if (path_max > sizeof(unp->sun_path))
+                path_max = sizeof(unp->sun_path);
             if (unp->sun_path[0] == 0)
-                strcpy(str, "(no pathname bound)");
+                strlcpy(str, "(no pathname bound)", sizeof(str));
             else
-                snprintf(str, sizeof(str), "%s", unp->sun_path);
+                snprintf(str, sizeof(str), "%.*s", (int) path_max,
+                         unp->sun_path);
             return (str);
         }
 #endif
 
 #ifdef	HAVE_SOCKADDR_DL_STRUCT
     case AF_LINK:{
-            struct sockaddr_dl *sdl = (struct sockaddr_dl *) sa;
+            const struct sockaddr_dl *sdl = (const struct sockaddr_dl *) sa;
+            size_t          data_max;
 
-            if (sdl->sdl_nlen > 0)
-                snprintf(str, sizeof(str), "%*s",
-                         sdl->sdl_nlen, &sdl->sdl_data[0]);
-            else
+            if (salen < (socklen_t) sizeof(*sdl))
+                return NULL;
+            data_max = (size_t) salen - offsetof(struct sockaddr_dl, sdl_data);
+            if (sdl->sdl_nlen > 0) {
+                size_t nlen = sdl->sdl_nlen;
+
+                if (nlen > data_max)
+                    nlen = data_max;
+                snprintf(str, sizeof(str), "%.*s", (int) nlen, sdl->sdl_data);
+            } else {
                 snprintf(str, sizeof(str), "AF_LINK, index=%d",
                          sdl->sdl_index);
+            }
             return (str);
         }
 #endif
     default:
         snprintf(str, sizeof(str),
-                 "sock_ntop_host: unknown AF_xxx: %d, len %d",
-                 sa->sa_family, salen);
+                 "sock_ntop_host: unknown AF_xxx: %d, len %lu",
+                 (int) sa->sa_family, (unsigned long) salen);
         return (str);
     }
     return (NULL);
