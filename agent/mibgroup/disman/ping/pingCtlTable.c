@@ -39,13 +39,6 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #include <ctype.h>
 #include <stddef.h>
 
-#include <netdb.h>
-#include <netinet/in.h>
-
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <arpa/inet.h>
-
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
 #include "pingProbeHistoryTable.h"

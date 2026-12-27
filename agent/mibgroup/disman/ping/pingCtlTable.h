@@ -16,25 +16,45 @@
 #define PINGCTLTABLE_H
 
 #include	<sys/types.h>   /* basic system data types */
-#include	<sys/socket.h>  /* basic socket definitions */
-#include	<sys/time.h>    /* timeval{} for select() */
+#ifdef HAVE_SYS_SOCKET_H
+# include	<sys/socket.h>  /* basic socket definitions */
+#endif
+#ifdef HAVE_SYS_TIME_H
+# include	<sys/time.h>    /* timeval{} for select() */
+#endif
 #include	<time.h>        /* timespec{} for pselect() */
-#include	<netinet/in.h>  /* sockaddr_in{} and other Internet defns */
-#include	<arpa/inet.h>   /* inet(3) functions */
+#ifdef HAVE_NETINET_IN_H
+# include	<netinet/in.h>  /* sockaddr_in{} and other Internet defns */
+#endif
+#ifdef HAVE_ARPA_INET_H
+# include	<arpa/inet.h>   /* inet(3) functions */
+#endif
 #include	<errno.h>
-#include	<fcntl.h>       /* for nonblocking */
-#include	<netdb.h>
+#ifdef HAVE_FCNTL_H
+# include	<fcntl.h>       /* for nonblocking */
+#endif
+#ifdef HAVE_NETDB_H
+# include	<netdb.h>
+#endif
 #include	<signal.h>
 #include	<stdio.h>
 #include	<stdlib.h>
 #include	<string.h>
 #include	<sys/stat.h>    /* for S_xxx file mode constants */
-#include	<sys/uio.h>     /* for iovec{} and readv/writev */
-#include	<unistd.h>
-#include	<sys/wait.h>
-#include	<sys/un.h>      /* for Unix domain sockets */
+#ifdef HAVE_SYS_UIO_H
+# include	<sys/uio.h>     /* for iovec{} and readv/writev */
+#endif
+#ifdef HAVE_UNISTD_H
+# include	<unistd.h>
+#endif
+#ifdef HAVE_SYS_WAIT_H
+# include	<sys/wait.h>
+#endif
+#ifdef HAVE_SYS_UN_H
+# include	<sys/un.h>      /* for Unix domain sockets */
+#endif
 #ifdef HAVE_STDINT_H
-#include	<stdint.h>
+# include	<stdint.h>
 #endif
 
 #ifdef	HAVE_SYS_SELECT_H
@@ -69,9 +89,15 @@
 # include	<net/if_dl.h>
 #endif
 
-#include	<netinet/in_systm.h>
-#include	<netinet/ip.h>
-#include	<netinet/ip_icmp.h>
+#ifdef HAVE_NETINET_IN_SYSTM_H
+# include	<netinet/in_systm.h>
+#endif
+#ifdef HAVE_NETINET_IP_H
+# include	<netinet/ip.h>
+#endif
+#ifdef HAVE_NETINET_IP_ICMP_H
+# include	<netinet/ip_icmp.h>
+#endif
 
 #define	BUFSIZE		1500
 
@@ -101,17 +127,6 @@
 # include <netinet/icmp6.h>
 #endif
 #endif /* NETSNMP_ENABLE_IPV6 */
-
-
-/*
- * ipv4 include 
- */
-
-#include	<netinet/in_systm.h>
-#include	<netinet/ip.h>
-
-#include	<netinet/ip_icmp.h>
-#include	<netinet/in.h>  /* sockaddr_in{} and other Internet defns */
 
 
 config_require(header_complex);
