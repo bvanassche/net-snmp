@@ -922,6 +922,44 @@ test_main(void)
                        perm->lookupCtlRowStatus == RS_ACTIVE &&
                        cnt1 == cnt2,
                        "re-activating via RS_NOTINSERVICE->RS_ACTIVE replaces results cleanly");
+
+                    {
+                        u_char unaligned[sizeof(long) + 1];
+
+                        memcpy(unaligned + 1, &val_act, sizeof(long));
+                        rc = write_lookupCtlRowStatus(RESERVE1, unaligned + 1,
+                                                      ASN_INTEGER, sizeof(long),
+                                                      NULL, perm_rs,
+                                                      OID_LENGTH(perm_rs));
+                        rc |= write_lookupCtlRowStatus(RESERVE2, unaligned + 1,
+                                                       ASN_INTEGER, sizeof(long),
+                                                       NULL, perm_rs,
+                                                       OID_LENGTH(perm_rs));
+                        rc |= write_lookupCtlRowStatus(ACTION, unaligned + 1,
+                                                       ASN_INTEGER, sizeof(long),
+                                                       NULL, perm_rs,
+                                                       OID_LENGTH(perm_rs));
+                        rc |= write_lookupCtlRowStatus(COMMIT, unaligned + 1,
+                                                       ASN_INTEGER, sizeof(long),
+                                                       NULL, perm_rs,
+                                                       OID_LENGTH(perm_rs));
+                        OK(rc == SNMP_ERR_NOERROR,
+                           "write_lookupCtlRowStatus handles unaligned var_val cleanly");
+#if ULONG_MAX > 0xffffffffUL
+                        {
+                            long val_hi = (long)(0x100000000UL | RS_ACTIVE);
+
+                            rc = write_lookupCtlRowStatus(RESERVE1,
+                                                          (u_char *)&val_hi,
+                                                          ASN_INTEGER,
+                                                          sizeof(long),
+                                                          NULL, perm_rs,
+                                                          OID_LENGTH(perm_rs));
+                            OK(rc == SNMP_ERR_INCONSISTENTVALUE,
+                               "write_lookupCtlRowStatus reads full long before 32-bit cast");
+                        }
+#endif
+                    }
                 }
             } else {
                 OK(0, "setup ST_PERMANENT/ST_VOLATILE destroy test");

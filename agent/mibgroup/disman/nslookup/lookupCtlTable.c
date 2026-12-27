@@ -1785,6 +1785,7 @@ write_lookupCtlRowStatus(int action,
     struct lookupTable_data *StorageTmp = NULL;
     size_t          pfx_len = OID_LENGTH(lookupCtlTable_variables_oid) + 2;
     size_t          newlen;
+    long            lval;
     int             set_value;
     struct header_complex_index *hciptr = NULL;
     struct lookup_rowstatus_op *op = NULL;
@@ -1806,14 +1807,14 @@ write_lookupCtlRowStatus(int action,
         return SNMP_ERR_NOTWRITABLE;
     }
 
-    set_value = *((long *) var_val);
-
+    memcpy(&lval, var_val, sizeof(lval));
 
     /*
      * check legal range, and notReady is reserved for us, not a user 
      */
-    if (set_value < 1 || set_value > 6 || set_value == RS_NOTREADY)
+    if (lval < 1 || lval > 6 || lval == RS_NOTREADY)
         return SNMP_ERR_INCONSISTENTVALUE;
+    set_value = (int) lval;
 
 
     switch (action) {
@@ -2003,7 +2004,7 @@ write_lookupCtlRowStatus(int action,
                 op->old_value = StorageTmp->lookupCtlRowStatus;
                 op->modified_existing = 1;
             }
-            StorageTmp->lookupCtlRowStatus = *((long *) var_val);
+            StorageTmp->lookupCtlRowStatus = set_value;
         } else if (op != NULL) {
             /*
              * Defer extraction until COMMIT so concurrent varbinds or UNDO
