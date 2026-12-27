@@ -812,6 +812,20 @@ test_main(void)
                 OK(res == NULL && exp_err->expErrorCode == EXPERRCODE_DIVZERO &&
                    exp_err->expErrorIndex == 2,
                    "expValue records 1-based expErrorIndex on division by zero");
+
+                strlcpy(exp_err->expExpression, "1 2",
+                        sizeof(exp_err->expExpression));
+                res = expValue_evaluateExpression(exp_err, NULL, 0);
+                OK(res == NULL && exp_err->expErrorCode == EXPERRCODE_SYNTAX &&
+                   exp_err->expErrorIndex == 3,
+                   "expValue records 1-based expErrorIndex on adjacent operands");
+
+                strlcpy(exp_err->expExpression, ".1.2 .3.4",
+                        sizeof(exp_err->expExpression));
+                res = expValue_evaluateExpression(exp_err, NULL, 0);
+                OK(res == NULL && exp_err->expErrorCode == EXPERRCODE_SYNTAX &&
+                   exp_err->expErrorIndex == 6,
+                   "expValue records 1-based expErrorIndex on adjacent OIDs");
             } else {
                 OK(0, "setup error meta test");
             }

@@ -2151,6 +2151,17 @@ _expValue_evalExpr_impl(struct expExpression *exp,
      */
 
     for (cp1=exprRaw; cp1 && *cp1; ) {
+        if (vtail && vtail->type != ASN_PRIV_OPERATOR &&
+            vtail->type != ASN_PRIV_UNARY &&
+            (*cp1 == '$' || *cp1 == '(' || *cp1 == '.' ||
+             isdigit((unsigned char)*cp1) || *cp1 == '\'' || *cp1 == '"')) {
+            DEBUGMSGTL(("disman:expr:eval", "Adjacent operand without operator\n"));
+            _expValue_freeVarbind(exprAlDente);
+            var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                     EXP_ERR_POS(exprRaw, cp1));
+            *exprEnd = cp1;
+            return var;
+        }
         switch (*cp1) {
         case '$':
             /*
