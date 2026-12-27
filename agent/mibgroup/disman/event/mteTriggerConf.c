@@ -1162,6 +1162,10 @@ parse_mteTDTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
     
@@ -1246,6 +1250,10 @@ parse_mteTExTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
     
@@ -1354,6 +1362,10 @@ parse_mteTBlTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
     
@@ -1448,6 +1460,10 @@ parse_mteTThTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
     
@@ -1498,6 +1514,10 @@ parse_mteTriggerTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
     

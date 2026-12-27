@@ -627,6 +627,27 @@ test_main(void)
         clear_mteETable(0, 0, NULL, NULL);
         while ((row = netsnmp_tdata_row_first(objects_table_data)) != NULL)
             mteObjects_removeEntry(row);
+
+        {
+            netsnmp_tdata_row *fx_er =
+                mteEvent_createEntry("snmpd.conf", "fx_ev", 1);
+            struct mteEvent *fx_e =
+                fx_er ? (struct mteEvent *)fx_er->data : NULL;
+            char enot_fx[] = "\"snmpd.conf\" \"fx_ev\" .1.3.6.1.2.1.1.3.0 \"o\" \"n\"";
+            char eset_fx[] = "\"snmpd.conf\" \"fx_ev\" .1.3.6.1.2.1.1.4.0 99 \"t\" \"c\" 0";
+
+            if (fx_e) {
+                fx_e->mteSetValue = 7;
+                fx_e->flags |= MTE_EVENT_FLAG_VALID;
+                parse_mteENotTable("_mteENotTable", enot_fx);
+                parse_mteESetTable("_mteESetTable", eset_fx);
+                OK(fx_e->mteEventActions == 0 &&
+                   fx_e->mteNotification_len == 2 &&
+                   fx_e->mteSetOID_len == 2 && fx_e->mteSetValue == 7,
+                   "parse_mteENotTable and parse_mteESetTable reject FIXED events");
+            }
+            clear_mteETable(0, 0, NULL, NULL);
+        }
     }
 #endif
 
@@ -1906,6 +1927,34 @@ test_main(void)
         snmp_reset_var_buffers(&idx_o);
         snmp_reset_var_buffers(&idx_n);
         if (trow) mteTrigger_removeEntry(trow);
+    }
+    {
+        netsnmp_tdata_row *fx_tr =
+            mteTrigger_createEntry("snmpd.conf", "fx_tr", 1);
+        struct mteTrigger *fx_t =
+            fx_tr ? (struct mteTrigger *)fx_tr->data : NULL;
+        char td_fx[] = "\"snmpd.conf\" \"fx_tr\" .1.3.6.1.2.1.1.3.0 0 1";
+        char tex_fx[] = "\"snmpd.conf\" \"fx_tr\" 256 \"\" \"\" \"\" \"\"";
+        char tbl_fx[] = "\"snmpd.conf\" \"fx_tr\" 1 11 \"\" \"\" \"\" \"\"";
+        char tth_fx[] = "\"snmpd.conf\" \"fx_tr\" 1 22 33 44 55 \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\"";
+        char leg_fx[] = "\"snmpd.conf\" \"fx_tr\" \"c\" 1 .1.3.6.1.2.1.1.3.0 2 \"\" \"\" 60 \"\" \"\" 1 1";
+
+        if (fx_t) {
+            fx_t->mteTBoolValue = 3;
+            fx_t->mteTThRiseValue = 9;
+            fx_t->flags |= MTE_TRIGGER_FLAG_VALID;
+            parse_mteTDTable("_mteTDTable", td_fx);
+            parse_mteTExTable("_mteTExTable", tex_fx);
+            parse_mteTBlTable("_mteTBlTable", tbl_fx);
+            parse_mteTThTable("_mteTThTable", tth_fx);
+            parse_mteTriggerTable("mteTriggerTable", leg_fx);
+            OK(!(fx_t->flags & MTE_TRIGGER_FLAG_DELTA) &&
+               fx_t->mteTriggerTest == 0 && fx_t->mteTBoolValue == 3 &&
+               fx_t->mteTThRiseValue == 9,
+               "parse_mteT* subtable parsers reject FIXED trigger entries");
+        }
+        if (fx_tr)
+            mteTrigger_removeEntry(fx_tr);
     }
 
     if (cli) {

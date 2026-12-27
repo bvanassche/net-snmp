@@ -501,6 +501,10 @@ parse_mteENotTable(const char *token, char *line)
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
+    if (entry->flags & MTE_EVENT_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed event entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
@@ -556,6 +560,10 @@ parse_mteESetTable(const char *token, char *line)
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
+    if (entry->flags & MTE_EVENT_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed event entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
