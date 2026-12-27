@@ -1385,6 +1385,15 @@ test_main(void)
            "mteObjects_createEntry uses ASN_UNSIGNED for mteOIndex > INT_MAX");
         if (orow)
             mteObjects_removeEntry(orow);
+
+        orow = mteObjects_createEntry("o137", "u32_max", 0xffffffffUL, 0);
+        OK(orow != NULL &&
+           mteObjects_createEntry("o137", "u32_max", 0, 0) == NULL &&
+           mteObjects_createEntry("o137", "u32_max", 0xffffffffUL,
+                                  MTE_OBJECT_FLAG_NEXT) == NULL,
+           "mteObjects_createEntry prevents index 0 and 0xffffffffUL wrap");
+        if (orow)
+            mteObjects_removeEntry(orow);
     }
 
     /*

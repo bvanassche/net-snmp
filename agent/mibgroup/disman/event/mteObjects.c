@@ -7,6 +7,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 
@@ -168,7 +169,11 @@ mteObjects_createEntry(const char *owner, const char *oname, u_long index, int f
     size_t owner_len = (owner) ? strlen(owner) : 0;
     size_t oname_len = (oname) ? strlen(oname) : 0;
 
-    if (!objects_table_data)
+    if (!objects_table_data || index < 1
+#if ULONG_MAX > 0xffffffffUL
+        || index > 0xffffffffUL
+#endif
+       )
         return NULL;
 
     /*
@@ -227,6 +232,11 @@ mteObjects_createEntry(const char *owner, const char *oname, u_long index, int f
              * index value until we find a free slot...
              */
             while (row2) {
+                if (entry->mteOIndex == 0xffffffffUL) {
+                    netsnmp_tdata_delete_row(row);
+                    SNMP_FREE(entry);
+                    return NULL;
+                }
                 entry->mteOIndex++;
                 *idx_var->val.integer = entry->mteOIndex;
                 row2 = netsnmp_tdata_row_get_byidx(objects_table_data,
