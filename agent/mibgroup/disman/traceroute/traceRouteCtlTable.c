@@ -123,7 +123,7 @@ struct header_complex_index *traceRouteHopsTableStorage = NULL;
 
 int
 findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from,
-          char **errbuf);
+          int options, char **errbuf);
 static void
 free_ifaddrlist(void);
 static void
@@ -3912,7 +3912,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     if (source == NULL) {
         if (device != NULL) {
             setsin(from, al->addr);
-        } else if (findsaddr(to, from, &err) < 0) {
+        } else if (findsaddr(to, from, options, &err) < 0) {
             DEBUGMSGTL(("traceRouteCtlTable", "findsaddr: %s\n",
                         err ? err : "unknown error"));
             free(err);
@@ -4315,6 +4315,13 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
 
         if (probe_fd < 0) {
             snmp_log_perror("socket");
+            goto out;
+        }
+        if ((options & SO_DONTROUTE) &&
+            setsockopt(probe_fd, SOL_SOCKET, SO_DONTROUTE,
+                       (char *) &on, sizeof(on)) < 0) {
+            snmp_log_perror("SO_DONTROUTE");
+            close(probe_fd);
             goto out;
         }
 #ifdef SO_BINDTODEVICE
@@ -5142,7 +5149,7 @@ sock_ntop_host_tr(const struct sockaddr *sa, socklen_t salen)
  */
 int
 findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from,
-          char **errbuf)
+          int options, char **errbuf)
 {
     int             fd;
     socklen_t       alen;
@@ -5161,6 +5168,18 @@ findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from,
         if (errbuf)
             *errbuf = strdup(strerror(errno));
         return -1;
+    }
+
+    if (options & SO_DONTROUTE) {
+        int             on = 1;
+
+        if (setsockopt(fd, SOL_SOCKET, SO_DONTROUTE,
+                       (char *) &on, sizeof(on)) < 0) {
+            if (errbuf)
+                *errbuf = strdup(strerror(errno));
+            close(fd);
+            return -1;
+        }
     }
 
     dst = *to;
