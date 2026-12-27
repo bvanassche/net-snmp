@@ -461,16 +461,49 @@ test_main(void)
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-    /* Multi-row UNDO without shared static tmpvar/tmplen buffers */
+    /* SET validation, multi-row UNDO, DataSize/TimeOut writability, single-PDU */
     {
-        struct pingCtlTable_data *r1, *r2;
+        struct pingCtlTable_data *r1, *r2, *sc;
         oid r1_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', '1', 2, 'r', '1' };
         oid r2_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', '1', 2, 'r', '2' };
+        oid r1_ds[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 5, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_to[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 6, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_pc[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 7, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_at[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 3, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_as[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 8, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_df[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 9, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_st[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 12, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_tg[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 13, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_pf[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 14, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_tf[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 15, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_tp[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 16, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_dc[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 17, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_sa[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 19, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_if[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 20, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_bp[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 21, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_dscp[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 22, 2, 'o', '1', 2, 'r', '1' };
         oid r1_ty[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 16, 2, 'o', '1', 2, 'r', '1' };
         oid r2_ty[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 16, 2, 'o', '1', 2, 'r', '2' };
+        oid zero_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 0, 0 };
+        oid long_rs[] = {
+            1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23,
+            33, 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a',
+            'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a',
+            'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 1, 'x'
+        };
+        oid sp_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', 's', 2, 'p', '1' };
+        oid sp_ds[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 5, 2, 'o', 's', 2, 'p', '1' };
+        oid sp_to[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 6, 2, 'o', 's', 2, 'p', '1' };
+        oid sp_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', 's', 2, 'p', '1' };
         oid oid_v1[] = { 1, 3, 6, 1, 2, 1, 80, 3, 1 };
         oid oid_v2[] = { 1, 3, 6, 1, 2, 1, 80, 3, 2 };
+        char big256[256];
+        char big1025[1025];
+        long v_zero = 0, v_one = 1, v_neg = -1, v_65508 = 65508, v_61 = 61;
+        long v_16 = 16, v_256 = 256, v_99 = 99, v_3 = 3, v_4 = 4, v_cw = RS_CREATEANDWAIT;
+        long v_del = RS_DESTROY, v_cg = RS_CREATEANDGO, v_ds_ok = 64, v_to_ok = 5;
         int rc;
+        struct header_complex_index *hc;
 
         init_pingCtlTable();
         init_pingResultsTable();
@@ -489,6 +522,7 @@ test_main(void)
             r2->pingCtlTargetAddressLen = 6;
         }
 
+        /* Multi-row TargetAddress + Type SET/UNDO preserves both original buffers */
         rc = write_pingCtlTargetAddress(RESERVE1, (u_char *)"new-1",
                                         ASN_OCTET_STR, 5, NULL,
                                         r1_ta, OID_LENGTH(r1_ta));
@@ -537,7 +571,6 @@ test_main(void)
 
         /* UNDO after ACTION never ran for this column must preserve live row */
         if (r1) {
-            oid r1_ds[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 5, 2, 'o', '1', 2, 'r', '1' };
             unsigned long ds_val = 128;
 
             r1->pingCtlDataSize = 64;
@@ -566,6 +599,782 @@ test_main(void)
                "UNDO without prior ACTION leaves existing pingCtl fields intact");
         } else {
             OK(0, "setup unacted UNDO preservation test");
+        }
+
+        /* Strict RESERVE1 bounds, enums, NULLs, NULs, and index limits */
+        memset(big256, 'x', sizeof(big256));
+        memset(big1025, 'y', sizeof(big1025));
+        OK(write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_99, ASN_INTEGER,
+                                          sizeof(v_99), NULL, r1_at, OID_LENGTH(r1_at)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlTargetAddressType(RESERVE1, NULL, ASN_INTEGER,
+                                          sizeof(v_one), NULL, r1_at, OID_LENGTH(r1_at)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlTargetAddress(RESERVE1, (u_char *)big256, ASN_OCTET_STR,
+                                      sizeof(big256), NULL, r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlTargetAddress(RESERVE1, (u_char *)"a\0b", ASN_OCTET_STR,
+                                      3, NULL, r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlDataSize(RESERVE1, (u_char *)&v_65508, ASN_UNSIGNED,
+                                 sizeof(v_65508), NULL, r1_ds, OID_LENGTH(r1_ds)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlTimeOut(RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED,
+                                sizeof(v_zero), NULL, r1_to, OID_LENGTH(r1_to)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlTimeOut(RESERVE1, (u_char *)&v_61, ASN_UNSIGNED,
+                                sizeof(v_61), NULL, r1_to, OID_LENGTH(r1_to)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlProbeCount(RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED,
+                                   sizeof(v_zero), NULL, r1_pc, OID_LENGTH(r1_pc)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlProbeCount(RESERVE1, (u_char *)&v_16, ASN_UNSIGNED,
+                                   sizeof(v_16), NULL, r1_pc, OID_LENGTH(r1_pc)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlAdminStatus(RESERVE1, (u_char *)&v_3, ASN_INTEGER,
+                                    sizeof(v_3), NULL, r1_as, OID_LENGTH(r1_as)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlDataFill(RESERVE1, (u_char *)big1025, ASN_OCTET_STR,
+                                 sizeof(big1025), NULL, r1_df, OID_LENGTH(r1_df)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlStorageType(RESERVE1, (u_char *)&v_one, ASN_INTEGER,
+                                    sizeof(v_one), NULL, r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlStorageType(RESERVE1, (u_char *)&v_4, ASN_INTEGER,
+                                    sizeof(v_4), NULL, r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlTrapGeneration(RESERVE1, (u_char *)"ab", ASN_OCTET_STR,
+                                       2, NULL, r1_tg, OID_LENGTH(r1_tg)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlTrapProbeFailureFilter(RESERVE1, (u_char *)&v_16, ASN_UNSIGNED,
+                                               sizeof(v_16), NULL, r1_pf, OID_LENGTH(r1_pf)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlTrapTestFailureFilter(RESERVE1, (u_char *)&v_16, ASN_UNSIGNED,
+                                              sizeof(v_16), NULL, r1_tf, OID_LENGTH(r1_tf)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlType(RESERVE1, (u_char *)oid_v1, ASN_OBJECT_ID,
+                             0, NULL, r1_tp, OID_LENGTH(r1_tp)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlDescr(RESERVE1, (u_char *)big256, ASN_OCTET_STR,
+                              sizeof(big256), NULL, r1_dc, OID_LENGTH(r1_dc)) == SNMP_ERR_WRONGLENGTH &&
+           write_pingCtlSourceAddress(RESERVE1, (u_char *)"s\0a", ASN_OCTET_STR,
+                                      3, NULL, r1_sa, OID_LENGTH(r1_sa)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlIfIndex(RESERVE1, (u_char *)&v_neg, ASN_INTEGER,
+                                sizeof(v_neg), NULL, r1_if, OID_LENGTH(r1_if)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlByPassRouteTable(RESERVE1, (u_char *)&v_zero, ASN_INTEGER,
+                                         sizeof(v_zero), NULL, r1_bp, OID_LENGTH(r1_bp)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlDSField(RESERVE1, (u_char *)&v_256, ASN_UNSIGNED,
+                                sizeof(v_256), NULL, r1_dscp, OID_LENGTH(r1_dscp)) == SNMP_ERR_WRONGVALUE &&
+           write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw, ASN_INTEGER,
+                                  sizeof(v_cw), NULL, long_rs, OID_LENGTH(long_rs)) == SNMP_ERR_NOCREATION,
+           "write_pingCtl* enforce RESERVE1 validation and reject >32-byte index");
+
+        {
+            {
+                oid noidx_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23 };
+                oid noidx_at[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 3 };
+                u_char ubuf[sizeof(unsigned long) + 1];
+                unsigned long orig_ds = r1 ? r1->pingCtlDataSize : 0;
+                unsigned long set_ds = 128;
+                unsigned long other_ds = 256;
+
+                OK(write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw,
+                                          ASN_INTEGER, sizeof(v_cw), NULL,
+                                          noidx_rs, OID_LENGTH(noidx_rs)) ==
+                   SNMP_ERR_NOSUCHNAME &&
+                   write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_one,
+                                                  ASN_INTEGER, sizeof(v_one),
+                                                  NULL, noidx_at,
+                                                  OID_LENGTH(noidx_at)) ==
+                   SNMP_ERR_NOSUCHNAME,
+                   "write_pingCtl* reject OIDs with zero index sub-identifiers");
+
+                if (r1) {
+                    memcpy(ubuf + 1, &set_ds, sizeof(set_ds));
+                    rc = write_pingCtlDataSize(RESERVE1, ubuf + 1, ASN_UNSIGNED,
+                                               sizeof(set_ds), NULL,
+                                               r1_ds, OID_LENGTH(r1_ds));
+                    rc |= write_pingCtlDataSize(RESERVE2, ubuf + 1, ASN_UNSIGNED,
+                                                sizeof(set_ds), NULL,
+                                                r1_ds, OID_LENGTH(r1_ds));
+                    memcpy(ubuf + 1, &other_ds, sizeof(other_ds));
+                    rc |= write_pingCtlDataSize(ACTION, ubuf + 1, ASN_UNSIGNED,
+                                                sizeof(other_ds), NULL,
+                                                r1_ds, OID_LENGTH(r1_ds));
+                    OK(rc == SNMP_ERR_NOERROR &&
+                       r1->pingCtlDataSize == set_ds,
+                       "write_pingCtlDataSize applies RESERVE2-cached unaligned new_ulong");
+                    rc = write_pingCtlDataSize(UNDO, ubuf + 1, ASN_UNSIGNED,
+                                               sizeof(other_ds), NULL,
+                                               r1_ds, OID_LENGTH(r1_ds));
+                    OK(rc == SNMP_ERR_NOERROR &&
+                       r1->pingCtlDataSize == orig_ds,
+                       "write_pingCtlDataSize UNDO restores original value");
+                } else {
+                    OK(0, "setup unaligned pingCtlDataSize test");
+                    OK(0, "setup unaligned pingCtlDataSize UNDO test");
+                }
+            }
+        }
+
+        /* Zero-length indexes do not trigger UBSan memcpy(NULL, 0) */
+        rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw, ASN_INTEGER,
+                                    sizeof(v_cw), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cw, ASN_INTEGER,
+                                     sizeof(v_cw), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(ACTION, (u_char *)&v_cw, ASN_INTEGER,
+                                     sizeof(v_cw), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_cw, ASN_INTEGER,
+                                     sizeof(v_cw), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(RESERVE1, (u_char *)&v_del, ASN_INTEGER,
+                                     sizeof(v_del), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_del, ASN_INTEGER,
+                                     sizeof(v_del), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(ACTION, (u_char *)&v_del, ASN_INTEGER,
+                                     sizeof(v_del), NULL, zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_del, ASN_INTEGER,
+                                     sizeof(v_del), NULL, zero_rs, OID_LENGTH(zero_rs));
+        OK(rc == SNMP_ERR_NOERROR,
+           "zero-length pingCtlOwnerIndex/pingCtlTestName create/destroy safely");
+
+        /* Single-PDU row creation with sibling columns (DataSize + TimeOut + TargetAddress) */
+        rc = write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR,
+                                        9, NULL, sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_pingCtlDataSize(RESERVE1, (u_char *)&v_ds_ok, ASN_UNSIGNED,
+                                    sizeof(v_ds_ok), NULL, sp_ds, OID_LENGTH(sp_ds));
+        rc |= write_pingCtlTimeOut(RESERVE1, (u_char *)&v_to_ok, ASN_UNSIGNED,
+                                   sizeof(v_to_ok), NULL, sp_to, OID_LENGTH(sp_to));
+        rc |= write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cg, ASN_INTEGER,
+                                     sizeof(v_cg), NULL, sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR,
+                                         9, NULL, sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_pingCtlDataSize(RESERVE2, (u_char *)&v_ds_ok, ASN_UNSIGNED,
+                                    sizeof(v_ds_ok), NULL, sp_ds, OID_LENGTH(sp_ds));
+        rc |= write_pingCtlTimeOut(RESERVE2, (u_char *)&v_to_ok, ASN_UNSIGNED,
+                                   sizeof(v_to_ok), NULL, sp_to, OID_LENGTH(sp_to));
+        rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cg, ASN_INTEGER,
+                                     sizeof(v_cg), NULL, sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR,
+                                         9, NULL, sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_pingCtlDataSize(ACTION, (u_char *)&v_ds_ok, ASN_UNSIGNED,
+                                    sizeof(v_ds_ok), NULL, sp_ds, OID_LENGTH(sp_ds));
+        rc |= write_pingCtlTimeOut(ACTION, (u_char *)&v_to_ok, ASN_UNSIGNED,
+                                   sizeof(v_to_ok), NULL, sp_to, OID_LENGTH(sp_to));
+        rc |= write_pingCtlRowStatus(ACTION, (u_char *)&v_cg, ASN_INTEGER,
+                                     sizeof(v_cg), NULL, sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR,
+                                         9, NULL, sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_pingCtlDataSize(COMMIT, (u_char *)&v_ds_ok, ASN_UNSIGNED,
+                                    sizeof(v_ds_ok), NULL, sp_ds, OID_LENGTH(sp_ds));
+        rc |= write_pingCtlTimeOut(COMMIT, (u_char *)&v_to_ok, ASN_UNSIGNED,
+                                   sizeof(v_to_ok), NULL, sp_to, OID_LENGTH(sp_to));
+        rc |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_cg, ASN_INTEGER,
+                                     sizeof(v_cg), NULL, sp_rs, OID_LENGTH(sp_rs));
+        sc = NULL;
+        for (hc = pingCtlTableStorage; hc; hc = hc->next) {
+            struct pingCtlTable_data *p = (struct pingCtlTable_data *)hc->data;
+            if (p && strcmp(p->pingCtlOwnerIndex, "os") == 0)
+                sc = p;
+        }
+        OK(rc == SNMP_ERR_NOERROR && sc != NULL &&
+           sc->pingCtlRowStatus == RS_ACTIVE &&
+           strcmp(sc->pingCtlTargetAddress, "127.0.0.1") == 0 &&
+           sc->pingCtlDataSize == 64 && sc->pingCtlTimeOut == 5,
+           "single-PDU createAndGo sets writable DataSize, TimeOut, and TargetAddress");
+
+        /* Check var_pingCtlTable exposes write_pingCtlDataSize and TimeOut */
+        {
+            struct variable v_ds = {
+                COLUMN_PINGCTLDATASIZE, ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+                var_pingCtlTable, 2, { 1, 5 }
+            };
+            struct variable v_to = {
+                COLUMN_PINGCTLTIMEOUT, ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+                var_pingCtlTable, 2, { 1, 6 }
+            };
+            oid g_ds[MAX_OID_LEN] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 5, 2, 'o', 's', 2, 'p', '1' };
+            oid g_to[MAX_OID_LEN] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 6, 2, 'o', 's', 2, 'p', '1' };
+            size_t l_ds = 17, l_to = 17, vlen = 0;
+            WriteMethod *wm_ds = NULL, *wm_to = NULL;
+
+            var_pingCtlTable(&v_ds, g_ds, &l_ds, 1, &vlen, &wm_ds);
+            var_pingCtlTable(&v_to, g_to, &l_to, 1, &vlen, &wm_to);
+            OK(wm_ds == write_pingCtlDataSize && wm_to == write_pingCtlTimeOut,
+               "var_pingCtlTable exposes write methods for DataSize and TimeOut");
+        }
+
+        /* write_pingCtlRowStatus length check + ADMIN re-enable after completed(3) */
+        {
+            oid bad_len_oid[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 't', 'l' };
+            long v_small = RS_CREATEANDGO;
+            struct pingCtlTable_data *ra;
+            int rc_len, rc_adm;
+            oid ra_ad[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 8, 2, 'o', '1', 2, 't', 'a' };
+            long v_en = 1;
+
+            rc_len = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_small,
+                                            ASN_INTEGER, 2, NULL,
+                                            bad_len_oid, OID_LENGTH(bad_len_oid));
+            OK(rc_len == SNMP_ERR_WRONGLENGTH,
+               "write_pingCtlRowStatus rejects wrong var_val_len with WRONGLENGTH");
+
+            ra = _t140_make_ctl("o1", "ta");
+            if (ra) {
+                ra->pingCtlRowStatus = RS_ACTIVE;
+                ra->pingCtlAdminStatus = 2;
+                init_resultsTable(ra);
+                if (ra->pingResults) {
+                    ra->pingResults->pingResultsOperStatus = 3;
+                    ra->pingResults->pingResultsSendProbes = 5;
+                }
+                rc_adm = write_pingCtlAdminStatus(RESERVE1, (u_char *)&v_en,
+                                                  ASN_INTEGER, sizeof(v_en), NULL,
+                                                  ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(RESERVE2, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(ACTION, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(COMMIT, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                OK(rc_adm == SNMP_ERR_NOERROR && ra->pingResults != NULL &&
+                   ra->pingResults->pingResultsOperStatus == 1 &&
+                   ra->pingResults->pingResultsSendProbes == 0,
+                   "re-enabling AdminStatus resets completed(3) pingResults metrics");
+            }
+        }
+
+        /* pingCtlStorageType sync/UNDO/ST_READONLY, AdminStatus, RowStatus-first, FREE */
+        if (r1 && r2) {
+            oid r1_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 'r', '1' };
+            oid r2_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 'r', '2' };
+            oid r2_st[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 12, 2, 'o', '1', 2, 'r', '2' };
+            oid fr_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', 'f', 2, 'f', '1' };
+            oid fr_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', 'f', 2, 'f', '1' };
+            long v_vol = ST_VOLATILE, v_act = RS_ACTIVE, v_en = 1, v_dis = 2;
+            unsigned long v_ds_new = 96;
+
+            /* StorageType UNDO restores both pingCtlStorageType and storageType */
+            rc = write_pingCtlStorageType(RESERVE1, (u_char *)&v_vol, ASN_INTEGER,
+                                          sizeof(v_vol), NULL, r2_st, OID_LENGTH(r2_st));
+            rc |= write_pingCtlStorageType(RESERVE2, (u_char *)&v_vol, ASN_INTEGER,
+                                           sizeof(v_vol), NULL, r2_st, OID_LENGTH(r2_st));
+            rc |= write_pingCtlStorageType(ACTION, (u_char *)&v_vol, ASN_INTEGER,
+                                           sizeof(v_vol), NULL, r2_st, OID_LENGTH(r2_st));
+            OK(rc == SNMP_ERR_NOERROR && r2->storageType == ST_VOLATILE &&
+               r2->pingCtlStorageType == ST_VOLATILE,
+               "write_pingCtlStorageType ACTION updates both storageType fields");
+            rc = write_pingCtlStorageType(UNDO, (u_char *)&v_vol, ASN_INTEGER,
+                                          sizeof(v_vol), NULL, r2_st, OID_LENGTH(r2_st));
+            OK(rc == SNMP_ERR_NOERROR && r2->storageType == ST_NONVOLATILE &&
+               r2->pingCtlStorageType == ST_NONVOLATILE,
+               "write_pingCtlStorageType UNDO restores both storageType fields");
+
+            r2->storageType = ST_READONLY;
+            r2->pingCtlStorageType = ST_READONLY;
+            OK(write_pingCtlTargetAddress(RESERVE1, (u_char *)"ro", ASN_OCTET_STR,
+                                          2, NULL, r2_ta, OID_LENGTH(r2_ta)) ==
+               SNMP_ERR_NOTWRITABLE &&
+               write_pingCtlRowStatus(RESERVE1, (u_char *)&v_del, ASN_INTEGER,
+                                      sizeof(v_del), NULL, r2_rs, OID_LENGTH(r2_rs)) ==
+               SNMP_ERR_NOTWRITABLE &&
+               write_pingCtlRowStatus(RESERVE1, (u_char *)&v_del, ASN_INTEGER,
+                                      sizeof(v_del), NULL, r1_rs, 3) != SNMP_ERR_NOERROR,
+               "ST_READONLY row rejects writes");
+            r2->storageType = ST_NONVOLATILE;
+            r2->pingCtlStorageType = ST_NONVOLATILE;
+
+            /* RFC 2579 forbids modifying ST_PERMANENT storageType */
+            {
+                struct pingCtlTable_data *rperm = _t140_make_ctl("o1", "rp");
+                oid rp_st[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 12, 2, 'o', '1', 2, 'r', 'p' };
+                long v_perm = ST_PERMANENT, v_ro = ST_READONLY;
+
+                if (rperm) {
+                    int rc_ro, rc_same;
+
+                    rperm->pingCtlRowStatus = RS_NOTREADY;
+                    rperm->pingCtlStorageType = v_perm;
+                    rperm->storageType = v_perm;
+                    rc_ro = write_pingCtlStorageType(RESERVE1, (u_char *)&v_ro,
+                                                     ASN_INTEGER, sizeof(v_ro),
+                                                     NULL, rp_st, OID_LENGTH(rp_st));
+                    rc_same = write_pingCtlStorageType(RESERVE1, (u_char *)&v_perm,
+                                                       ASN_INTEGER, sizeof(v_perm),
+                                                       NULL, rp_st, OID_LENGTH(rp_st));
+                    OK(rc_ro == SNMP_ERR_WRONGVALUE &&
+                       rc_same == SNMP_ERR_WRONGVALUE &&
+                       rperm->storageType == ST_PERMANENT,
+                       "ST_PERMANENT rejects StorageType writes per RFC 2579");
+                } else {
+                    OK(0, "setup ST_PERMANENT storageType test row");
+                }
+            }
+
+            /* Single-PDU NOTINSERVICE -> ACTIVE with RowStatus first */
+            r1->pingCtlAdminStatus = v_dis;
+            rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_act, ASN_INTEGER,
+                                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+            rc |= write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_pingCtlDataSize(RESERVE1, (u_char *)&v_ds_new, ASN_UNSIGNED,
+                                        sizeof(v_ds_new), NULL, r1_ds, OID_LENGTH(r1_ds));
+            rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_act, ASN_INTEGER,
+                                         sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+            rc |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_pingCtlDataSize(RESERVE2, (u_char *)&v_ds_new, ASN_UNSIGNED,
+                                        sizeof(v_ds_new), NULL, r1_ds, OID_LENGTH(r1_ds));
+            rc |= write_pingCtlRowStatus(ACTION, (u_char *)&v_act, ASN_INTEGER,
+                                         sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+            rc |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_pingCtlDataSize(ACTION, (u_char *)&v_ds_new, ASN_UNSIGNED,
+                                        sizeof(v_ds_new), NULL, r1_ds, OID_LENGTH(r1_ds));
+            rc |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_act, ASN_INTEGER,
+                                         sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+            rc |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_pingCtlDataSize(COMMIT, (u_char *)&v_ds_new, ASN_UNSIGNED,
+                                        sizeof(v_ds_new), NULL, r1_ds, OID_LENGTH(r1_ds));
+            OK(rc == SNMP_ERR_NOERROR && r1->pingCtlRowStatus == RS_ACTIVE &&
+               strcmp(r1->pingCtlTargetAddress, "127.0.0.1") == 0 &&
+               r1->pingCtlDataSize == 96,
+               "single-PDU NOTINSERVICE->ACTIVE succeeds with RowStatus first");
+
+            /* AdminStatus remains writable on RS_ACTIVE row and starts results */
+            rc = write_pingCtlAdminStatus(RESERVE1, (u_char *)&v_en, ASN_INTEGER,
+                                          sizeof(v_en), NULL, r1_as, OID_LENGTH(r1_as));
+            rc |= write_pingCtlAdminStatus(RESERVE2, (u_char *)&v_en, ASN_INTEGER,
+                                           sizeof(v_en), NULL, r1_as, OID_LENGTH(r1_as));
+            rc |= write_pingCtlAdminStatus(ACTION, (u_char *)&v_en, ASN_INTEGER,
+                                           sizeof(v_en), NULL, r1_as, OID_LENGTH(r1_as));
+            rc |= write_pingCtlAdminStatus(COMMIT, (u_char *)&v_en, ASN_INTEGER,
+                                           sizeof(v_en), NULL, r1_as, OID_LENGTH(r1_as));
+            OK(rc == SNMP_ERR_NOERROR && r1->pingCtlAdminStatus == 1 &&
+               r1->pingResults != NULL &&
+               r1->pingResults->pingResultsOperStatus == 1,
+               "write_pingCtlAdminStatus updates active row and initializes results");
+
+            /* FREE phase releases reserved createAndGo/sibling ops cleanly */
+            rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cg, ASN_INTEGER,
+                                        sizeof(v_cg), NULL, fr_rs, OID_LENGTH(fr_rs));
+            rc |= write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             fr_ta, OID_LENGTH(fr_ta));
+            rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cg, ASN_INTEGER,
+                                         sizeof(v_cg), NULL, fr_rs, OID_LENGTH(fr_rs));
+            rc |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             fr_ta, OID_LENGTH(fr_ta));
+            rc |= write_pingCtlRowStatus(FREE, (u_char *)&v_cg, ASN_INTEGER,
+                                         sizeof(v_cg), NULL, fr_rs, OID_LENGTH(fr_rs));
+            rc |= write_pingCtlTargetAddress(FREE, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             fr_ta, OID_LENGTH(fr_ta));
+            OK(rc == SNMP_ERR_NOERROR,
+               "FREE phase cleans up RowStatus and sibling ops without leaks");
+        }
+
+        /* RFC 4560 RowStatus: notReady, empty TargetAddress, active->notInService */
+        {
+            oid r1_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 'r', '1' };
+            oid nr_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 'n', 'r' };
+            oid nr_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', '1', 2, 'n', 'r' };
+            oid cg_bad_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 23, 2, 'o', '1', 2, 'c', 'b' };
+            long v_nis = RS_NOTINSERVICE, v_act = RS_ACTIVE;
+            struct pingCtlTable_data *nr = NULL;
+            int rc_empty_cg, rc_empty_act, rc_act_nis_busy, rc_act_nis_ok;
+
+            rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw, ASN_INTEGER,
+                                        sizeof(v_cw), NULL, nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cw, ASN_INTEGER,
+                                         sizeof(v_cw), NULL, nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_pingCtlRowStatus(ACTION, (u_char *)&v_cw, ASN_INTEGER,
+                                         sizeof(v_cw), NULL, nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_cw, ASN_INTEGER,
+                                         sizeof(v_cw), NULL, nr_rs, OID_LENGTH(nr_rs));
+            for (hc = pingCtlTableStorage; hc; hc = hc->next) {
+                struct pingCtlTable_data *p = (struct pingCtlTable_data *)hc->data;
+                if (p && strcmp(p->pingCtlTestName, "nr") == 0)
+                    nr = p;
+            }
+            OK(rc == SNMP_ERR_NOERROR && nr != NULL &&
+               nr->pingCtlRowStatus == RS_NOTREADY,
+               "createAndWait with empty TargetAddress enters RS_NOTREADY");
+
+            rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_act, ASN_INTEGER,
+                                        sizeof(v_act), NULL, nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_act, ASN_INTEGER,
+                                         sizeof(v_act), NULL, nr_rs, OID_LENGTH(nr_rs));
+            rc_empty_act = write_pingCtlRowStatus(ACTION, (u_char *)&v_act, ASN_INTEGER,
+                                                  sizeof(v_act), NULL, nr_rs,
+                                                  OID_LENGTH(nr_rs));
+            write_pingCtlRowStatus(UNDO, (u_char *)&v_act, ASN_INTEGER,
+                                   sizeof(v_act), NULL, nr_rs, OID_LENGTH(nr_rs));
+
+            rc = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cg, ASN_INTEGER,
+                                        sizeof(v_cg), NULL, cg_bad_rs,
+                                        OID_LENGTH(cg_bad_rs));
+            rc |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cg, ASN_INTEGER,
+                                         sizeof(v_cg), NULL, cg_bad_rs,
+                                         OID_LENGTH(cg_bad_rs));
+            rc_empty_cg = write_pingCtlRowStatus(ACTION, (u_char *)&v_cg, ASN_INTEGER,
+                                                 sizeof(v_cg), NULL, cg_bad_rs,
+                                                 OID_LENGTH(cg_bad_rs));
+            write_pingCtlRowStatus(UNDO, (u_char *)&v_cg, ASN_INTEGER,
+                                   sizeof(v_cg), NULL, cg_bad_rs,
+                                   OID_LENGTH(cg_bad_rs));
+            OK(rc_empty_act == SNMP_ERR_INCONSISTENTVALUE &&
+               rc_empty_cg == SNMP_ERR_INCONSISTENTVALUE,
+               "RowStatus rejects ACTIVE and createAndGo without TargetAddress");
+
+            rc = write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                            ASN_OCTET_STR, 9, NULL,
+                                            nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                             ASN_OCTET_STR, 9, NULL,
+                                             nr_ta, OID_LENGTH(nr_ta));
+            OK(rc == SNMP_ERR_NOERROR && nr != NULL &&
+               nr->pingCtlRowStatus == RS_NOTINSERVICE,
+               "setting TargetAddress transitions RS_NOTREADY to RS_NOTINSERVICE");
+
+            if (r1 && r1->pingResults) {
+                r1->pingResults->pingResultsOperStatus = 1;
+                rc_act_nis_busy =
+                    write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis, ASN_INTEGER,
+                                           sizeof(v_nis), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+                r1->pingResults->pingResultsOperStatus = 3;
+                rc_act_nis_ok =
+                    write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis, ASN_INTEGER,
+                                           sizeof(v_nis), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+                rc_act_nis_ok |=
+                    write_pingCtlRowStatus(RESERVE2, (u_char *)&v_nis, ASN_INTEGER,
+                                           sizeof(v_nis), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+                rc_act_nis_ok |=
+                    write_pingCtlRowStatus(ACTION, (u_char *)&v_nis, ASN_INTEGER,
+                                           sizeof(v_nis), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+                rc_act_nis_ok |=
+                    write_pingCtlRowStatus(COMMIT, (u_char *)&v_nis, ASN_INTEGER,
+                                           sizeof(v_nis), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+                OK(rc_act_nis_busy == SNMP_ERR_INCONSISTENTVALUE &&
+                   rc_act_nis_ok == SNMP_ERR_NOERROR &&
+                   r1->pingCtlRowStatus == RS_NOTINSERVICE &&
+                   r1->timer_id == 0 &&
+                   r1->pingResults->pingResultsOperStatus == 2,
+                   "active->notInService blocked while OperStatus==1 and allowed when completed");
+
+                /* Standalone column SET on RS_ACTIVE fails in ACTION; single-PDU NOTINSERVICE+cols succeeds */
+                {
+                    oid r1_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', '1', 2, 'r', '1' };
+                    oid r1_ds[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 5, 2, 'o', '1', 2, 'r', '1' };
+                    unsigned long v_ds1 = 104, v_ds2 = 108, v_ds_bad = 112;
+                    int act_rc, nis_rc1, nis_rc2;
+
+                    nis_rc1 = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_act,
+                                                     ASN_INTEGER, sizeof(v_act),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlRowStatus(ACTION, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+
+                    act_rc = write_pingCtlDataSize(RESERVE1, (u_char *)&v_ds_bad,
+                                                   ASN_UNSIGNED, sizeof(v_ds_bad),
+                                                   NULL, r1_ds, OID_LENGTH(r1_ds));
+                    act_rc |= write_pingCtlDataSize(RESERVE2, (u_char *)&v_ds_bad,
+                                                    ASN_UNSIGNED, sizeof(v_ds_bad),
+                                                    NULL, r1_ds, OID_LENGTH(r1_ds));
+                    if (act_rc == SNMP_ERR_NOERROR) {
+                        act_rc = write_pingCtlDataSize(ACTION, (u_char *)&v_ds_bad,
+                                                       ASN_UNSIGNED, sizeof(v_ds_bad),
+                                                       NULL, r1_ds, OID_LENGTH(r1_ds));
+                        write_pingCtlDataSize(UNDO, (u_char *)&v_ds_bad,
+                                              ASN_UNSIGNED, sizeof(v_ds_bad),
+                                              NULL, r1_ds, OID_LENGTH(r1_ds));
+                    }
+                    OK(nis_rc1 == SNMP_ERR_NOERROR &&
+                       act_rc == SNMP_ERR_NOTWRITABLE,
+                       "standalone write_pingCtlDataSize rejects active row");
+
+                    r1->pingResults->pingResultsOperStatus = 3;
+                    nis_rc1 = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis,
+                                                     ASN_INTEGER, sizeof(v_nis),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlDataSize(RESERVE1, (u_char *)&v_ds1,
+                                                     ASN_UNSIGNED, sizeof(v_ds1),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc1 |= write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.2",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc1 |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_nis,
+                                                     ASN_INTEGER, sizeof(v_nis),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlDataSize(RESERVE2, (u_char *)&v_ds1,
+                                                     ASN_UNSIGNED, sizeof(v_ds1),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc1 |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.2",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc1 |= write_pingCtlRowStatus(ACTION, (u_char *)&v_nis,
+                                                     ASN_INTEGER, sizeof(v_nis),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlDataSize(ACTION, (u_char *)&v_ds1,
+                                                     ASN_UNSIGNED, sizeof(v_ds1),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc1 |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.2",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc1 |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_nis,
+                                                     ASN_INTEGER, sizeof(v_nis),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_pingCtlDataSize(COMMIT, (u_char *)&v_ds1,
+                                                     ASN_UNSIGNED, sizeof(v_ds1),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc1 |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.2",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    OK(nis_rc1 == SNMP_ERR_NOERROR &&
+                       r1->pingCtlRowStatus == RS_NOTINSERVICE &&
+                       r1->pingCtlDataSize == 104 &&
+                       strcmp(r1->pingCtlTargetAddress, "127.0.0.2") == 0 &&
+                       r1->pingResults->pingResultsOperStatus == 2,
+                       "single-PDU ACTIVE->NOTINSERVICE sets OperStatus=2 and allows RowStatus-first column SETs");
+
+                    nis_rc2 = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_act,
+                                                     ASN_INTEGER, sizeof(v_act),
+                                                     NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlRowStatus(ACTION, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_act,
+                                                      ASN_INTEGER, sizeof(v_act),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    r1->pingResults->pingResultsOperStatus = 3;
+                    nis_rc2 |= write_pingCtlDataSize(RESERVE1, (u_char *)&v_ds2,
+                                                     ASN_UNSIGNED, sizeof(v_ds2),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc2 |= write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.3",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis,
+                                                      ASN_INTEGER, sizeof(v_nis),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlDataSize(RESERVE2, (u_char *)&v_ds2,
+                                                     ASN_UNSIGNED, sizeof(v_ds2),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc2 |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.3",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_nis,
+                                                      ASN_INTEGER, sizeof(v_nis),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlDataSize(ACTION, (u_char *)&v_ds2,
+                                                     ASN_UNSIGNED, sizeof(v_ds2),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc2 |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.3",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_pingCtlRowStatus(ACTION, (u_char *)&v_nis,
+                                                      ASN_INTEGER, sizeof(v_nis),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_pingCtlDataSize(COMMIT, (u_char *)&v_ds2,
+                                                     ASN_UNSIGNED, sizeof(v_ds2),
+                                                     NULL, r1_ds, OID_LENGTH(r1_ds));
+                    nis_rc2 |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.3",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_nis,
+                                                      ASN_INTEGER, sizeof(v_nis),
+                                                      NULL, r1_rs, OID_LENGTH(r1_rs));
+                    OK(nis_rc2 == SNMP_ERR_NOERROR &&
+                       r1->pingCtlRowStatus == RS_NOTINSERVICE &&
+                       r1->pingCtlDataSize == 108 &&
+                       strcmp(r1->pingCtlTargetAddress, "127.0.0.3") == 0 &&
+                       r1->pingResults->pingResultsOperStatus == 2,
+                       "single-PDU ACTIVE->NOTINSERVICE allows column-first SETs");
+                }
+            }
+        }
+
+        {
+            oid rd_rs[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, COLUMN_PINGCTLROWSTATUS,
+                            3, 'o', 'w', 'n', 3, 'r', 'd', '1' };
+            oid rd_ta[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, COLUMN_PINGCTLTARGETADDRESS,
+                            3, 'o', 'w', 'n', 3, 'r', 'd', '1' };
+            oid rd_tt[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, COLUMN_PINGCTLTARGETADDRESSTYPE,
+                            3, 'o', 'w', 'n', 3, 'r', 'd', '1' };
+            long v_cw2 = RS_CREATEANDWAIT, v_nis2 = RS_NOTINSERVICE;
+            long v_tt0 = 0, v_tt1 = 1;
+            struct pingCtlTable_data *rd = NULL;
+            struct header_complex_index *hc2;
+            int rc_cw, rc_nis_nr, rc_addr_t0, rc_tt1, rc_clr, rc_tt_clr;
+
+            rc_cw = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_cw2,
+                                           ASN_INTEGER, sizeof(v_cw2), NULL,
+                                           rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                                ASN_OCTET_STR, 9, NULL,
+                                                rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_tt0,
+                                                    ASN_INTEGER, sizeof(v_tt0),
+                                                    NULL, rd_tt,
+                                                    OID_LENGTH(rd_tt));
+            rc_cw |= write_pingCtlRowStatus(RESERVE2, (u_char *)&v_cw2,
+                                            ASN_INTEGER, sizeof(v_cw2), NULL,
+                                            rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                                ASN_OCTET_STR, 9, NULL,
+                                                rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_pingCtlTargetAddressType(RESERVE2, (u_char *)&v_tt0,
+                                                    ASN_INTEGER, sizeof(v_tt0),
+                                                    NULL, rd_tt,
+                                                    OID_LENGTH(rd_tt));
+            rc_cw |= write_pingCtlRowStatus(ACTION, (u_char *)&v_cw2,
+                                            ASN_INTEGER, sizeof(v_cw2), NULL,
+                                            rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                                ASN_OCTET_STR, 9, NULL,
+                                                rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_pingCtlTargetAddressType(ACTION, (u_char *)&v_tt0,
+                                                    ASN_INTEGER, sizeof(v_tt0),
+                                                    NULL, rd_tt,
+                                                    OID_LENGTH(rd_tt));
+            rc_cw |= write_pingCtlRowStatus(COMMIT, (u_char *)&v_cw2,
+                                            ASN_INTEGER, sizeof(v_cw2), NULL,
+                                            rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                                ASN_OCTET_STR, 9, NULL,
+                                                rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_pingCtlTargetAddressType(COMMIT, (u_char *)&v_tt0,
+                                                    ASN_INTEGER, sizeof(v_tt0),
+                                                    NULL, rd_tt,
+                                                    OID_LENGTH(rd_tt));
+            for (hc2 = pingCtlTableStorage; hc2; hc2 = hc2->next) {
+                struct pingCtlTable_data *p =
+                    (struct pingCtlTable_data *)hc2->data;
+                if (p && p->pingCtlTestName &&
+                    strcmp(p->pingCtlTestName, "rd1") == 0) {
+                    rd = p;
+                    break;
+                }
+            }
+            OK(rc_cw == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTREADY,
+               "createAndWait with TargetAddressType=0 stays RS_NOTREADY");
+
+            rc_nis_nr = write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis2,
+                                               ASN_INTEGER, sizeof(v_nis2),
+                                               NULL, rd_rs, OID_LENGTH(rd_rs));
+            if (rc_nis_nr == SNMP_ERR_NOERROR)
+                rc_nis_nr = write_pingCtlRowStatus(RESERVE2, (u_char *)&v_nis2,
+                                                   ASN_INTEGER, sizeof(v_nis2),
+                                                   NULL, rd_rs,
+                                                   OID_LENGTH(rd_rs));
+            if (rc_nis_nr == SNMP_ERR_NOERROR)
+                rc_nis_nr = write_pingCtlRowStatus(ACTION, (u_char *)&v_nis2,
+                                                   ASN_INTEGER, sizeof(v_nis2),
+                                                   NULL, rd_rs,
+                                                   OID_LENGTH(rd_rs));
+            if (rc_nis_nr != SNMP_ERR_NOERROR)
+                write_pingCtlRowStatus(UNDO, (u_char *)&v_nis2, ASN_INTEGER,
+                                       sizeof(v_nis2), NULL, rd_rs,
+                                       OID_LENGTH(rd_rs));
+            OK(rc_nis_nr == SNMP_ERR_INCONSISTENTVALUE && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTREADY,
+               "setting RS_NOTINSERVICE on RS_NOTREADY fails with INCONSISTENTVALUE");
+
+            rc_addr_t0 = write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.2",
+                                                    ASN_OCTET_STR, 9, NULL,
+                                                    rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.2",
+                                                     ASN_OCTET_STR, 9, NULL,
+                                                     rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.2",
+                                                     ASN_OCTET_STR, 9, NULL,
+                                                     rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.2",
+                                                     ASN_OCTET_STR, 9, NULL,
+                                                     rd_ta, OID_LENGTH(rd_ta));
+            OK(rc_addr_t0 == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTREADY,
+               "setting TargetAddress with TargetAddressType=0 stays RS_NOTREADY");
+
+            rc_tt1 = write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_tt1,
+                                                    ASN_INTEGER, sizeof(v_tt1),
+                                                    NULL, rd_tt,
+                                                    OID_LENGTH(rd_tt));
+            rc_tt1 |= write_pingCtlTargetAddressType(RESERVE2, (u_char *)&v_tt1,
+                                                     ASN_INTEGER, sizeof(v_tt1),
+                                                     NULL, rd_tt,
+                                                     OID_LENGTH(rd_tt));
+            rc_tt1 |= write_pingCtlTargetAddressType(ACTION, (u_char *)&v_tt1,
+                                                     ASN_INTEGER, sizeof(v_tt1),
+                                                     NULL, rd_tt,
+                                                     OID_LENGTH(rd_tt));
+            rc_tt1 |= write_pingCtlTargetAddressType(COMMIT, (u_char *)&v_tt1,
+                                                     ASN_INTEGER, sizeof(v_tt1),
+                                                     NULL, rd_tt,
+                                                     OID_LENGTH(rd_tt));
+            OK(rc_tt1 == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTINSERVICE,
+               "setting TargetAddressType!=0 promotes RS_NOTREADY to RS_NOTINSERVICE");
+
+            rc_clr = write_pingCtlTargetAddress(RESERVE1, (u_char *)"",
+                                                ASN_OCTET_STR, 0, NULL,
+                                                rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"",
+                                                 ASN_OCTET_STR, 0, NULL,
+                                                 rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_pingCtlTargetAddress(ACTION, (u_char *)"",
+                                                 ASN_OCTET_STR, 0, NULL,
+                                                 rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_pingCtlTargetAddress(COMMIT, (u_char *)"",
+                                                 ASN_OCTET_STR, 0, NULL,
+                                                 rd_ta, OID_LENGTH(rd_ta));
+            OK(rc_clr == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTREADY,
+               "clearing TargetAddress demotes RS_NOTINSERVICE to RS_NOTREADY");
+
+            rc_tt_clr = write_pingCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                                   ASN_OCTET_STR, 9, NULL,
+                                                   rd_ta, OID_LENGTH(rd_ta));
+            rc_tt_clr |= write_pingCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                                    ASN_OCTET_STR, 9, NULL,
+                                                    rd_ta, OID_LENGTH(rd_ta));
+            rc_tt_clr |= write_pingCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                                    ASN_OCTET_STR, 9, NULL,
+                                                    rd_ta, OID_LENGTH(rd_ta));
+            rc_tt_clr |= write_pingCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                                    ASN_OCTET_STR, 9, NULL,
+                                                    rd_ta, OID_LENGTH(rd_ta));
+            rc_tt_clr |= write_pingCtlTargetAddressType(RESERVE1, (u_char *)&v_tt0,
+                                                        ASN_INTEGER, sizeof(v_tt0),
+                                                        NULL, rd_tt,
+                                                        OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_pingCtlTargetAddressType(RESERVE2, (u_char *)&v_tt0,
+                                                        ASN_INTEGER, sizeof(v_tt0),
+                                                        NULL, rd_tt,
+                                                        OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_pingCtlTargetAddressType(ACTION, (u_char *)&v_tt0,
+                                                        ASN_INTEGER, sizeof(v_tt0),
+                                                        NULL, rd_tt,
+                                                        OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_pingCtlTargetAddressType(COMMIT, (u_char *)&v_tt0,
+                                                        ASN_INTEGER, sizeof(v_tt0),
+                                                        NULL, rd_tt,
+                                                        OID_LENGTH(rd_tt));
+            OK(rc_tt_clr == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->pingCtlRowStatus == RS_NOTREADY,
+               "setting TargetAddressType=0 demotes RS_NOTINSERVICE to RS_NOTREADY");
         }
 
         shutdown_pingProbeHistoryTable();

@@ -155,7 +155,7 @@ struct pingCtlTable_data {
 
     struct pingResultsTable_data *pingResults;
     struct pingProbeHistoryTable_data *pingProbeHis;
-
+    int             in_progress;
 };
 
 struct pingResultsTable_data {

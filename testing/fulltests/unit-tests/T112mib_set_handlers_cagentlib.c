@@ -1504,22 +1504,38 @@ init_snmp("snmpd");
 
             /* RS_ACTIVE AdminStatus=1 (VB0) + RS_DESTROY (VB1) COMMIT */
             {
+                oid p_ta1[] = {
+                    1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4, 2, 'o', '1', 2, 'm', '1'
+                };
                 oid p_as1[] = {
                     1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 8, 2, 'o', '1', 2, 'm', '1'
                 };
+                size_t pta1_len = OID_LENGTH(p_ta1);
                 size_t pas1_len = OID_LENGTH(p_as1);
                 long val_go = RS_CREATEANDGO;
                 long val_en = 1;
 
-                rc = write_pingCtlRowStatus(
+                rc = write_pingCtlTargetAddress(
+                    RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    p_ta1, pta1_len);
+                rc |= write_pingCtlRowStatus(
                     RESERVE1, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, p_rs1, prs1_len);
+                rc |= write_pingCtlTargetAddress(
+                    RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    p_ta1, pta1_len);
                 rc |= write_pingCtlRowStatus(
                     RESERVE2, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, p_rs1, prs1_len);
+                rc |= write_pingCtlTargetAddress(
+                    ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    p_ta1, pta1_len);
                 rc |= write_pingCtlRowStatus(
                     ACTION, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, p_rs1, prs1_len);
+                rc |= write_pingCtlTargetAddress(
+                    COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    p_ta1, pta1_len);
                 rc |= write_pingCtlRowStatus(
                     COMMIT, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, p_rs1, prs1_len);
