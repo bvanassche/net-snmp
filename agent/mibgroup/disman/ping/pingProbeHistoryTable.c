@@ -20,6 +20,7 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <net-snmp/agent/mib_module_config.h>
 
 netsnmp_feature_require(snmpd_unregister_config_handler);
 #include <errno.h>
@@ -34,6 +35,7 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
 #endif
+
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
 #include "pingProbeHistoryTable.h"
@@ -87,7 +89,28 @@ pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff)
         nhciptr = hciptr->next;
         StorageDel = header_complex_extract_entry(&pingProbeHistoryTableStorage,
                                                   hciptr);
-        free_pingProbeHistoryTable_data(StorageDel);
+        if (StorageDel != NULL) {
+#ifdef USING_DISMAN_PING_PINGCTLTABLE_MODULE
+            struct header_complex_index *ctl_hci;
+
+            for (ctl_hci = pingCtlTableStorage; ctl_hci;
+                 ctl_hci = ctl_hci->next) {
+                struct pingCtlTable_data *ctl =
+                    (struct pingCtlTable_data *) ctl_hci->data;
+                struct pingProbeHistoryTable_data **pp;
+
+                if (!ctl)
+                    continue;
+                for (pp = &ctl->pingProbeHis; *pp != NULL; ) {
+                    if (*pp == StorageDel)
+                        *pp = StorageDel->next;
+                    else
+                        pp = &(*pp)->next;
+                }
+            }
+#endif
+            free_pingProbeHistoryTable_data(StorageDel);
+        }
         DEBUGMSGTL(("pingProbeHistoryTable", "cleaner  "));
     }
 }

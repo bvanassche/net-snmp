@@ -2515,6 +2515,36 @@ test_main(void)
 
 #endif /* NETSNMP_ENABLE_IPV6 */
 
+    /* Child-first cleaner shutdown clears parent pingCtl links safely */
+    {
+        struct pingCtlTable_data *ctl;
+        struct pingProbeHistoryTable_data *h1, *h2;
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        ctl = _t140_make_ctl("o140", "cln_child");
+        h1 = _t140_make_hist("o140", "cln_child", 1, (time_t)100);
+        h2 = _t140_make_hist("o140", "cln_child", 2, (time_t)200);
+        if (ctl) {
+            free(ctl->pingCtlTargetAddress);
+            ctl->pingCtlTargetAddress = strdup("127.0.0.1");
+            ctl->pingCtlTargetAddressLen =
+                ctl->pingCtlTargetAddress ? 9 : 0;
+            init_resultsTable(ctl);
+        }
+        if (ctl && h1 && h2) {
+            h1->next = h2;
+            h2->next = NULL;
+            ctl->pingProbeHis = h1;
+        }
+        shutdown_pingResultsTable();
+        shutdown_pingProbeHistoryTable();
+        OK(ctl != NULL && ctl->pingResults == NULL && ctl->pingProbeHis == NULL,
+           "child table cleaners clear parent pingCtlTable pointers cleanly");
+        shutdown_pingCtlTable();
+    }
 
     snmp_shutdown("T140ping");
     shutdown_agent();
