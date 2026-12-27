@@ -3861,7 +3861,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
         goto out;
     }
 #endif
-#ifdef IP_HDRINCL
+#if defined(IP_HDRINCL) && !defined(__hpux)
     if (setsockopt(sndsock, IPPROTO_IP, IP_HDRINCL, (char *) &on,
                    sizeof(on)) < 0) {
         DEBUGMSGTL(("traceRouteCtlTable", "IP_HDRINCL: %s\n",
@@ -3952,7 +3952,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     free_ifaddrlist();
 
     outip->ip_src = from->sin_addr;
-#ifndef IP_HDRINCL
+#if !defined(IP_HDRINCL) || defined(__hpux)
     if (bind(sndsock, (struct sockaddr *) from, sizeof(*from)) < 0) {
         DEBUGMSGTL(("traceRouteCtlTable", "bind: %s\n", strerror(errno)));
         goto out;
@@ -4813,7 +4813,7 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
     if (outudp->uh_sum == 0)
         outudp->uh_sum = 0xffff;
 
-#if !defined(IP_HDRINCL) && defined(IP_TTL)
+#if (!defined(IP_HDRINCL) || defined(__hpux)) && defined(IP_TTL)
     if (setsockopt(sndsock, IPPROTO_IP, IP_TTL,
                    (char *) &ttl, sizeof(ttl)) < 0) {
         snmp_log_perror("traceroute: setsockopt IP_TTL");
