@@ -2067,11 +2067,37 @@ test_main(void)
             OK(send_v4(32, pid, 1, -1, sendbuf, (struct sockaddr *)&dst4,
                        sizeof(dst4), fill, sizeof(fill)) < 0 &&
                (usock < 0 ||
-                send_v4(32, pid, 1, usock, sendbuf, (struct sockaddr *)&dst4,
-                        sizeof(dst4), fill, sizeof(fill)) == 0),
-               "send_v4 reports sendto failures and builds valid ICMP payload");
-            if (usock >= 0)
+                (send_v4(32, pid, 1, usock, sendbuf, (struct sockaddr *)&dst4,
+                         sizeof(dst4), fill, sizeof(fill)) == 0 &&
+                 send_v4(31, pid, 2, usock, sendbuf + 1,
+                         (struct sockaddr *)&dst4, sizeof(dst4), fill,
+                         sizeof(fill)) == 0)),
+               "send_v4 reports sendto failures and builds valid ICMP payload cleanly");
+            if (usock >= 0) {
+                char u_raw[128];
+                struct ip ip_h;
+                struct icmp icmp_h;
+                struct timeval tv_s, tv_r;
+
+                memset(&ip_h, 0, sizeof(ip_h));
+                ip_h.ip_hl = 5;
+                memset(&icmp_h, 0, sizeof(icmp_h));
+                icmp_h.icmp_type = ICMP_ECHOREPLY;
+                icmp_h.icmp_id = (u_short) pid;
+                icmp_h.icmp_seq = 2;
+                tv_s.tv_sec = 1000;
+                tv_s.tv_usec = 0;
+                tv_r.tv_sec = 1000;
+                tv_r.tv_usec = 5000;
+                memcpy(u_raw + 1, &ip_h, sizeof(ip_h));
+                memcpy(u_raw + 1 + 20, &icmp_h, 8);
+                memcpy(u_raw + 1 + 20 + 8, &tv_s, sizeof(tv_s));
+                OK(proc_v4(u_raw + 1, (ssize_t)(20 + 8 + sizeof(tv_s)), &tv_r,
+                           (time_t) 1006, ctl, NULL, 56, &minr, &maxr, &sumr,
+                           &avgr, 2, 1, 0, 0, pid) == SNMP_ERR_NOERROR,
+                   "proc_v4 handles unaligned packet buffer safely");
                 t140_closesocket(usock);
+            }
         }
         shutdown_pingProbeHistoryTable();
         shutdown_pingResultsTable();

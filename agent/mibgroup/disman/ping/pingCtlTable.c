@@ -1575,12 +1575,12 @@ Sock_ntop_host(const struct sockaddr *sa, socklen_t salen)
 
 
 
-unsigned short
-in_cksum(unsigned short *addr, int len)
+static unsigned short
+_ping_in_cksum(const void *addr, int len)
 {
     int             nleft = len;
     int             sum = 0;
-    unsigned short *w = addr;
+    const unsigned char *w = (const unsigned char *) addr;
     unsigned short  answer = 0;
 
     /*
@@ -1589,25 +1589,35 @@ in_cksum(unsigned short *addr, int len)
      * carry bits from the top 16 bits into the lower 16 bits.
      */
     while (nleft > 1) {
-        sum += *w++;
+        unsigned short  word;
+
+        memcpy(&word, w, sizeof(word));
+        sum += word;
+        w += sizeof(word);
         nleft -= 2;
     }
 
     /*
-     * 4mop up an odd byte, if necessary 
+     * mop up an odd byte, if necessary
      */
     if (nleft == 1) {
-        *(unsigned char *) (&answer) = *(unsigned char *) w;
+        *(unsigned char *) (&answer) = *w;
         sum += answer;
     }
 
     /*
-     * 4add back carry outs from top 16 bits to low 16 bits 
+     * add back carry outs from top 16 bits to low 16 bits
      */
     sum = (sum >> 16) + (sum & 0xffff); /* add hi 16 to low 16 */
     sum += (sum >> 16);         /* add carry */
     answer = (u_short)~sum;     /* truncate to 16 bits */
     return (answer);
+}
+
+unsigned short
+in_cksum(unsigned short *addr, int len)
+{
+    return _ping_in_cksum(addr, len);
 }
 
 
@@ -1965,8 +1975,8 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
 {
     int             hlen1 = 0, icmplen = 0;
     unsigned long   rtt = 0;
-    struct ip      *ip = NULL;
-    struct icmp    *icmp = NULL;
+    struct ip       ip_hdr;
+    struct icmp     icmp_hdr;
     struct timeval  tvsend_val;
     struct pingResultsTable_data *StorageNew = NULL;
     unsigned char   trap_bits = 0;
@@ -1995,8 +2005,8 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
                         (long) len));
             return SNMP_ERR_BADVALUE;
         }
-        ip = (struct ip *) ptr;
-        hlen1 = ip->ip_hl << 2;
+        memcpy(&ip_hdr, ptr, sizeof(ip_hdr));
+        hlen1 = ip_hdr.ip_hl << 2;
         if (hlen1 < (int) sizeof(struct ip) || (ssize_t) hlen1 > len) {
             DEBUGMSGTL(("pingCtlTable", "invalid IP header len (%d)\n", hlen1));
             return SNMP_ERR_BADVALUE;
@@ -2008,22 +2018,23 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
             return SNMP_ERR_BADVALUE;
         }
 
-        icmp = (struct icmp *) (ptr + hlen1);
+        memset(&icmp_hdr, 0, sizeof(icmp_hdr));
+        memcpy(&icmp_hdr, ptr + hlen1, 8);
 
         DEBUGMSGTL(("pingCtlTable", "ICMP type = %d (%sa reply)\n",
-                    icmp->icmp_type,
-                    icmp->icmp_type == ICMP_ECHOREPLY ? "" : "not a "));
+                    icmp_hdr.icmp_type,
+                    icmp_hdr.icmp_type == ICMP_ECHOREPLY ? "" : "not a "));
 
-        if (icmp->icmp_type != ICMP_ECHOREPLY)
+        if (icmp_hdr.icmp_type != ICMP_ECHOREPLY)
             return SNMP_ERR_NOERROR;
 
-        if ((icmp->icmp_id & 0xffff) != (pid & 0xffff)) {
+        if ((icmp_hdr.icmp_id & 0xffff) != (pid & 0xffff)) {
             DEBUGMSGTL(("pingCtlTable", "not a response to our ECHO_REQUEST\n"));
             return SNMP_ERR_NOERROR;
         }
-        if (check_seq && icmp->icmp_seq != (u_short) current_probe) {
+        if (check_seq && icmp_hdr.icmp_seq != (u_short) current_probe) {
             DEBUGMSGTL(("pingCtlTable", "sequence mismatch (%u != %lu)\n",
-                        (unsigned) icmp->icmp_seq, current_probe));
+                        (unsigned) icmp_hdr.icmp_seq, current_probe));
             return SNMP_ERR_NOERROR;
         }
         if (icmplen < (int) (8 + sizeof(struct timeval))) {
@@ -2032,7 +2043,7 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
             return SNMP_ERR_BADVALUE;
         }
 
-        memcpy(&tvsend_val, icmp->icmp_data, sizeof(tvsend_val));
+        memcpy(&tvsend_val, ptr + hlen1 + 8, sizeof(tvsend_val));
         if ((long long) tvsend_val.tv_sec < 0 ||
             (long long) tvsend_val.tv_usec < 0 ||
             (long long) tvsend_val.tv_usec >= 1000000LL ||
@@ -2379,7 +2390,7 @@ send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
         const u_char *fill, size_t fill_len)
 {
     int             len;
-    struct icmp    *icmp = NULL;
+    struct icmp     icmp_hdr;
     struct timeval  now_tv;
     size_t          off;
     ssize_t         sent;
@@ -2394,13 +2405,15 @@ send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
     if (datalen > 65507)
         datalen = 65507;
 
-    icmp = (struct icmp *) sendbuf;
-    icmp->icmp_type = ICMP_ECHO;
-    icmp->icmp_code = 0;
-    icmp->icmp_id = (u_short) pid;
-    icmp->icmp_seq = (u_short) nsent;
+    memset(&icmp_hdr, 0, sizeof(icmp_hdr));
+    icmp_hdr.icmp_type = ICMP_ECHO;
+    icmp_hdr.icmp_code = 0;
+    icmp_hdr.icmp_id = (u_short) pid;
+    icmp_hdr.icmp_seq = (u_short) nsent;
+    icmp_hdr.icmp_cksum = 0;
+    memcpy(sendbuf, &icmp_hdr, 8);
     netsnmp_get_monotonic_clock(&now_tv);
-    memcpy(icmp->icmp_data, &now_tv, sizeof(now_tv));
+    memcpy(sendbuf + 8, &now_tv, sizeof(now_tv));
 
     if (fill && fill_len > 0 && (size_t) datalen > sizeof(now_tv)) {
         for (off = sizeof(now_tv); off < (size_t) datalen; off++)
@@ -2408,8 +2421,8 @@ send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
     }
 
     len = 8 + datalen;          /* checksum ICMP header and data */
-    icmp->icmp_cksum = 0;
-    icmp->icmp_cksum = in_cksum((u_short *) icmp, len);
+    icmp_hdr.icmp_cksum = _ping_in_cksum(sendbuf, len);
+    memcpy(sendbuf, &icmp_hdr, 8);
 
     sent = sendto(sockfd, sendbuf, len, 0, sasend, salen);
     if (sent < 0 || sent != len) {
