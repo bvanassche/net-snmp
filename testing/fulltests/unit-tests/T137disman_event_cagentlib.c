@@ -622,6 +622,17 @@ test_main(void)
         clear_mteTTable(0, 0, NULL, NULL);
     }
 #endif /* !NETSNMP_FEATURE_REMOVE_CALLBACK_COUNT */
+    {
+        char line_ex_ns[] = "-S ex_nostart .1.3.6.1.2.1.1.3.0";
+        struct mteTrigger *entry;
+
+        parse_mteMonitor("monitor", line_ex_ns);
+        row = netsnmp_tdata_row_first(trigger_table_data);
+        entry = row ? (struct mteTrigger *)row->data : NULL;
+        OK(entry != NULL && entry->mteTExStartup == 0,
+           "parse_mteMonitor clears mteTExStartup for existence monitor with -S");
+        clear_mteTTable(0, 0, NULL, NULL);
+    }
     /*
      * 2. parse_mteMonitor malformed expressions, -d OID bounds, and error cleanup.
      */

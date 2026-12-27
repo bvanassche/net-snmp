@@ -751,7 +751,9 @@ parse_mteMonitor(const char *token, const char *line)
     switch (test) {
     case MTE_TRIGGER_EXISTENCE:
         entry->mteTExTest = op;
-        if (op != MTE_EXIST_CHANGED && startup)
+        if (!startup)
+            entry->mteTExStartup = 0;
+        else if (op != MTE_EXIST_CHANGED)
             entry->mteTExStartup = op;
         if ( idx > 0 ) {
             /*
