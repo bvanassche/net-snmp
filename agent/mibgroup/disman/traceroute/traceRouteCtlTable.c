@@ -128,6 +128,10 @@ static void
 free_ifaddrlist(void);
 static void
 free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel);
+static int
+_traceroute_packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
+                      int seq, u_short ident, int pmtu,
+                      u_short port, const struct sockaddr_in *to);
 static struct traceRouteResultsTable_data *
 _traceRoute_get_results(struct traceRouteCtlTable_data *item);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -4059,7 +4063,8 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                        != 0) {
                     netsnmp_get_monotonic_clock(&t2);
                     timep = time(NULL);
-                    i = packet_ok(packet, cc, from, seq, ident, pmtu, port);
+                    i = _traceroute_packet_ok(packet, cc, from, seq, ident,
+                                              pmtu, port, to);
                     if (i == 0)
                         continue;
 
@@ -4093,7 +4098,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                     sumOfSquare =
                         _traceroute_add_sum_of_squares(sumOfSquare, Rtt);
 
-                    if (i == -2 || i - 1 == ICMP_UNREACH_PORT ||
+                    if (i - 1 == ICMP_UNREACH_PORT ||
                         i - 1 == ICMP_UNREACH_PROTOCOL) {
                         ++got_there;
                     } else if (i != -1) {
@@ -4937,10 +4942,10 @@ deltaT(struct timeval *t1p, struct timeval *t2p)
     return (unsigned long) dt;
 }
 
-int
-packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
-          int seq, u_short ident, int pmtu NETSNMP_ATTRIBUTE_UNUSED,
-          u_short port)
+static int
+_traceroute_packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
+                      int seq, u_short ident, int pmtu NETSNMP_ATTRIBUTE_UNUSED,
+                      u_short port, const struct sockaddr_in *to)
 {
     const u_char   *icp_buf = NULL;
     u_char          type, code;
@@ -4966,7 +4971,7 @@ packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
     type = icp_buf[offsetof(struct icmp, icmp_type)];
     code = icp_buf[offsetof(struct icmp, icmp_code)];
     if ((type == ICMP_TIMXCEED && code == ICMP_TIMXCEED_INTRANS) ||
-        type == ICMP_UNREACH || type == ICMP_ECHOREPLY) {
+        type == ICMP_UNREACH) {
         struct ip       hip;
         struct udphdr   up;
         size_t          ip_off = offsetof(struct icmp, icmp_ip);
@@ -4982,12 +4987,21 @@ packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
 
         memcpy(&up, icp_buf + ip_off + hlen, sizeof(up));
         if (hip.ip_p == IPPROTO_UDP &&
+            (!to || hip.ip_dst.s_addr == to->sin_addr.s_addr) &&
             up.uh_sport == htons(ident) &&
             up.uh_dport == htons((u_short) ((unsigned) port + (unsigned) seq)))
             return (type == ICMP_TIMXCEED ? -1 : code + 1);
     }
 
     return (0);
+}
+
+int
+packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
+          int seq, u_short ident, int pmtu NETSNMP_ATTRIBUTE_UNUSED,
+          u_short port)
+{
+    return _traceroute_packet_ok(buf, cc, from, seq, ident, pmtu, port, NULL);
 }
 
 #ifdef NETSNMP_ENABLE_IPV6

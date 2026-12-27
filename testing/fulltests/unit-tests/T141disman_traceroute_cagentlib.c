@@ -2370,6 +2370,11 @@ test_main(void)
         OK(packet_ok(raw, 20 + 8 + 20 + (int)sizeof(*up4), &from4, 2, 0x1234,
                      0, 65535) == -1,
            "packet_ok wraps port + seq modulo 65536 cleanly");
+        ic4->icmp_type = ICMP_ECHOREPLY;
+        ic4->icmp_code = 0;
+        OK(packet_ok(raw, 20 + 8 + 20 + (int)sizeof(*up4), &from4, 2, 0x1234,
+                     0, 65535) == 0,
+           "packet_ok rejects ICMP_ECHOREPLY packets without quoted UDP probe");
 
         {
             unsigned char unaligned_pkt[96];
