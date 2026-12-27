@@ -290,7 +290,7 @@ WriteMethod     write_pingCtlRowStatus;
  */
 int             proc_v4(char *, ssize_t, struct timeval *, time_t,
                         struct pingCtlTable_data *, struct addrinfo *, int,
-                        unsigned long *, unsigned long *, unsigned long *,
+                        unsigned long *, unsigned long *, uint64_t *,
                         unsigned long *, unsigned long, int, int, int,
                         pid_t);
 int             send_v4(int, pid_t, int, int, char *,

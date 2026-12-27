@@ -75,7 +75,7 @@ NETSNMP_STATIC_INLINE int in_flight(uint16_t *, long *, long *, long *);
 NETSNMP_STATIC_INLINE void acknowledge(uint16_t, uint16_t *, long *, int *);
 NETSNMP_STATIC_INLINE void advance_ntransmitted(uint16_t *, long *);
 NETSNMP_STATIC_INLINE void update_interval(int, int, int *, int *);
-static long     llsqrt(long long);
+static long long llsqrt(long long);
 NETSNMP_STATIC_INLINE int ipv6_addr_any(const struct in6_addr *);
 static char    *pr_addr(struct in6_addr *, int);
 static char    *pr_addr_n(struct in6_addr *);
@@ -1968,7 +1968,7 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
                        time_t timep, struct pingCtlTable_data *item,
                        struct addrinfo *ai, int datalen,
                        unsigned long *minrtt, unsigned long *maxrtt,
-                       unsigned long *sumrtt, unsigned long *averagertt,
+                       uint64_t *sumrtt, unsigned long *averagertt,
                        unsigned long current_probe, int success_probe,
                        int fail_probe, int flag,
                        pid_t pid, int check_seq, int *matched)
@@ -2082,26 +2082,32 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
             *averagertt = rtt;
             *minrtt = rtt;
             *maxrtt = rtt;
-            *sumrtt = rtt;
+            *sumrtt = (uint64_t) rtt;
         } else {
             if (rtt < *minrtt)
                 *minrtt = rtt;
             if (rtt > *maxrtt)
                 *maxrtt = rtt;
-            *sumrtt = (*sumrtt) + rtt;
-            *averagertt =
-                round_double((double) (*sumrtt) /
-                             (double) (StorageNew->pingResultsProbeResponses +
-                                       1));
+            if (*sumrtt <= UINT64_MAX - (uint64_t) rtt)
+                *sumrtt += (uint64_t) rtt;
+            else
+                *sumrtt = UINT64_MAX;
+            if (StorageNew->pingResultsProbeResponses < ULONG_MAX)
+                *averagertt =
+                    round_double((double) (*sumrtt) /
+                                 (double) (StorageNew->pingResultsProbeResponses +
+                                           1));
         }
 
         StorageNew->pingResultsMinRtt = *minrtt;
         StorageNew->pingResultsMaxRtt = *maxrtt;
         StorageNew->pingResultsAverageRtt = *averagertt;
-        StorageNew->pingResultsProbeResponses =
-            StorageNew->pingResultsProbeResponses + 1;
-        StorageNew->pingResultsSendProbes =
-            StorageNew->pingResultsSendProbes + 1;
+        if (StorageNew->pingResultsProbeResponses < ULONG_MAX)
+            StorageNew->pingResultsProbeResponses =
+                StorageNew->pingResultsProbeResponses + 1;
+        if (StorageNew->pingResultsSendProbes < ULONG_MAX)
+            StorageNew->pingResultsSendProbes =
+                StorageNew->pingResultsSendProbes + 1;
         StorageNew->pingResultsRttSumOfSquares =
             _ping_add_sum_of_squares(StorageNew->pingResultsRttSumOfSquares,
                                      rtt);
@@ -2133,8 +2139,9 @@ _ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
         if (!StorageNew)
             return SNMP_ERR_NOSUCHNAME;
 
-        StorageNew->pingResultsSendProbes =
-            StorageNew->pingResultsSendProbes + 1;
+        if (StorageNew->pingResultsSendProbes < ULONG_MAX)
+            StorageNew->pingResultsSendProbes =
+                StorageNew->pingResultsSendProbes + 1;
 
         _ping_record_history_row(item, item->pingCtlTimeOut * 1000, 4, 1,
                                  timep);
@@ -2197,7 +2204,7 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
     unsigned long   current_probe_temp;
     int             success_probe = 0;
     int             fail_probe = 0;
-    unsigned long   sumrtt = 0;
+    uint64_t        sumrtt = 0;
     struct timeval  tv;
     const struct in_addr *target_in = NULL;
     int             check_src = 0;
@@ -2372,7 +2379,7 @@ int
 proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
         struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
         unsigned long *minrtt, unsigned long *maxrtt,
-        unsigned long *sumrtt, unsigned long *averagertt,
+        uint64_t *sumrtt, unsigned long *averagertt,
         unsigned long current_probe, int success_probe, int fail_probe,
         int flag, pid_t pid)
 {
@@ -5058,6 +5065,19 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
            &nerrors, &tmin, &tmax, &tsum, &tsum2, &pipesize, &cur_time);
 }
 
+static unsigned long
+_ping_us_to_ms(long long us)
+{
+    unsigned long long ms;
+
+    if (us <= 0)
+        return 0;
+    ms = ((unsigned long long) us + 500ULL) / 1000ULL;
+    if (ms > ULONG_MAX)
+        return ULONG_MAX;
+    return (unsigned long) ms;
+}
+
 int
 gather_statistics(int *series, struct pingCtlTable_data *item, uint8_t * ptr,
                   int cc, uint16_t seq, int hops, int csfailed,
@@ -5075,7 +5095,7 @@ gather_statistics(int *series, struct pingCtlTable_data *item, uint8_t * ptr,
 
     struct pingResultsTable_data *StorageNew = NULL;
     unsigned long   rtt_ms;
-    long            min_us, max_us, avg_us;
+    long long       min_us, max_us, avg_us;
 
     if (!item || !tv)
         return 1;
@@ -5120,9 +5140,9 @@ gather_statistics(int *series, struct pingCtlTable_data *item, uint8_t * ptr,
                 trip_ll = (long long) tv->tv_sec * 1000000LL +
                           (long long) tv->tv_usec;
             triptime = (trip_ll > LONG_MAX) ? LONG_MAX : (long) trip_ll;
-            if (triptime <= LLONG_MAX - *tsum)
+            if (triptime >= 0 && (long long) triptime <= LLONG_MAX - *tsum)
                 *tsum += triptime;
-            else
+            else if (triptime >= 0)
                 *tsum = LLONG_MAX;
             if ((unsigned long long) triptime <= 3037000499ULL) {
                 long long sq = (long long) triptime * (long long) triptime;
@@ -5220,19 +5240,29 @@ update_results:
     if (!StorageNew)
         return SNMP_ERR_NOSUCHNAME;
 
-    rtt_ms = (triptime >= 0) ? (unsigned long) ((triptime + 500) / 1000) : 0;
+    rtt_ms = _ping_us_to_ms(triptime);
     min_us = (*tmin == LONG_MAX || *tmin < 0) ? 0 : *tmin;
     max_us = (*tmax < 0) ? 0 : *tmax;
-    avg_us = (long) ((*tsum >= 0) ?
-                     ((*tsum) / (StorageNew->pingResultsProbeResponses + 1)) : 0);
+    if (*tsum >= 0) {
+        unsigned long long denom =
+            (StorageNew->pingResultsProbeResponses < ULONG_MAX) ?
+            (unsigned long long) StorageNew->pingResultsProbeResponses + 1ULL :
+            (unsigned long long) ULONG_MAX;
 
-    StorageNew->pingResultsMinRtt = (unsigned long) ((min_us + 500) / 1000);
-    StorageNew->pingResultsMaxRtt = (unsigned long) ((max_us + 500) / 1000);
-    StorageNew->pingResultsAverageRtt = (unsigned long) ((avg_us + 500) / 1000);
-    StorageNew->pingResultsProbeResponses =
-        StorageNew->pingResultsProbeResponses + 1;
-    StorageNew->pingResultsSendProbes =
-        StorageNew->pingResultsSendProbes + 1;
+        avg_us = (long long) ((unsigned long long) (*tsum) / denom);
+    } else {
+        avg_us = 0;
+    }
+
+    StorageNew->pingResultsMinRtt = _ping_us_to_ms(min_us);
+    StorageNew->pingResultsMaxRtt = _ping_us_to_ms(max_us);
+    StorageNew->pingResultsAverageRtt = _ping_us_to_ms(avg_us);
+    if (StorageNew->pingResultsProbeResponses < ULONG_MAX)
+        StorageNew->pingResultsProbeResponses =
+            StorageNew->pingResultsProbeResponses + 1;
+    if (StorageNew->pingResultsSendProbes < ULONG_MAX)
+        StorageNew->pingResultsSendProbes =
+            StorageNew->pingResultsSendProbes + 1;
     StorageNew->pingResultsRttSumOfSquares =
         _ping_add_sum_of_squares(StorageNew->pingResultsRttSumOfSquares,
                                  rtt_ms);
@@ -5256,20 +5286,22 @@ update_results:
     return 0;
 }
 
-static long
+static long long
 llsqrt(long long a)
 {
-    long long       prev = LLONG_MAX;
-    long long       x = a;
+    unsigned long long prev = ULLONG_MAX;
+    unsigned long long ua, x;
 
-    if (x > 0) {
-        while (x < prev) {
-            prev = x;
-            x = (x + (a / x)) / 2;
-        }
+    if (a <= 0)
+        return 0;
+    ua = (unsigned long long) a;
+    x = ua;
+    while (x < prev) {
+        prev = x;
+        x = (x + (ua / x)) / 2;
     }
 
-    return (long) x;
+    return (long long) x;
 }
 
 /*
@@ -5297,37 +5329,58 @@ finish(int options, char *hostname, int interval, int timing, int *rtt,
     if (*nerrors)
         DEBUGMSGTL(("pingCtlTable", ", +%ld errors", *nerrors));
     if (*ntransmitted) {
-        DEBUGMSGTL(("pingCtlTable", ", %d%% loss",
-                    (int) ((((long long) ((*ntransmitted) -
-                                          (*nreceived))) * 100) /
-                           (*ntransmitted))));
-        DEBUGMSGTL(("pingCtlTable", ", time %lldms",
-                    (long long) tv.tv_sec * 1000LL +
-                    (long long) (tv.tv_usec / 1000)));
+        long long       total_ms =
+            ((long long) tv.tv_sec > (LLONG_MAX - 1000LL) / 1000LL) ?
+            LLONG_MAX :
+            (long long) tv.tv_sec * 1000LL + (long long) (tv.tv_usec / 1000);
+
+        DEBUGMSGTL(("pingCtlTable", ", %lld%% loss",
+                    (((long long) (*ntransmitted) -
+                      (long long) (*nreceived)) * 100LL) /
+                    (long long) (*ntransmitted)));
+        DEBUGMSGTL(("pingCtlTable", ", time %lldms", total_ms));
     }
 
     if ((*nreceived) && timing) {
-        long            tmdev;
+        long long       ntotal =
+            (long long) (*nreceived) + (long long) (*nrepeats);
 
-        (*tsum) /= (*nreceived) + (*nrepeats);
-        (*tsum2) /= (*nreceived) + (*nrepeats);
-        tmdev = llsqrt((*tsum2) - (*tsum) * (*tsum));
+        if (ntotal > 0) {
+            long long       mean = (*tsum) / ntotal;
+            long long       mean_sq = (*tsum2) / ntotal;
+            long long       var = 0, tmdev;
 
-        DEBUGMSGTL(("pingCtlTable", "rtt min/avg/max/mdev = %ld.%03ld/%lu.%03ld"
-                    "/%ld.%03ld/%ld.%03ld ms",
-                    (*tmin) / 1000, (*tmin) % 1000,
-                    (unsigned long) ((*tsum) / 1000), (long) ((*tsum) % 1000),
-                    (*tmax) / 1000, (*tmax) % 1000, tmdev / 1000,
-                    tmdev % 1000));
+            *tsum = mean;
+            *tsum2 = mean_sq;
+            if (mean >= 0 && (unsigned long long) mean <= 3037000499ULL) {
+                long long sq_mean = mean * mean;
+
+                if (mean_sq > sq_mean)
+                    var = mean_sq - sq_mean;
+            }
+            tmdev = llsqrt(var);
+
+            DEBUGMSGTL(("pingCtlTable",
+                        "rtt min/avg/max/mdev = %ld.%03ld/%llu.%03llu"
+                        "/%ld.%03ld/%lld.%03lld ms",
+                        (*tmin) / 1000, (*tmin) % 1000,
+                        (unsigned long long) (mean / 1000),
+                        (unsigned long long) (mean % 1000),
+                        (*tmax) / 1000, (*tmax) % 1000, tmdev / 1000,
+                        tmdev % 1000));
+        }
     }
     if ((*pipesize) > 1)
         DEBUGMSGTL(("pingCtlTable", ", pipe %d", *pipesize));
     if ((*ntransmitted) > 1
         && (!interval || (options & (F_FLOOD | F_ADAPTIVE)))) {
-        int             ipg =
-            (1000000 * (long long) tv.tv_sec +
-             tv.tv_usec) / ((*ntransmitted) - 1);
-        DEBUGMSGTL(("pingCtlTable", ", ipg/ewma %d.%03d/%d.%03d ms",
+        long long       elapsed_us =
+            ((long long) tv.tv_sec > (LLONG_MAX - 1000000LL) / 1000000LL) ?
+            LLONG_MAX :
+            (1000000LL * (long long) tv.tv_sec + (long long) tv.tv_usec);
+        long long       ipg = elapsed_us / ((long long) (*ntransmitted) - 1);
+
+        DEBUGMSGTL(("pingCtlTable", ", ipg/ewma %lld.%03lld/%d.%03d ms",
                     ipg / 1000, ipg % 1000,
                     (*rtt) / 8000, ((*rtt) / 8) % 1000));
     }
@@ -5342,27 +5395,33 @@ status(int timing, int *rtt, long *nreceived, long *nrepeats,
        long long *tsum2)
 {
     int             loss = 0;
-    long            tavg = 0;
 
     status_snapshot = 0;
 
     if (*ntransmitted)
-        loss =
-            (((long long) ((*ntransmitted) -
-                           (*nreceived))) * 100) / (*ntransmitted);
+        loss = (int) ((((long long) (*ntransmitted) -
+                        (long long) (*nreceived)) * 100LL) /
+                      (long long) (*ntransmitted));
 
     DEBUGMSGTL(("pingCtlTable", "\n%ld/%ld packets, %d%% loss", *ntransmitted,
                 *nreceived, loss));
 
     if ((*nreceived) && timing) {
-        tavg = (*tsum) / ((*nreceived) + (*nrepeats));
+        long long       ntotal =
+            (long long) (*nreceived) + (long long) (*nrepeats);
 
-        DEBUGMSGTL(("pingCtlTable", ", min/avg/ewma/max = %ld.%03ld/%lu.%03ld"
-                    "/%d.%03d/%ld.%03ld ms",
-                    (*tmin) / 1000, (*tmin) % 1000,
-                    (unsigned long) (tavg / 1000), tavg % 1000,
-                    (*rtt) / 8000, ((*rtt) / 8) % 1000, (*tmax) / 1000,
-                    (*tmax) % 1000));
+        if (ntotal > 0) {
+            long long       tavg = (*tsum) / ntotal;
+
+            DEBUGMSGTL(("pingCtlTable",
+                        ", min/avg/ewma/max = %ld.%03ld/%llu.%03llu"
+                        "/%d.%03d/%ld.%03ld ms",
+                        (*tmin) / 1000, (*tmin) % 1000,
+                        (unsigned long long) (tavg / 1000),
+                        (unsigned long long) (tavg % 1000),
+                        (*rtt) / 8000, ((*rtt) / 8) % 1000, (*tmax) / 1000,
+                        (*tmax) % 1000));
+        }
     }
     DEBUGMSGTL(("pingCtlTable", "\n"));
 }

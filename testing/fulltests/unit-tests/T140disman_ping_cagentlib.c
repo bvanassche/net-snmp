@@ -472,7 +472,8 @@ test_main(void)
         struct pingCtlTable_data *ctl1, *ctl2;
         struct pingProbeHistoryTable_data *h_other, *h_head, *h_mid, *h_tail;
         struct timeval tv;
-        unsigned long minr = 0, maxr = 0, sumr = 0, avgr = 0;
+        unsigned long minr = 0, maxr = 0, avgr = 0;
+        uint64_t sumr = 0;
         char pkt[64];
 
         init_pingCtlTable();
@@ -1970,7 +1971,8 @@ test_main(void)
         struct ip *ip_hdr;
         struct icmp *icmp_hdr;
         struct timeval tvsend, tvrecv;
-        unsigned long minr = 999, maxr = 0, sumr = 0, avgr = 0;
+        unsigned long minr = 999, maxr = 0, avgr = 0;
+        uint64_t sumr = 0;
         pid_t pid = getpid() & 0xffff;
         int rc_short_ip, rc_short_icmp, rc_ok1, rc_ok2;
 
@@ -2167,6 +2169,38 @@ test_main(void)
                            &avgr, 2, 1, 0, 0, pid) == SNMP_ERR_NOERROR,
                    "proc_v4 handles unaligned packet buffer safely");
                 t140_closesocket(usock);
+
+                /* 64-bit sumrtt accumulates >32-bit RTT totals without wrapping */
+                init_resultsTable(ctl);
+                res = ctl->pingResults;
+                sumr = 0;
+                minr = 0;
+                maxr = 0;
+                avgr = 0;
+                ctl->pingCtlProbeCount = 3;
+                tv_s.tv_sec = 1000;
+                tv_s.tv_usec = 0;
+                tv_r.tv_sec = 1501000;
+                tv_r.tv_usec = 0;
+                memcpy(u_raw + 1 + 20 + 8, &tv_s, sizeof(tv_s));
+                icmp_h.icmp_seq = 1;
+                memcpy(u_raw + 1 + 20, &icmp_h, 8);
+                proc_v4(u_raw + 1, (ssize_t)(20 + 8 + sizeof(tv_s)), &tv_r,
+                        (time_t) 1007, ctl, NULL, 56, &minr, &maxr, &sumr,
+                        &avgr, 1, 1, 0, 0, pid);
+                icmp_h.icmp_seq = 2;
+                memcpy(u_raw + 1 + 20, &icmp_h, 8);
+                proc_v4(u_raw + 1, (ssize_t)(20 + 8 + sizeof(tv_s)), &tv_r,
+                        (time_t) 1008, ctl, NULL, 56, &minr, &maxr, &sumr,
+                        &avgr, 2, 2, 0, 0, pid);
+                icmp_h.icmp_seq = 3;
+                memcpy(u_raw + 1 + 20, &icmp_h, 8);
+                proc_v4(u_raw + 1, (ssize_t)(20 + 8 + sizeof(tv_s)), &tv_r,
+                        (time_t) 1009, ctl, NULL, 56, &minr, &maxr, &sumr,
+                        &avgr, 3, 3, 0, 0, pid);
+                OK(sumr == 4500000000ULL && avgr == 1500000000UL &&
+                   res != NULL && res->pingResultsAverageRtt == 1500000000UL,
+                   "proc_v4 accumulates IPv4 RTT sum in uint64_t without 32-bit wrap");
             }
         }
         shutdown_pingProbeHistoryTable();
@@ -2333,6 +2367,49 @@ test_main(void)
                tmin == 0 &&
                series == 0 && ctl6->probe_failed == 0,
                "gather_statistics clamps invalid crafted peer tvsend and updates tmin/MinRtt");
+
+            {
+                struct pingCtlTable_data *ctl_ov = _t140_make_ctl("o140", "v6ov");
+                struct pingResultsTable_data *res_ov;
+                struct timeval ov_start, ov_cur;
+                long ov_tmin = LONG_MAX, ov_tmax = 0;
+                long ov_nrecv = 1, ov_nrep = 0, ov_ntx = 2, ov_npkt = 2;
+                long ov_ncsum = 0, ov_nerr = 0;
+                long long ov_tsum = 0, ov_tsum2 = 0;
+                int ov_dl = 0, ov_pipe = 0, ov_rtt = 0, ov_radd = 0;
+                int ov_cf = 0, ov_c = 0;
+                uint16_t ov_ack = 0;
+                struct timeval ov_send = { 0, 0 };
+
+                if (ctl_ov)
+                    init_resultsTable(ctl_ov);
+                res_ov = ctl_ov ? ctl_ov->pingResults : NULL;
+                ov_cur.tv_sec =
+                    (time_t) (((unsigned long) LONG_MAX / 1000000UL) + 2UL);
+                ov_cur.tv_usec = 0;
+                memcpy(pktbuf, &ov_send, sizeof(ov_send));
+                gather_statistics(&series, ctl_ov, pktbuf,
+                                  8 + (int)sizeof(ov_send), 6, 64, 0,
+                                  &ov_cur, (time_t)2003, &ov_radd, 1, F_QUIET,
+                                  from_addr, 1, (int)sizeof(ov_send), 1,
+                                  outpack, &ov_rtt, &ov_ack, &ov_nrecv,
+                                  &ov_nrep, &ov_ntx, &ov_ncsum, &ov_tmin,
+                                  &ov_tmax, &ov_tsum, &ov_tsum2, &ov_cf,
+                                  &ov_c, &ov_pipe);
+                ov_tsum = LLONG_MAX;
+                ov_tsum2 = LLONG_MAX;
+                ov_start.tv_sec = 0;
+                ov_start.tv_usec = 0;
+                ov_cur.tv_sec = (time_t) 10000;
+                ov_cur.tv_usec = 0;
+                finish(F_QUIET, from_addr, 0, 1, &ov_rtt, &ov_start, &ov_dl,
+                       &ov_npkt, &ov_nrecv, &ov_nrep, &ov_ntx, &ov_ncsum,
+                       &ov_nerr, &ov_tmin, &ov_tmax, &ov_tsum, &ov_tsum2,
+                       &ov_pipe, &ov_cur);
+                OK(ctl_ov != NULL && ov_tmax > 0 && res_ov != NULL &&
+                   res_ov->pingResultsMaxRtt > 0,
+                   "gather_statistics and finish handle extreme triptime and tsum without signed overflow");
+            }
 
             /* parse_reply bounds check for IPv6 fragment header (nexthdr == 44) */
             memset(&from6, 0, sizeof(from6));
