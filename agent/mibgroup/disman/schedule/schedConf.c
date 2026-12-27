@@ -29,7 +29,7 @@ free_sched(void)
     netsnmp_tdata_row       *row, *next;
     struct schedTable_entry *entry;
 
-    if (!schedule_table) {
+    if (!schedule_table || !schedule_table->container) {
         schedEntries = 0;
         return;
     }
@@ -48,9 +48,14 @@ void
 init_schedConf(void)
 {
     DEBUGMSGTL(("disman:schedule:init", "Initializing config module\n"));
-    init_schedule_container();
     if (_schedConf_init)
         return;
+    sched_acquire_container();
+    if (!schedule_table || !schedule_table->container) {
+        if (schedule_table)
+            sched_release_container();
+        return;
+    }
     _schedConf_init = 1;
 
     /*
@@ -87,6 +92,7 @@ shutdown_schedConf(void)
     snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                              store_schedTable, NULL, 1);
     schedEntries = 0;
+    sched_release_container();
 }
 
 
@@ -722,7 +728,7 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
 
     DEBUGMSGTL(( "disman:schedule:conf", "Storing schedTable:\n"));
-    if (!schedule_table)
+    if (!schedule_table || !schedule_table->container)
         return SNMPERR_SUCCESS;
 
     {

@@ -1693,6 +1693,9 @@ init_schedTable();
     }
 #endif
 
+    shutdown_schedConf();
+    OK(schedule_table != NULL,
+       "shutdown_schedConf keeps schedule_table while schedTable holds a reference");
     shutdown_schedTable();
     OK(schedule_table == NULL,
        "shutdown_schedTable cleans up rows, handler, and schedule_table");
@@ -1755,8 +1758,8 @@ init_schedTable();
                 n_st++;
         }
         OK(n_repeat == 0 && n_cron == 0 && n_at == 0 && n_st == 0 &&
-           cb_after == cb_before - 1,
-           "shutdown_schedConf unregisters config handlers and store callback cleanly");
+           cb_after == cb_before - 1 && schedule_table == NULL,
+           "shutdown_schedConf unregisters config handlers, callbacks, and standalone table");
     }
 
     {
@@ -1786,6 +1789,29 @@ init_schedTable();
             schedule_table = NULL;
         }
 #endif
+    }
+}
+
+    /* shutdown_schedTable() while schedConf holds a ref keeps container intact */
+    {
+        netsnmp_tdata_row *crow;
+
+        init_schedConf();
+        init_schedTable();
+        crow = schedTable_createEntry("snmpd.conf", "_keep136");
+        OK(crow != NULL && schedule_table != NULL &&
+           schedule_table->container != NULL,
+           "schedConf + schedTable share container");
+        shutdown_schedTable();
+        OK(schedule_table != NULL && schedule_table->container != NULL &&
+           schedTable_findEntry("snmpd.conf", "_keep136") != NULL,
+           "shutdown_schedTable keeps shared container while schedConf holds ref");
+        init_schedTable();
+        OK(schedule_table != NULL && schedule_table->container != NULL &&
+           schedTable_findEntry("snmpd.conf", "_keep136") != NULL,
+           "re-init_schedTable reconnects to intact shared container");
+        shutdown_schedTable();
+        shutdown_schedConf();
     }
 }
 

@@ -18,6 +18,7 @@ netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_child_of(sched_nextrowtime, netsnmp_unused);
 
 netsnmp_tdata *schedule_table;
+static int     _sched_container_refs;
 
 
 #if !defined(HAVE_LOCALTIME_R) && !defined(localtime_r)
@@ -53,6 +54,23 @@ init_schedule_container(void)
     }
 }
 
+void
+sched_acquire_container(void)
+{
+    init_schedule_container();
+    if (schedule_table && !schedule_table->container) {
+        schedule_table->container = netsnmp_container_find("schedTable");
+        if (!schedule_table->container)
+            schedule_table->container =
+                netsnmp_container_find("table_container");
+        if (schedule_table->container && schedule_table->name)
+            schedule_table->container->container_name =
+                strdup(schedule_table->name);
+    }
+    if (schedule_table)
+        _sched_container_refs++;
+}
+
 static uint64_t
 _sched_time_diff_u64(time_t a, time_t b)
 {
@@ -61,6 +79,27 @@ _sched_time_diff_u64(time_t a, time_t b)
     /* a >= 0 > b: avoid signed subtraction overflow and -INT64_MIN. */
     return (uint64_t)a + (uint64_t)(-(b + 1)) + 1ULL;
 }
+
+void
+sched_release_container(void)
+{
+    netsnmp_tdata_row *row;
+
+    if (_sched_container_refs > 0)
+        _sched_container_refs--;
+    if (_sched_container_refs > 0)
+        return;
+    if (schedule_table) {
+        if (schedule_table->container) {
+            while ((row = netsnmp_tdata_row_first(schedule_table)) != NULL)
+                schedTable_removeEntry(row);
+        }
+        netsnmp_tdata_delete_table(schedule_table);
+        schedule_table = NULL;
+    }
+    schedTable_clearDestroyed();
+}
+
 /** Initializes the schedCore module */
 void
 init_schedCore(void)
@@ -777,7 +816,7 @@ schedTable_findEntry(const char *schedOwner, const char *schedName)
     netsnmp_tdata_row     *row;
     const char            *owner = schedOwner ? schedOwner : "";
 
-    if (!schedule_table || !schedName)
+    if (!schedule_table || !schedule_table->container || !schedName)
         return NULL;
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
                                    owner, strlen(owner)) ||
@@ -885,7 +924,7 @@ schedTable_createEntry(const char *schedOwner, const char *schedName)
     netsnmp_tdata_row *row;
     size_t len;
 
-    if (!schedName || !schedule_table)
+    if (!schedName || !schedule_table || !schedule_table->container)
         return NULL;
 
     DEBUGMSGTL(("disman:schedule:entry", "creating entry (%s, %s)\n",

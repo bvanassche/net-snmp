@@ -16,7 +16,6 @@
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
-netsnmp_feature_require(tdata_unregister);
 netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_require(date_n_time);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -43,12 +42,18 @@ init_schedTable(void)
     netsnmp_handler_registration    *reg;
 
     DEBUGMSGTL(("disman:schedule:init", "Initializing table\n"));
+    if (sched_reg)
+        return;
+
     /*
      * Ensure the schedule table container is available...
      */
-    init_schedule_container();
-    if (!schedule_table || sched_reg)
+    sched_acquire_container();
+    if (!schedule_table || !schedule_table->container) {
+        if (schedule_table)
+            sched_release_container();
         return;
+    }
 
     /*
      * ... then set up the MIB interface.
@@ -62,12 +67,15 @@ init_schedTable(void)
 #else /* !NETSNMP_NO_WRITE_SUPPORT */
                                             HANDLER_CAN_RONLY);
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
-    if (!reg)
+    if (!reg) {
+        sched_release_container();
         return;
+    }
 
     table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
     if (!table_info) {
         netsnmp_handler_registration_free(reg);
+        sched_release_container();
         return;
     }
     netsnmp_table_helper_add_indexes(table_info,
@@ -81,6 +89,7 @@ init_schedTable(void)
         SNMPERR_SUCCESS) {
         netsnmp_table_registration_info_free(table_info);
         table_info = NULL;
+        sched_release_container();
         return;
     }
     sched_reg = reg;
@@ -89,27 +98,18 @@ init_schedTable(void)
 void
 shutdown_schedTable(void)
 {
-    netsnmp_tdata_row *row;
+    int had_reg = (sched_reg != NULL);
 
-    if (schedule_table) {
-        while ((row = netsnmp_tdata_row_first(schedule_table)) != NULL)
-            schedTable_removeEntry(row);
-    }
     if (sched_reg) {
-        netsnmp_tdata_unregister(sched_reg);
+        netsnmp_unregister_table(sched_reg);
         sched_reg = NULL;
-        if (schedule_table)
-            schedule_table->container = NULL;
-    }
-    if (schedule_table) {
-        netsnmp_tdata_delete_table(schedule_table);
-        schedule_table = NULL;
     }
     if (table_info) {
         netsnmp_table_registration_info_free(table_info);
         table_info = NULL;
     }
-    schedTable_clearDestroyed();
+    if (had_reg)
+        sched_release_container();
 }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT

@@ -82,6 +82,8 @@ struct schedTable_entry {
  */
 extern netsnmp_tdata *schedule_table;
 void             init_schedule_container(void);
+void             sched_acquire_container(void);
+void             sched_release_container(void);
 void             init_schedCore(void);
 
 netsnmp_tdata_row *
