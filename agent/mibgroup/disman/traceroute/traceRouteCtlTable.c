@@ -214,13 +214,14 @@ init_trResultsTable_ipv4(char *host,
     freehostinfo(hi);
 }
 
+#ifdef NETSNMP_ENABLE_IPV6
 static void
 init_trResultsTable_ipv6(char *host,
                          struct traceRouteResultsTable_data *StorageTmp)
 {
     struct sockaddr_in6 whereto;    /* Who to try to reach */
     struct sockaddr_in6 *to = (struct sockaddr_in6 *) &whereto;
-    struct hostent *hp = NULL;
+    struct addrinfo *ai = NULL;
     char            pa[64];
 
     memset(pa, '\0', sizeof(pa));
@@ -238,12 +239,16 @@ init_trResultsTable_ipv6(char *host,
         StorageTmp->traceRouteResultsIpTgtAddrType = 2;
         StorageTmp->traceRouteResultsIpTgtAddrLen = strlen(host);
     } else {
-        hp = (host && *host) ? gethostbyname2(host, AF_INET6) : NULL;
-        if (hp != NULL && hp->h_addrtype == AF_INET6 &&
-            hp->h_length == 16 && hp->h_addr_list[0] != NULL) {
+        ai = (host && *host) ? host_serv_tr(host, NULL, AF_INET6, 0) : NULL;
+        if (ai != NULL && ai->ai_family == AF_INET6 && ai->ai_addr &&
+            ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6)) {
             const char     *hostname;
 
-            memmove(&to->sin6_addr, hp->h_addr_list[0], 16);
+            memcpy(&to->sin6_addr,
+                   &((const struct sockaddr_in6 *) ai->ai_addr)->sin6_addr,
+                   sizeof(to->sin6_addr));
+            freeaddrinfo(ai);
+            ai = NULL;
             hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, sizeof(pa));
             if (hostname != NULL) {
                 StorageTmp->traceRouteResultsIpTgtAddr = strdup(hostname);
@@ -255,6 +260,8 @@ init_trResultsTable_ipv6(char *host,
                 }
             }
         }
+        if (ai != NULL)
+            freeaddrinfo(ai);
         DEBUGMSGTL(("traceRouteCtlTable",
                     "traceroute: unknown host %s\n", host ? host : ""));
         StorageTmp->traceRouteResultsIpTgtAddrType = 0;
@@ -262,6 +269,7 @@ init_trResultsTable_ipv6(char *host,
         StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
     }
 }
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 void
 init_trResultsTable(struct traceRouteCtlTable_data *item)
@@ -317,24 +325,68 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
     StorageTmp->traceRouteCtlTestName[item->traceRouteCtlTestNameLen] = '\0';
     StorageTmp->traceRouteCtlTestNameLen = item->traceRouteCtlTestNameLen;
 
-    StorageTmp->traceRouteResultsOperStatus = 1;
+    StorageTmp->traceRouteResultsOperStatus =
+        (item->traceRouteCtlAdminStatus == 1) ? 1 : 2;
     StorageTmp->storageType =
         (item->storageType >= ST_OTHER && item->storageType <= ST_READONLY) ?
         item->storageType : ST_NONVOLATILE;
 
     switch (item->traceRouteCtlTargetAddressType) {
     case 1:
-    case 16:
         init_trResultsTable_ipv4(host, StorageTmp);
         break;
+    case 16: {
+        struct addrinfo *ai;
+        int             family;
+
+#ifdef NETSNMP_ENABLE_IPV6
+        family = AF_UNSPEC;
+#else
+        family = AF_INET;
+#endif
+        ai = (host[0] != '\0') ? host_serv_tr(host, NULL, family, 0) : NULL;
+        if (ai && (ai->ai_family == AF_INET
+#ifdef NETSNMP_ENABLE_IPV6
+                   || ai->ai_family == AF_INET6
+#endif
+            )) {
+            const char     *s = sock_ntop_host_tr(ai->ai_addr, ai->ai_addrlen);
+
+            StorageTmp->traceRouteResultsIpTgtAddr = strdup(s ? s : "");
+            if (s != NULL && StorageTmp->traceRouteResultsIpTgtAddr != NULL) {
+                StorageTmp->traceRouteResultsIpTgtAddrType =
+                    (ai->ai_family == AF_INET) ? 1 : 2;
+                StorageTmp->traceRouteResultsIpTgtAddrLen =
+                    strlen(StorageTmp->traceRouteResultsIpTgtAddr);
+            } else {
+                StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+                StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+            }
+        } else {
+            StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+            StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+            StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+        }
+        if (ai)
+            freeaddrinfo(ai);
+        break;
+    }
+#ifdef NETSNMP_ENABLE_IPV6
     case 2:
         init_trResultsTable_ipv6(host, StorageTmp);
         break;
+#endif
     default:
         StorageTmp->traceRouteResultsIpTgtAddrType = 0;
         StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
         StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
         break;
+    }
+
+    if (!StorageTmp->traceRouteResultsIpTgtAddr) {
+        free_traceRouteResultsTable_data(StorageTmp);
+        free(host);
+        return;
     }
 
     StorageTmp->traceRouteResultsCurHopCount = 0;
@@ -344,15 +396,23 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
 
     StorageTmp->traceRouteResultsLastGoodPathLen = 0;
 
-    if (snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  (char *) item->traceRouteCtlOwnerIndex,
-                                  item->traceRouteCtlOwnerIndexLen) &&
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  (char *) item->traceRouteCtlTestName,
-                                  item->traceRouteCtlTestNameLen)) {
-        if ((header_complex_get(traceRouteResultsTableStorage, vars)) != NULL) {
-            traceRouteResultsTable_del(item);
-        }
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlOwnerIndex,
+                                   item->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlTestName,
+                                   item->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        free_traceRouteResultsTable_data(StorageTmp);
+        free(host);
+        return;
+    }
+    if (header_complex_get(traceRouteResultsTableStorage, vars) != NULL &&
+        traceRouteResultsTable_del(item) != SNMPERR_SUCCESS) {
+        snmp_free_varbind(vars);
+        free_traceRouteResultsTable_data(StorageTmp);
+        free(host);
+        return;
     }
     snmp_free_varbind(vars);
     vars = NULL;
@@ -376,22 +436,27 @@ modify_trResultsOper(struct traceRouteCtlTable_data *thedata, long val)
     netsnmp_variable_list *vars = NULL;
     struct traceRouteResultsTable_data *StorageTmp = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlTestName */
+    if (!thedata ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_GENERR;
+    }
 
     if ((StorageTmp =
          header_complex_get(traceRouteResultsTableStorage,
                             vars)) == NULL) {
         snmp_free_varbind(vars);
-        vars = NULL;
         return SNMP_ERR_NOSUCHNAME;
-    } else {
-        StorageTmp->traceRouteResultsOperStatus = val;
-        DEBUGMSGTL(("traceRouteResultsOperStatus", "done.\n"));
-        snmp_free_varbind(vars);
-        vars = NULL;
-        return SNMPERR_SUCCESS;
     }
+    StorageTmp->traceRouteResultsOperStatus = val;
+    DEBUGMSGTL(("traceRouteResultsOperStatus", "done.\n"));
+    snmp_free_varbind(vars);
+    return SNMPERR_SUCCESS;
 }
 
 
@@ -5022,6 +5087,59 @@ setsin(struct sockaddr_in *sin, u_int32_t addr)
     sin->sin_addr.s_addr = addr;
 }
 
+
+struct addrinfo *
+host_serv_tr(const char *host, const char *serv, int family, int socktype)
+{
+    struct addrinfo hints, *res = NULL;
+
+    memset(&hints, '\0', sizeof(struct addrinfo));
+    hints.ai_flags = AI_CANONNAME;
+    hints.ai_family = family;
+    hints.ai_socktype = socktype;
+
+    if (netsnmp_getaddrinfo(host, serv, &hints, &res) != 0)
+        return NULL;
+
+    return res;
+}
+
+char           *
+sock_ntop_host_tr(const struct sockaddr *sa, socklen_t salen)
+{
+    static char     str[128];
+
+    if (!sa)
+        return NULL;
+
+    switch (sa->sa_family) {
+    case AF_INET: {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *) sa;
+
+        if (salen < (socklen_t) sizeof(*sin))
+            return NULL;
+        if (inet_ntop(AF_INET, &sin->sin_addr, str, sizeof(str)) == NULL)
+            return NULL;
+        return str;
+    }
+#ifdef NETSNMP_ENABLE_IPV6
+    case AF_INET6: {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *) sa;
+
+        if (salen < (socklen_t) sizeof(*sin6))
+            return NULL;
+        if (inet_ntop(AF_INET6, &sin6->sin6_addr, str, sizeof(str)) == NULL)
+            return NULL;
+        return str;
+    }
+#endif
+    default:
+        snprintf(str, sizeof(str),
+                 "sock_ntop_host_tr: unknown AF_xxx: %d, len %d",
+                 sa->sa_family, (int) salen);
+        return str;
+    }
+}
 
 /*
  * Return the source address for the given destination address

@@ -46,6 +46,7 @@ void            traceRouteProbeHistoryTable_cleaner(
                     struct header_complex_index *);
 void            traceRouteHopsTable_cleaner(struct header_complex_index *);
 struct traceRouteCtlTable_data *create_traceRouteCtlTable_data(void);
+char           *sock_ntop_host_tr(const struct sockaddr *, socklen_t);
 
 static struct traceRouteCtlTable_data *
 _t141_make_ctl(const char *owner, const char *name)
@@ -381,9 +382,9 @@ test_main(void)
         }
 
 
-        /* ST_VOLATILE skip and ST_PERMANENT round-trip across traceroute tables */
+        /* init_trResultsTable AF_UNSPEC dns(16) and ST_VOLATILE/ST_PERMANENT store */
         if (ctl_short) {
-            struct traceRouteCtlTable_data *st_vol, *st_perm;
+            struct traceRouteCtlTable_data *dns4, *st_vol, *st_perm;
             struct traceRouteProbeHistoryTable_data *h_vol, *h_perm;
             struct traceRouteHopsTable_data *hp_vol, *hp_perm;
             char pdir[256];
@@ -391,6 +392,55 @@ test_main(void)
             const char *saved_pdir;
             int saved_dont_persist;
 
+            dns4 = _t141_make_ctl("o141_dns", "dns4");
+            if (dns4) {
+                free(dns4->traceRouteCtlTargetAddress);
+                dns4->traceRouteCtlTargetAddressType = 16;
+                dns4->traceRouteCtlTargetAddress = strdup("127.0.0.1");
+                dns4->traceRouteCtlTargetAddressLen = 9;
+                init_trResultsTable(dns4);
+                OK(dns4->traceRouteResults != NULL &&
+                   dns4->traceRouteResults->traceRouteResultsIpTgtAddrType == 1 &&
+                   dns4->traceRouteResults->traceRouteResultsIpTgtAddr != NULL &&
+                   strcmp(dns4->traceRouteResults->traceRouteResultsIpTgtAddr,
+                          "127.0.0.1") == 0,
+                   "init_trResultsTable dns(16) dispatches IPv4 literal");
+            }
+#ifdef NETSNMP_ENABLE_IPV6
+            {
+                struct traceRouteCtlTable_data *dns6 =
+                    _t141_make_ctl("o141_dns", "dns6");
+                if (dns6) {
+                    free(dns6->traceRouteCtlTargetAddress);
+                    dns6->traceRouteCtlTargetAddressType = 16;
+                    dns6->traceRouteCtlTargetAddress = strdup("::1");
+                    dns6->traceRouteCtlTargetAddressLen = 3;
+                    init_trResultsTable(dns6);
+                    OK(dns6->traceRouteResults != NULL &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddrType == 2 &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddr != NULL &&
+                       strcmp(dns6->traceRouteResults->traceRouteResultsIpTgtAddr,
+                              "::1") == 0,
+                       "init_trResultsTable dns(16) dispatches IPv6 literal");
+                }
+            }
+#else /* !NETSNMP_ENABLE_IPV6 */
+            {
+                struct traceRouteCtlTable_data *dns6 =
+                    _t141_make_ctl("o141_dns", "dns6");
+                if (dns6) {
+                    free(dns6->traceRouteCtlTargetAddress);
+                    dns6->traceRouteCtlTargetAddressType = 16;
+                    dns6->traceRouteCtlTargetAddress = strdup("::1");
+                    dns6->traceRouteCtlTargetAddressLen = 3;
+                    init_trResultsTable(dns6);
+                    OK(dns6->traceRouteResults != NULL &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
+                       "init_trResultsTable dns(16) returns unknown(0) when IPv6 is disabled");
+                }
+            }
+#endif /* NETSNMP_ENABLE_IPV6 */
             st_vol = _t141_make_ctl("o141vol", "v1");
             st_perm = _t141_make_ctl("o141perm", "p1");
             h_vol = _t141_make_hist("o141vol", "v1", 1, (time_t) 100);
@@ -1689,6 +1739,40 @@ test_main(void)
                ctl6->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
                ctl6->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
                "init_trResultsTable handles invalid IPv6 target without exit(1)");
+#ifndef NETSNMP_ENABLE_IPV6
+            free(ctl6->traceRouteCtlTargetAddress);
+            ctl6->traceRouteCtlTargetAddress = strdup("::1");
+            ctl6->traceRouteCtlTargetAddressLen = 3;
+            ctl6->traceRouteCtlTargetAddressType = 2;
+            init_trResultsTable(ctl6);
+            OK(ctl6->traceRouteResults != NULL &&
+               ctl6->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+               ctl6->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
+               "init_trResultsTable sets unknown(0) for ipv6(2) when IPv6 is disabled");
+#endif
+
+            free(ctl6->traceRouteCtlTargetAddress);
+            ctl6->traceRouteCtlTargetAddress = strdup("127.0.0.1");
+            ctl6->traceRouteCtlTargetAddressLen = 9;
+            ctl6->traceRouteCtlTargetAddressType = 16;
+            init_trResultsTable(ctl6);
+            OK(ctl6->traceRouteResults != NULL &&
+               ctl6->traceRouteResults->traceRouteResultsIpTgtAddrType == 1 &&
+               strcmp(ctl6->traceRouteResults->traceRouteResultsIpTgtAddr,
+                      "127.0.0.1") == 0,
+               "init_trResultsTable handles dns(16) target resolution");
+            {
+                struct sockaddr_in s4;
+
+                memset(&s4, 0, sizeof(s4));
+                s4.sin_family = AF_INET;
+                s4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                OK(sock_ntop_host_tr(NULL, 0) == NULL &&
+                   sock_ntop_host_tr((struct sockaddr *)&s4, 4) == NULL &&
+                   strcmp(sock_ntop_host_tr((struct sockaddr *)&s4,
+                                            sizeof(s4)), "127.0.0.1") == 0,
+                   "sock_ntop_host_tr checks length and formats IPv4 cleanly");
+            }
         }
 
         shutdown_traceRouteHopsTable();
