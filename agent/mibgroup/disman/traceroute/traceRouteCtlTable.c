@@ -4309,8 +4309,8 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 timep = 0;
                 time(&timep);
                 if ((i =
-                     packet_ok_v6(packet, cc, &from, seq, &t1,
-                                  ident))) {
+                     packet_ok_v6(packet, cc, &from, seq, ident,
+                                  to))) {
                     reset_timer = 1;
                     if (memcmp
                         (&from.sin6_addr, &lastaddr,
@@ -4796,23 +4796,31 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
 
 
 
+#ifdef NETSNMP_ENABLE_IPV6
 void
 send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
               struct timezone *tz, int sndsock, int datalen,
               struct sockaddr_in6 *whereto, char *hostname)
 {
-    struct pkt_format *pkt = (struct pkt_format *) sendbuff;
+    struct pkt_format pkt_tmp;
     int             i = 0;
 
-    pkt->ident = htonl(ident);
-    pkt->seq = htonl(seq);
-    netsnmp_get_monotonic_clock(&pkt->tv);
+    (void) tz;
+    if (!sendbuff || !whereto || sndsock < 0 ||
+        datalen < (int) sizeof(struct pkt_format))
+        return;
 
-    i = setsockopt(sndsock, SOL_IPV6, IPV6_UNICAST_HOPS, &ttl,
+    memset(&pkt_tmp, 0, sizeof(pkt_tmp));
+    pkt_tmp.ident = htonl((u_int32_t) ident);
+    pkt_tmp.seq = htonl((u_int32_t) seq);
+    netsnmp_get_monotonic_clock(&pkt_tmp.tv);
+    memcpy(sendbuff, &pkt_tmp, sizeof(pkt_tmp));
+
+    i = setsockopt(sndsock, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &ttl,
                    sizeof(int));
     if (i < 0) {
-        perror("setsockopt");
-        exit(1);
+        snmp_log_perror("traceroute: setsockopt IPV6_UNICAST_HOPS");
+        return;
     }
 
     do {
@@ -4823,137 +4831,163 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
 
     if (i < 0 || i != datalen) {
         if (i < 0)
-            perror("sendto");
-        Printf("traceroute: wrote %s %d chars, ret=%d\n", hostname,
-               datalen, i);
-        (void) fflush(stdout);
+            snmp_log_perror("traceroute: sendto");
+        DEBUGMSGTL(("traceRouteCtlTable", "wrote %s %d chars, ret=%d\n",
+                    hostname ? hostname : "", datalen, i));
     }
 }
-
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 unsigned long
 deltaT(struct timeval *t1p, struct timeval *t2p)
 {
-    unsigned long dt;
+    long long       sec, usec, dt;
 
-    dt = (unsigned long) ((long) (t2p->tv_sec - t1p->tv_sec) * 1000 +
-                          (long) (t2p->tv_usec - t1p->tv_usec) / 1000);
-    return (dt);
+    if (!t1p || !t2p)
+        return 0;
+    sec = (long long) t2p->tv_sec - (long long) t1p->tv_sec;
+    usec = (long long) t2p->tv_usec - (long long) t1p->tv_usec;
+    if (usec < 0) {
+        long long       borrow = (-usec + 999999LL) / 1000000LL;
+
+        sec -= borrow;
+        usec += borrow * 1000000LL;
+    }
+    if (sec < 0)
+        return 0;
+    dt = sec * 1000LL + usec / 1000LL;
+    return (unsigned long) dt;
 }
-
 
 int
 packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
           int seq, u_short ident, int pmtu NETSNMP_ATTRIBUTE_UNUSED,
           u_short port)
 {
-    struct icmp *icp = NULL;
-    u_char type, code;
-    int    hlen = 0;
+    const u_char   *icp_buf = NULL;
+    u_char          type, code;
+    int             hlen = 0;
 #ifndef ARCHAIC
-    struct ip *ip = NULL;
+    struct ip       ip_hdr;
 
-    ip = (struct ip *) buf;
-    hlen = ip->ip_hl << 2;
-    if (cc < hlen + ICMP_MINLEN) {
-
+    (void) from;
+    if (!buf || cc < (int) sizeof(ip_hdr))
         return (0);
-    }
+    memcpy(&ip_hdr, buf, sizeof(ip_hdr));
+    hlen = ip_hdr.ip_hl << 2;
+    if (hlen < (int) sizeof(ip_hdr) || cc < hlen + ICMP_MINLEN)
+        return (0);
     cc -= hlen;
-    icp = (struct icmp *) (buf + hlen);
+    icp_buf = buf + hlen;
 #else
-    icp = (struct icmp *) buf;
+    (void) from;
+    if (!buf || cc < ICMP_MINLEN)
+        return (0);
+    icp_buf = buf;
 #endif
-    type = icp->icmp_type;
-    code = icp->icmp_code;
-    /*
-     * Path MTU Discovery (RFC1191) 
-     */
-#if 0
-    if (code != ICMP_UNREACH_NEEDFRAG)
-        pmtu = 0;
-    else {
-#ifdef HAVE_ICMP_NEXTMTU
-        pmtu = ntohs(icp->icmp_nextmtu);
-#else
-        pmtu = ntohs(((struct my_pmtu *) &icp->icmp_void)->ipm_nextmtu);
-#endif
-    }
-#endif
+    type = icp_buf[offsetof(struct icmp, icmp_type)];
+    code = icp_buf[offsetof(struct icmp, icmp_code)];
     if ((type == ICMP_TIMXCEED && code == ICMP_TIMXCEED_INTRANS) ||
         type == ICMP_UNREACH || type == ICMP_ECHOREPLY) {
-        struct ip *hip;
-        struct udphdr *up;
+        struct ip       hip;
+        struct udphdr   up;
+        size_t          ip_off = offsetof(struct icmp, icmp_ip);
 
-        if(cc < offsetof(struct icmp, icmp_ip) + sizeof(icp->icmp_ip)) {
+        if ((size_t) cc < ip_off + sizeof(hip))
             return (0);
-        }
 
-        hip = &icp->icmp_ip;
-        hlen = hip->ip_hl << 2;
-        up = (struct udphdr *) ((u_char *) hip + hlen);
-        /*
-         * XXX 8 is a magic number 
-         */
-        if (hlen + 12 <= cc &&
-            hip->ip_p == IPPROTO_UDP &&
-            up->source == htons(ident) && up->dest == htons(port + seq))
+        memcpy(&hip, icp_buf + ip_off, sizeof(hip));
+        hlen = hip.ip_hl << 2;
+        if (hlen < (int) sizeof(struct ip) ||
+            (size_t) cc < ip_off + (size_t) hlen + sizeof(up))
+            return (0);
+
+        memcpy(&up, icp_buf + ip_off + hlen, sizeof(up));
+        if (hip.ip_p == IPPROTO_UDP &&
+            up.uh_sport == htons(ident) && up.uh_dport == htons(port + seq))
             return (type == ICMP_TIMXCEED ? -1 : code + 1);
     }
 
-
     return (0);
 }
 
-
-
-
+#ifdef NETSNMP_ENABLE_IPV6
 int
 packet_ok_v6(u_char * buf, int cc, struct sockaddr_in6 *from, int seq,
-             struct timeval *tv, pid_t ident)
+             pid_t ident, const struct sockaddr_in6 *to)
 {
-    struct icmp6_hdr *icp = NULL;
+    struct icmp6_hdr icp;
     u_char          type, code;
 
-    if(cc < sizeof(struct icmp6_hdr))
+    (void) from;
+    if (!buf || !to || cc < (int) sizeof(icp))
         return 0;
 
-    icp = (struct icmp6_hdr *) buf;
-
-    type = icp->icmp6_type;
-    code = icp->icmp6_code;
+    memcpy(&icp, buf, sizeof(icp));
+    type = icp.icmp6_type;
+    code = icp.icmp6_code;
 
     if ((type == ICMP6_TIME_EXCEEDED && code == ICMP6_TIME_EXCEED_TRANSIT) ||
         type == ICMP6_DST_UNREACH) {
-        struct ip6_hdr  *hip = NULL;
-        struct udphdr  *up = NULL;
-        int             nexthdr = 0;
+        struct ip6_hdr  hip;
+        size_t          off = sizeof(icp);
+        int             nexthdr;
+        int             ext_count;
 
-        hip = (struct ip6_hdr *) (icp + 1);
-        up = (struct udphdr *) (hip + 1);
-        nexthdr = hip->ip6_nxt;
+        if ((size_t) cc < off + sizeof(hip))
+            return 0;
+        memcpy(&hip, buf + off, sizeof(hip));
+        off += sizeof(hip);
+        nexthdr = hip.ip6_nxt;
 
-        if (nexthdr == 44) {
-            nexthdr = *(unsigned char *) up;
-            up++;
-        }
-        if (nexthdr == IPPROTO_UDP) {
-            struct pkt_format *pkt;
+        for (ext_count = 0; ext_count < 8; ext_count++) {
+            size_t          ext_len;
 
-            pkt = (struct pkt_format *) (up + 1);
-
-            if (ntohl(pkt->ident) == ident && ntohl(pkt->seq) == seq) {
-                *tv = pkt->tv;
-                return (type == ICMP6_TIME_EXCEEDED ? -1 : code + 1);
+            if (nexthdr == IPPROTO_HOPOPTS || nexthdr == IPPROTO_ROUTING ||
+                nexthdr == IPPROTO_DSTOPTS) {
+                if ((size_t) cc < off + 2)
+                    return 0;
+                ext_len = ((size_t) buf[off + 1] + 1) * 8;
+                if (ext_len > (size_t) cc - off)
+                    return 0;
+                nexthdr = buf[off];
+                off += ext_len;
+            } else if (nexthdr == IPPROTO_FRAGMENT) {
+                if ((size_t) cc < off + 8)
+                    return 0;
+                if (((((unsigned) buf[off + 2] << 8) |
+                      (unsigned) buf[off + 3]) & 0xfff8U) != 0)
+                    return 0;
+                nexthdr = buf[off];
+                off += 8;
+            } else {
+                break;
             }
         }
+        if (nexthdr == IPPROTO_UDP) {
+            struct udphdr   up;
+            struct pkt_format pkt;
 
+            if ((size_t) cc < off + sizeof(up) + sizeof(pkt))
+                return 0;
+            memcpy(&up, buf + off, sizeof(up));
+            off += sizeof(up);
+            memcpy(&pkt, buf + off, sizeof(pkt));
+
+            if (memcmp(&hip.ip6_dst, &to->sin6_addr,
+                       sizeof(hip.ip6_dst)) != 0 ||
+                up.uh_dport != to->sin6_port)
+                return 0;
+
+            if ((u_int32_t) ntohl(pkt.ident) == (u_int32_t) ident &&
+                (int) ntohl(pkt.seq) == seq)
+                return (type == ICMP6_TIME_EXCEEDED ? -1 : code + 1);
+        }
     }
 
     return (0);
 }
-
-
+#endif /* NETSNMP_ENABLE_IPV6 */
 /*
  * Checksum routine for Internet Protocol family headers (C Version)
  */

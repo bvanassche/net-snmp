@@ -95,6 +95,7 @@ struct traceRouteCtlTable_data {
     struct traceRouteProbeHistoryTable_data *traceRouteProbeHis;
     struct traceRouteHopsTable_data *traceRouteHops;
     int             in_progress;
+
 };
 
 struct traceRouteResultsTable_data {
@@ -450,50 +451,89 @@ The Regents of the University of California.  All rights reserved.\n";
  *     Tue Dec 20 03:50:13 PST 1988
  */
 
+#ifdef HAVE_SYS_PARAM_H
 #include <sys/param.h>
+#endif
+#ifdef HAVE_SYS_FILE_H
 #include <sys/file.h>
+#endif
+#ifdef HAVE_SYS_IOCTL_H
 #include <sys/ioctl.h>
+#endif
 #ifdef HAVE_SYS_SOCKIO_H
 #include <sys/sockio.h>
 #endif
 #ifdef HAVE_SYS_SELECT_H
 #include <sys/select.h>
 #endif
+#ifdef HAVE_SYS_SOCKET_H
 #include <sys/socket.h>
+#endif
+#ifdef HAVE_SYS_TIME_H
 #include <sys/time.h>
+#endif
 
 
+#ifdef HAVE_NETINET_IN_SYSTM_H
 #include <netinet/in_systm.h>
+#endif
+#ifdef HAVE_NETINET_IN_H
 #include <netinet/in.h>
+#endif
+#ifdef HAVE_NETINET_IP_H
 #include <netinet/ip.h>
+#endif
+#ifdef HAVE_NETINET_IP_ICMP_H
 #include <netinet/ip_icmp.h>
+#endif
+#ifdef HAVE_NETINET_UDP_H
 #include <netinet/udp.h>
+#endif
 
+#ifdef NETSNMP_ENABLE_IPV6
+#ifdef HAVE_NETINET_IP6_H
 #include <netinet/ip6.h>
+#endif
+#ifdef HAVE_NETINET_ICMP6_H
 #include <netinet/icmp6.h>
+#endif
+#endif /* NETSNMP_ENABLE_IPV6 */
 
+#ifdef HAVE_ARPA_INET_H
 #include <arpa/inet.h>
+#endif
 
 #include <ctype.h>
 #include <errno.h>
+#ifdef HAVE_FCNTL_H
 #include <fcntl.h>
+#endif
 #ifdef HAVE_MALLOC_H
 #include <malloc.h>
 #endif
-#include <memory.h>
+#ifdef HAVE_NETDB_H
 #include <netdb.h>
+#endif
 #include <stdio.h>
+#ifdef HAVE_STDLIB_H
 #include <stdlib.h>
+#endif
+#ifdef HAVE_STRING_H
 #include <string.h>
+#endif
+#ifdef HAVE_UNISTD_H
 #include <unistd.h>
+#endif
 
 #ifdef HAVE_OS_PROTO_H
 #include "os-proto.h"
 #endif
 
+#ifdef HAVE_NET_IF_H
 #include <net/if.h>
+#endif
 
-#if __linux__
+#ifdef __linux__
 #include <endian.h>
 #endif
 
@@ -605,10 +645,12 @@ int             ifaddrlist(struct ifaddrlist **, char *, u_int);
 struct addrinfo *host_serv_tr(const char *, const char *, int, int);
 char           *sock_ntop_host_tr(const struct sockaddr *, socklen_t);
 
+#ifdef NETSNMP_ENABLE_IPV6
 void            send_probe_v6(int, int, char *, pid_t, struct timezone *,
                               int, int, struct sockaddr_in6 *, char *);
 int             wait_for_reply_v6(int, struct sockaddr_in6 *, int, int,
                                   int, u_char *);
-int             packet_ok_v6(u_char *, int, struct sockaddr_in6 *, int,
-                             struct timeval *, pid_t);
+int             packet_ok_v6(u_char *, int, struct sockaddr_in6 *, int, pid_t,
+                             const struct sockaddr_in6 *);
 void            print_v6(unsigned char *, int, struct sockaddr_in6 *);
+#endif /* NETSNMP_ENABLE_IPV6 */

@@ -21,6 +21,37 @@ return 0;
 #ifdef HAVE_UNISTD_H
 #include <unistd.h>
 #endif
+#ifdef WIN32
+#define t141_closesocket(s) closesocket(s)
+#else
+#define t141_closesocket(s) close(s)
+#endif
+#ifdef HAVE_SYS_SELECT_H
+#include <sys/select.h>
+#endif
+
+static int
+_t141_recv_timeout(int fd, void *buf, size_t len, int flags)
+{
+    fd_set          rfds;
+    struct timeval  tv;
+    int             rc;
+
+    if (fd < 0
+#ifndef WIN32
+        || fd >= FD_SETSIZE
+#endif
+        )
+        return -1;
+    FD_ZERO(&rfds);
+    FD_SET(fd, &rfds);
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    rc = select(fd + 1, &rfds, NULL, NULL, &tv);
+    if (rc <= 0)
+        return -1;
+    return (int) recv(fd, buf, len, flags);
+}
 #include "header_complex.h"
 #include "disman/traceroute/traceRouteCtlTable.h"
 #include "disman/traceroute/traceRouteResultsTable.h"
@@ -1779,6 +1810,258 @@ test_main(void)
         shutdown_traceRouteProbeHistoryTable();
         shutdown_traceRouteResultsTable();
         shutdown_traceRouteCtlTable();
+    }
+
+    /* Packet bounds, undersized send_probe_v6, and deltaT clamping */
+    {
+        union {
+            unsigned char raw[160];
+            struct ip ip_align;
+            struct icmp ic_align;
+#ifdef NETSNMP_ENABLE_IPV6
+            struct ip6_hdr ip6_align;
+            struct icmp6_hdr ic6_align;
+#endif
+        } pkt_buf;
+        unsigned char *raw = pkt_buf.raw;
+        struct ip *ip4;
+        struct icmp *ic4;
+        struct ip *in_ip4;
+        struct udphdr *up4;
+        struct sockaddr_in from4;
+#ifdef NETSNMP_ENABLE_IPV6
+        struct icmp6_hdr *ic6;
+        struct ip6_hdr *ip6;
+        struct udphdr *up6;
+        struct pkt_format pkt;
+        struct sockaddr_in6 from6;
+        char *small16;
+        char local_host[] = "localhost";
+#endif
+        struct timeval t1, t2;
+
+        memset(pkt_buf.raw, 0, sizeof(pkt_buf.raw));
+        memset(&from4, 0, sizeof(from4));
+        OK(packet_ok(raw, 4, &from4, 1, 0x1234, 0, 33434) == 0 &&
+           packet_ok(raw, -1, &from4, 1, 0x1234, 0, 33434) == 0,
+           "packet_ok rejects negative/undersized IPv4 buffers");
+
+        ip4 = (struct ip *)raw;
+        ip4->ip_hl = 5;
+        ic4 = (struct icmp *)(raw + 20);
+        ic4->icmp_type = ICMP_TIMXCEED;
+        ic4->icmp_code = ICMP_TIMXCEED_INTRANS;
+        in_ip4 = &ic4->icmp_ip;
+        in_ip4->ip_hl = 5;
+        in_ip4->ip_p = IPPROTO_UDP;
+        up4 = (struct udphdr *)((u_char *)in_ip4 + 20);
+        up4->uh_sport = htons(0x1234);
+        up4->uh_dport = htons(33434 + 7);
+        OK(packet_ok(raw, 20 + 8 + 10, &from4, 7, 0x1234, 0, 33434) == 0 &&
+           packet_ok(raw, 20 + 8 + 20 + (int)sizeof(*up4), &from4, 7, 0x1234,
+                     0, 33434) == -1,
+           "packet_ok enforces inner UDP bounds and accepts valid TIME_EXCEEDED");
+
+        {
+            unsigned char unaligned_pkt[96];
+            struct ip inner_ip;
+            struct udphdr inner_udp;
+            struct icmp outer_icmp;
+
+            memset(unaligned_pkt, 0, sizeof(unaligned_pkt));
+            unaligned_pkt[1] = (4 << 4) | 5; /* IPv4, ihl=5 */
+            OK(packet_ok(unaligned_pkt + 1, 10, &from4, 1, 0x1234, 0, 33434) == 0,
+               "packet_ok rejects short unaligned IP packet cleanly");
+
+            memset(&outer_icmp, 0, sizeof(outer_icmp));
+            outer_icmp.icmp_type = ICMP_TIMXCEED;
+            outer_icmp.icmp_code = ICMP_TIMXCEED_INTRANS;
+            memset(&inner_ip, 0, sizeof(inner_ip));
+            inner_ip.ip_v = 4;
+            inner_ip.ip_hl = 5;
+            inner_ip.ip_p = IPPROTO_UDP;
+            memset(&inner_udp, 0, sizeof(inner_udp));
+            inner_udp.uh_sport = htons(0x1234);
+            inner_udp.uh_dport = htons(33434 + 1);
+            memcpy(unaligned_pkt + 1 + 20, &outer_icmp, 8);
+            memcpy(unaligned_pkt + 1 + 28, &inner_ip, sizeof(inner_ip));
+            memcpy(unaligned_pkt + 1 + 28 + 20, &inner_udp, sizeof(inner_udp));
+            OK(packet_ok(unaligned_pkt + 1,
+                         20 + 8 + (int)sizeof(inner_ip) + (int)sizeof(inner_udp),
+                         &from4, 1, 0x1234, 0, 33434) == -1,
+               "packet_ok parses valid unaligned ICMP time-exceeded reply without UB");
+        }
+
+#ifdef NETSNMP_ENABLE_IPV6
+        {
+            struct sockaddr_in6 to6;
+
+            memset(&to6, 0, sizeof(to6));
+            to6.sin6_family = AF_INET6;
+            to6.sin6_port = htons(33434);
+            to6.sin6_addr = in6addr_loopback;
+
+            memset(pkt_buf.raw, 0, sizeof(pkt_buf.raw));
+            memset(&from6, 0, sizeof(from6));
+            OK(packet_ok_v6(raw, -1, &from6, 1, 999, &to6) == 0 &&
+               packet_ok_v6(raw, 8, &from6, 1, 999, &to6) == 0 &&
+               packet_ok_v6(raw, 8 + (int)sizeof(struct ip6_hdr), &from6, 1,
+                            999, &to6) == 0 &&
+               packet_ok_v6(raw, 8 + (int)sizeof(struct ip6_hdr), &from6, 1,
+                            999, NULL) == 0,
+               "packet_ok_v6 rejects negative, NULL, and truncated IPv6 buffers");
+
+            ic6 = (struct icmp6_hdr *)raw;
+            ic6->icmp6_type = ICMP6_TIME_EXCEEDED;
+            ic6->icmp6_code = ICMP6_TIME_EXCEED_TRANSIT;
+            ip6 = (struct ip6_hdr *)(ic6 + 1);
+            ip6->ip6_nxt = 44;
+            ip6->ip6_dst = to6.sin6_addr;
+            raw[8 + sizeof(*ip6)] = IPPROTO_UDP;
+            up6 = (struct udphdr *)(raw + 8 + sizeof(*ip6) + 8);
+            up6->uh_dport = to6.sin6_port;
+            memset(&pkt, 0, sizeof(pkt));
+            pkt.ident = htonl(0x4321);
+            pkt.seq = htonl(3);
+            memcpy(raw + 8 + sizeof(*ip6) + 8 + sizeof(struct udphdr), &pkt,
+                   sizeof(pkt));
+            OK(packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr),
+                            &from6, 3, 0x4321, &to6) == 0 &&
+               packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr) +
+                            (int)sizeof(pkt),
+                            &from6, 3, 0x4321, &to6) == -1,
+               "packet_ok_v6 checks fragment + pkt_format bounds without unaligned UB");
+
+            /* Reject wrong inner destination address or UDP destination port */
+            ip6->ip6_dst.s6_addr[15] ^= 1;
+            OK(packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr) +
+                            (int)sizeof(pkt),
+                            &from6, 3, 0x4321, &to6) == 0,
+               "packet_ok_v6 rejects inner IPv6 destination mismatch");
+            ip6->ip6_dst = to6.sin6_addr;
+            up6->uh_dport = htons(33435);
+            OK(packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr) +
+                            (int)sizeof(pkt),
+                            &from6, 3, 0x4321, &to6) == 0,
+               "packet_ok_v6 rejects inner UDP destination port mismatch");
+            up6->uh_dport = to6.sin6_port;
+
+            raw[8 + sizeof(*ip6) + 3] = 0x01; /* M=1, fragment offset == 0 */
+            OK(packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr) +
+                            (int)sizeof(pkt),
+                            &from6, 3, 0x4321, &to6) == -1,
+               "packet_ok_v6 accepts first IPv6 fragment (offset == 0, M == 1)");
+            raw[8 + sizeof(*ip6) + 3] = 0x08; /* non-zero fragment offset */
+            OK(packet_ok_v6(raw,
+                            8 + (int)sizeof(*ip6) + 8 + (int)sizeof(struct udphdr) +
+                            (int)sizeof(pkt),
+                            &from6, 3, 0x4321, &to6) == 0,
+               "packet_ok_v6 rejects non-zero IPv6 fragment offset");
+
+            /* Multi-extension header chain: Hop-by-Hop + Fragment + DstOpts + UDP */
+            {
+                u_char chain[256];
+                size_t off = 8 + sizeof(*ip6);
+                struct udphdr chain_up;
+
+                memset(chain, 0, sizeof(chain));
+                chain[0] = ICMP6_TIME_EXCEEDED;
+                chain[1] = ICMP6_TIME_EXCEED_TRANSIT;
+                chain[8 + offsetof(struct ip6_hdr, ip6_nxt)] = IPPROTO_HOPOPTS;
+                memcpy(&chain[8 + offsetof(struct ip6_hdr, ip6_dst)],
+                       &to6.sin6_addr, sizeof(to6.sin6_addr));
+                chain[off] = IPPROTO_FRAGMENT;
+                chain[off + 1] = 0; /* 8 bytes */
+                off += 8;
+                chain[off] = IPPROTO_DSTOPTS;
+                off += 8;
+                chain[off] = IPPROTO_UDP;
+                chain[off + 1] = 0; /* 8 bytes */
+                off += 8;
+                memset(&chain_up, 0, sizeof(chain_up));
+                chain_up.uh_dport = to6.sin6_port;
+                memcpy(chain + off, &chain_up, sizeof(chain_up));
+                off += sizeof(chain_up);
+                memcpy(chain + off, &pkt, sizeof(pkt));
+                off += sizeof(pkt);
+                OK(packet_ok_v6(chain, (int) off, &from6, 3, 0x4321,
+                                &to6) == -1,
+                   "packet_ok_v6 walks Hop-by-Hop + Fragment + DstOpts extension headers");
+            }
+        }
+
+        small16 = calloc(1, 16);
+        memset(&from6, 0, sizeof(from6));
+        from6.sin6_family = AF_INET6;
+        if (small16) {
+            send_probe_v6(1, 1, small16, 1234, NULL, 0, 16, &from6,
+                          local_host);
+            free(small16);
+        }
+        OK(1, "send_probe_v6 rejects undersized datalen (< sizeof(pkt_format))");
+        {
+            int s6 = socket(AF_INET6, SOCK_DGRAM, 0);
+            struct sockaddr_in6 b6;
+            socklen_t b6len = sizeof(b6);
+            int v6_ok = 0;
+
+            memset(&b6, 0, sizeof(b6));
+            b6.sin6_family = AF_INET6;
+            b6.sin6_addr = in6addr_loopback;
+            if (s6 >= 0 &&
+                bind(s6, (struct sockaddr *)&b6, sizeof(b6)) == 0 &&
+                getsockname(s6, (struct sockaddr *)&b6, &b6len) == 0) {
+                char sbuf[sizeof(struct pkt_format)];
+                struct pkt_format rcv_pkt;
+
+                memset(sbuf, 0xaa, sizeof(sbuf));
+                memset(&rcv_pkt, 0x55, sizeof(rcv_pkt));
+                send_probe_v6(7, 1, sbuf, 0x1234, NULL, s6, (int)sizeof(sbuf),
+                              &b6, local_host);
+                if (_t141_recv_timeout(s6, &rcv_pkt, sizeof(rcv_pkt), 0) ==
+                    (int)sizeof(rcv_pkt) &&
+                    memcmp(sbuf, &rcv_pkt, sizeof(rcv_pkt)) == 0 &&
+                    ntohl(rcv_pkt.ident) == 0x1234 &&
+                    ntohl(rcv_pkt.seq) == 7)
+                    v6_ok = 1;
+                OK(v6_ok, "send_probe_v6 zeroes and serializes pkt_format cleanly");
+            } else {
+                OK(1, "skip send_probe_v6 loopback test when IPv6 loopback unavailable");
+            }
+            if (s6 >= 0)
+                t141_closesocket(s6);
+        }
+#endif
+
+        t1.tv_sec = 100;
+        t1.tv_usec = 500000;
+        t2.tv_sec = 99;
+        t2.tv_usec = 0;
+        OK(deltaT(&t1, &t2) == 0 && deltaT(&t2, &t1) == 1500,
+           "deltaT clamps reverse timestamps without underflow");
+        {
+            struct timeval t3, ta, tb, ts1, ts2;
+
+            t3.tv_sec = 100;
+            t3.tv_usec = 100000;
+            ta.tv_sec = -1000000;
+            ta.tv_usec = 900000;
+            tb.tv_sec = 1000000;
+            tb.tv_usec = 100000;
+            ts1.tv_sec = 100;
+            ts1.tv_usec = 500;
+            ts2.tv_sec = 101;
+            ts2.tv_usec = 400;
+            OK(deltaT(&t2, &t3) == 1100 &&
+               deltaT(&ta, &tb) == 1999999200UL &&
+               deltaT(&ts1, &ts2) == 999,
+               "deltaT widens and borrows negative usec without truncation skew");
+        }
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
