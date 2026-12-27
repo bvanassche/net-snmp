@@ -316,6 +316,30 @@ _mteEvent_fire_set(    struct mteEvent    *event,
                        oid *suffix, size_t sfx_len );
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
+static int
+_mteEvent_aborted(const struct mteEvent *entry, int ev_was_active,
+                  const struct mteTrigger *trigger, int trig_was_active)
+{
+    if (!entry || entry->deleted || (entry->flags & MTE_EVENT_FLAG_NO_OWNER))
+        return 1;
+    if (ev_was_active &&
+        (entry->flags & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                         MTE_EVENT_FLAG_VALID)) !=
+        (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+         MTE_EVENT_FLAG_VALID))
+        return 1;
+    if (!trigger)
+        return 0;
+    if (trigger->deleted)
+        return 1;
+    if (trig_was_active &&
+        (trigger->flags & (MTE_TRIGGER_FLAG_ENABLED |
+                           MTE_TRIGGER_FLAG_ACTIVE)) !=
+        (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE))
+        return 1;
+    return 0;
+}
+
 int
 mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
                struct mteTrigger *trigger,    /* Trigger that fired */
@@ -323,6 +347,9 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
 {
     struct mteEvent *entry;
     int fired = 0;
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    int trig_was_active;
+#endif
     netsnmp_variable_list owner_var, event_var;
 
     DEBUGMSGTL(("disman:event:fire", "Event fired (%s, %s)\n",
@@ -352,6 +379,12 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
         return -1;
     }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    trig_was_active = trigger &&
+        ((trigger->flags & (MTE_TRIGGER_FLAG_ENABLED |
+                            MTE_TRIGGER_FLAG_ACTIVE)) ==
+         (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE));
+#endif
     entry->in_use++;
 
     if (entry->mteEventActions & MTE_EVENT_NOTIFICATION) {
@@ -360,7 +393,7 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
         fired = 1;
     }
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-    if (!entry->deleted && (!trigger || !trigger->deleted) &&
+    if (!_mteEvent_aborted(entry, 1, trigger, trig_was_active) &&
         (entry->mteEventActions & MTE_EVENT_SET)) {
         DEBUGMSGTL(("disman:event:fire", "Firing set event\n"));
         _mteEvent_fire_set( entry, trigger, suffix, s_len );
@@ -478,6 +511,15 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
     int strictOrdering = netsnmp_ds_get_boolean(
                              NETSNMP_DS_APPLICATION_ID,
                              NETSNMP_DS_AGENT_STRICT_DISMAN);
+    int ev_was_active =
+        (entry->flags & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                         MTE_EVENT_FLAG_VALID)) ==
+        (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+         MTE_EVENT_FLAG_VALID);
+    int trig_was_active = trigger &&
+        ((trigger->flags & (MTE_TRIGGER_FLAG_ENABLED |
+                            MTE_TRIGGER_FLAG_ACTIVE)) ==
+         (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE));
 
     var = (netsnmp_variable_list *)SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
     if (!var)
@@ -544,7 +586,8 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
     }
     if (v2) {
         netsnmp_query_get(v2, s);
-        if (entry->deleted || (trigger && trigger->deleted)) {
+        if (_mteEvent_aborted(entry, ev_was_active, trigger,
+                              trig_was_active)) {
             snmp_free_varbind(var);
             return 0;
         }
@@ -563,7 +606,8 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
                 ;
             mteObjects_internal_vblist(v2, entry->mteNotifyObjects, trigger, s);
         }
-        if (entry->deleted || trigger->deleted) {
+        if (_mteEvent_aborted(entry, ev_was_active, trigger,
+                              trig_was_active)) {
             snmp_free_varbind(var);
             return 0;
         }

@@ -1610,6 +1610,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
 
 out:
 #undef _MTE_ENTRY_ABORTED
+    entry->mteTriggerFired = NULL;
     snmp_free_varbind(var);
     snmp_free_varbind(dvar);
     snmp_reset_var_buffers(&sysUT_var);
@@ -1687,6 +1688,7 @@ mteTrigger_disable( struct mteTrigger *entry )
         snmp_alarm_unregister( entry->alarm );
         entry->alarm = 0;
     }
+    entry->mteTriggerFired = NULL;
     snmp_free_varbind(entry->old_results);
     entry->old_results = NULL;
     snmp_free_varbind(entry->old_deltaDs);

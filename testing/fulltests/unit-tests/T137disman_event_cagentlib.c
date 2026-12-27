@@ -428,6 +428,24 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 resp->errstat = SNMP_ERR_GENERR;
             } else if (_t137_phase == 96 && req_len == 10 && req_oid[8] == 24) {
                 resp->errstat = SNMP_ERR_GENERR;
+            } else if (req_len == 10 && req_oid[8] == 25) {
+                if (_t137_self_dis_trig) {
+                    _t137_self_dis_trig->flags &= ~MTE_TRIGGER_FLAG_ENABLED;
+                    mteTrigger_disable(_t137_self_dis_trig);
+                    _t137_self_dis_trig = NULL;
+                }
+                val = 77;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
+            } else if (req_len == 10 && req_oid[8] == 10 && req_oid[9] == 2) {
+                if (_t137_phase == 2) {
+                    snmp_pdu_add_variable(resp, req_oid, req_len,
+                                          SNMP_NOSUCHINSTANCE, NULL, 0);
+                } else {
+                    val = 42;
+                    snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                          &val, sizeof(val));
+                }
             } else {
                 val = 100;
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
@@ -2020,6 +2038,80 @@ test_main(void)
                 mteTrigger_removeEntry(tr_sd);
         }
 #endif
+        {
+            static const oid abs_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10, 2 };
+            static const oid obj_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 25, 0 };
+            static const oid trap_oid[] = { 1, 3, 6, 1, 2, 1, 88, 2, 0, 1 };
+            netsnmp_tdata_row *tr_ab = mteTrigger_createEntry("o137", "abs_dis", 0);
+            netsnmp_tdata_row *ev_ab = mteEvent_createEntry("_snmpd", "ev_abs_dis", 0);
+            netsnmp_tdata_row *ob_ab = mteObjects_createEntry("o137", "sd_obj", 1, 0);
+            struct mteTrigger *ta = tr_ab ? (struct mteTrigger *)tr_ab->data : NULL;
+            struct mteEvent *ea = ev_ab ? (struct mteEvent *)ev_ab->data : NULL;
+            struct mteObject *oa = ob_ab ? (struct mteObject *)ob_ab->data : NULL;
+
+            if (ta && ea && oa) {
+                ta->session = cli;
+                memcpy(ta->mteTriggerValueID, abs_oid, sizeof(abs_oid));
+                ta->mteTriggerValueID_len = OID_LENGTH(abs_oid);
+                ta->mteTriggerTest = MTE_TRIGGER_EXISTENCE;
+                ta->mteTExTest = MTE_EXIST_ABSENT;
+                strlcpy(ta->mteTriggerOOwner, "o137",
+                        sizeof(ta->mteTriggerOOwner));
+                strlcpy(ta->mteTriggerObjects, "sd_obj",
+                        sizeof(ta->mteTriggerObjects));
+                strlcpy(ta->mteTExEvOwner, "_snmpd",
+                        sizeof(ta->mteTExEvOwner));
+                strlcpy(ta->mteTExEvent, "ev_abs_dis",
+                        sizeof(ta->mteTExEvent));
+                ta->flags = MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                            MTE_TRIGGER_FLAG_VALID;
+
+                memcpy(oa->mteObjectID, obj_oid, sizeof(obj_oid));
+                oa->mteObjectID_len = OID_LENGTH(obj_oid);
+                oa->flags = MTE_OBJECT_FLAG_ACTIVE | MTE_OBJECT_FLAG_VALID;
+
+                ea->session = cli;
+                ea->mteEventActions = MTE_EVENT_NOTIFICATION;
+                memcpy(ea->mteNotification, trap_oid, sizeof(trap_oid));
+                ea->mteNotification_len = OID_LENGTH(trap_oid);
+                strlcpy(ea->mteNotifyOwner, "_snmpd",
+                        sizeof(ea->mteNotifyOwner));
+                strlcpy(ea->mteNotifyObjects, "_triggerFire",
+                        sizeof(ea->mteNotifyObjects));
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                ea->mteEventActions |= MTE_EVENT_SET;
+                memcpy(ea->mteSetOID, obj_oid, sizeof(obj_oid));
+                ea->mteSetOID_len = OID_LENGTH(obj_oid);
+                ea->mteSetValue = 2;
+                _t137_set_calls = 0;
+#endif
+                ea->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                            MTE_EVENT_FLAG_VALID;
+
+                _t137_phase = 0;
+                mteTrigger_run(0, ta);
+                OK(ta->old_results != NULL && ta->mteTriggerFired == NULL,
+                   "absent self-disable baseline poll clears mteTriggerFired");
+
+                _t137_phase = 2;
+                _t137_self_dis_trig = ta;
+                mteTrigger_run(0, ta);
+                OK(_t137_self_dis_trig == NULL &&
+                   ta->mteTriggerFired == NULL && ta->old_results == NULL &&
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                   _t137_set_calls == 0 &&
+#endif
+                   !(ta->flags & MTE_TRIGGER_FLAG_ENABLED),
+                   "absent trigger disabling in notify query clears mteTriggerFired and aborts set");
+                _t137_self_dis_trig = NULL;
+            }
+            if (ob_ab)
+                mteObjects_removeEntry(ob_ab);
+            if (ev_ab)
+                mteEvent_removeEntry(ev_ab);
+            if (tr_ab)
+                mteTrigger_removeEntry(tr_ab);
+        }
     }
 
 #ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
