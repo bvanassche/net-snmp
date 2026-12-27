@@ -769,6 +769,90 @@ schedTable_findEntry(const char *schedOwner, const char *schedName)
     return row;
 }
 
+struct sched_destroyed_entry {
+    char            owner[SCHED_STR1_LEN + 1];
+    char            name[SCHED_STR1_LEN + 1];
+    struct sched_destroyed_entry *next;
+};
+
+static struct sched_destroyed_entry *sched_destroyed;
+
+static struct sched_destroyed_entry *
+_sched_find_destroyed(const char *owner, const char *name,
+                      struct sched_destroyed_entry ***prev_out)
+{
+    struct sched_destroyed_entry **pp, *cur;
+    const char *own = owner ? owner : "";
+
+    for (pp = &sched_destroyed; (cur = *pp) != NULL; pp = &cur->next) {
+        if (strcmp(cur->owner, own) == 0 && strcmp(cur->name, name) == 0) {
+            if (prev_out)
+                *prev_out = pp;
+            return cur;
+        }
+    }
+    if (prev_out)
+        *prev_out = NULL;
+    return NULL;
+}
+
+void
+schedTable_unmarkDestroyed(const char *schedOwner, const char *schedName)
+{
+    struct sched_destroyed_entry **pp, *cur;
+
+    if (!schedName)
+        return;
+    cur = _sched_find_destroyed(schedOwner, schedName, &pp);
+    if (cur && pp) {
+        *pp = cur->next;
+        free(cur);
+    }
+}
+
+void
+schedTable_markDestroyed(const char *schedOwner, const char *schedName)
+{
+    struct sched_destroyed_entry *node;
+    const char *owner = schedOwner ? schedOwner : "";
+    size_t olen, nlen;
+
+    if (!schedName || _sched_find_destroyed(owner, schedName, NULL) != NULL)
+        return;
+    node = calloc(1, sizeof(*node));
+    if (!node)
+        return;
+    olen = strlen(owner);
+    if (olen > SCHED_STR1_LEN)
+        olen = SCHED_STR1_LEN;
+    memcpy(node->owner, owner, olen);
+    nlen = strlen(schedName);
+    if (nlen > SCHED_STR1_LEN)
+        nlen = SCHED_STR1_LEN;
+    memcpy(node->name, schedName, nlen);
+    node->next = sched_destroyed;
+    sched_destroyed = node;
+}
+
+int
+schedTable_isDestroyed(const char *schedOwner, const char *schedName)
+{
+    if (!schedName)
+        return 0;
+    return _sched_find_destroyed(schedOwner, schedName, NULL) != NULL;
+}
+
+void
+schedTable_clearDestroyed(void)
+{
+    while (sched_destroyed != NULL) {
+        struct sched_destroyed_entry *next = sched_destroyed->next;
+
+        free(sched_destroyed);
+        sched_destroyed = next;
+    }
+}
+
 /*
  * create a new row in the table 
  */

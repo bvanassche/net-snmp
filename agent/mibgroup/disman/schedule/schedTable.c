@@ -109,6 +109,7 @@ shutdown_schedTable(void)
         netsnmp_table_registration_info_free(table_info);
         table_info = NULL;
     }
+    schedTable_clearDestroyed();
 }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -696,14 +697,21 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDGO:
                     entry->flags |= SCHEDULE_FLAG_ACTIVE;
                     entry->flags |= SCHEDULE_FLAG_VALID;
+                    schedTable_unmarkDestroyed(entry->schedOwner,
+                                               entry->schedName);
                     recalculate = 1;
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= SCHEDULE_FLAG_VALID;
+                    schedTable_unmarkDestroyed(entry->schedOwner,
+                                               entry->schedName);
                     recalculate = 1;
                     break;
 
                 case RS_DESTROY:
+                    if (entry->schedStorageType != ST_READONLY)
+                        schedTable_markDestroyed(entry->schedOwner,
+                                                 entry->schedName);
                     netsnmp_remove_tdata_row(request, row);
                     schedTable_removeEntry(row);
                     entry = NULL;

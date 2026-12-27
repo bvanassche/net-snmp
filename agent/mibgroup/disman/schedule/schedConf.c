@@ -427,6 +427,11 @@ parse_schedTable( const char *token, char *line )
         config_perror("reserved schedOwner");
         return;
     }
+    if (schedTable_isDestroyed(owner, name)) {
+        DEBUGMSGTL(("disman:schedule:conf",
+                    "skipping destroyed entry (%s, %s)\n", owner, name));
+        return;
+    }
     if (schedTable_findEntry(owner, name) != NULL) {
         DEBUGMSGTL(("disman:schedule:conf",
                     "preserving existing entry (%s, %s)\n", owner, name));
@@ -582,6 +587,7 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
         else
             snmp_log(LOG_ERR, "store_schedTable: line buffer too small\n");
     }
+    schedTable_clearDestroyed();
     DEBUGMSGTL(( "disman:schedule:conf", "  done.\n"));
     return SNMPERR_SUCCESS;
 }

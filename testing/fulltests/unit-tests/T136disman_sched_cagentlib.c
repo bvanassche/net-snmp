@@ -1106,6 +1106,7 @@ init_schedTable();
             char reload_line[] = "\"o136\" \"rel\" \"stale\" 30 0x00000000000000000000000000000000000000000000 \"\" .1.3.6.1.2.1.1.4.0 1 1 3";
             struct _t136_log_ctx lctx;
             netsnmp_log_handler *logh;
+            long rs_del = RS_DESTROY;
 
             nv_row = schedTable_createEntry("o136", "rel");
             if (nv_row && nv_row->data) {
@@ -1136,9 +1137,94 @@ init_schedTable();
                    schedTable_findEntry("o136", "rel") == nv_row &&
                    strcmp(nv_entry->schedDescr, "keep") == 0,
                    "parse_schedTable skips live dynamic rows without config_perror");
-                schedTable_removeEntry(nv_row);
+
+                /* Destroy via COMMIT and verify unstored reload does not resurrect */
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "rel", 3);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                netsnmp_insert_tdata_row(req, nv_row);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs_del);
+                req->requestvb = &vb;
+                reqinfo->mode = MODE_SET_COMMIT;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                parse_schedTable("_schedTable", reload_line);
+                OK(schedTable_findEntry("o136", "rel") == NULL,
+                   "parse_schedTable does not resurrect RS_DESTROYed row before store");
+
+                /* Aborted RS_CREATEANDGO (RESERVE2 -> UNDO) must preserve destroyed tombstone */
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "rel", 3);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                snmp_reset_var_buffers(&vb);
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, RS_CREATEANDGO);
+                req->requestvb = &vb;
+                reqinfo->mode = MODE_SET_RESERVE2;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                reqinfo->mode = MODE_SET_UNDO;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                parse_schedTable("_schedTable", reload_line);
+                OK(schedTable_isDestroyed("o136", "rel") != 0 &&
+                   schedTable_findEntry("o136", "rel") == NULL,
+                   "failed RS_CREATEANDGO UNDO preserves destroyed tombstone against reload");
+
+                /* Committed RS_CREATEANDGO unmarks destroyed tombstone */
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "rel", 3);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                req->requestvb = &vb;
+                reqinfo->mode = MODE_SET_RESERVE2;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                reqinfo->mode = MODE_SET_COMMIT;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK(schedTable_isDestroyed("o136", "rel") == 0 &&
+                   schedTable_findEntry("o136", "rel") != NULL,
+                   "committed RS_CREATEANDGO clears destroyed tombstone");
+
+                store_schedTable(0, 0, NULL, NULL);
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
             } else {
                 OK(0, "setup schedule reload test row");
+                OK(0, "setup schedule destroy-resurrection test row");
             }
         }
 

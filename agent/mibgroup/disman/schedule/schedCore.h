@@ -86,6 +86,10 @@ netsnmp_tdata_row *
       schedTable_createEntry(const char *schedOwner, const char *schedName);
 netsnmp_tdata_row *
       schedTable_findEntry(  const char *schedOwner, const char *schedName);
+void  schedTable_markDestroyed(const char *schedOwner, const char *schedName);
+void  schedTable_unmarkDestroyed(const char *schedOwner, const char *schedName);
+int   schedTable_isDestroyed(const char *schedOwner, const char *schedName);
+void  schedTable_clearDestroyed(void);
 void  schedTable_removeEntry(netsnmp_tdata_row *row);
 void  sched_callback(        unsigned int reg, void *magic );
 void  sched_nextTime(        struct schedTable_entry *entry );
