@@ -2034,13 +2034,19 @@ test_main(void)
         ctl6 = _t140_make_ctl("o140", "v6unit");
         if (ctl6) {
             free(ctl6->pingCtlTargetAddress);
-            ctl6->pingCtlTargetAddress = strdup("::1");
-            ctl6->pingCtlTargetAddressLen = 3;
+            ctl6->pingCtlTargetAddress = strdup("");
+            ctl6->pingCtlTargetAddressLen = 0;
             ctl6->pingCtlTargetAddressType = 2;
+            ctl6->timer_id = 77;
             init_resultsTable(ctl6);
             res6 = ctl6->pingResults;
+            run_ping(0, ctl6);
+            OK(res6 != NULL && ctl6->timer_id == 0 &&
+               res6->pingResultsOperStatus == 3,
+               "IPv6 run_ping handles invalid target safely, clears timer_id, and sets completed(3)");
 
             /* Verify gather_statistics with !timing and LONG_MAX */
+            init_resultsTable(ctl6);
             memset(outpack, 0, sizeof(outpack));
             netsnmp_get_monotonic_clock(&tvrecv);
             memset(pktbuf, 0, sizeof(pktbuf));
@@ -2198,6 +2204,100 @@ test_main(void)
                                  &tsum2, &confirm_flag, &confirm, &pipesize);
             OK(rc_pr1 == 1 && rc_pr2 == 0,
                "parse_reply rejects truncated nexthdr==44 error packet and accepts echo reply");
+            /* main_loop() poll() timeout accounting (F_FLOOD_POLL + not_ours) */
+            {
+                int fd_sock, sink_sock;
+                struct sockaddr_in6 fd_addr, sink_addr;
+                socklen_t slen = sizeof(fd_addr);
+                struct timeval tv_start;
+                int dl = 0, sw = 80;
+                char junk[4] = { 1, 2, 3, 4 };
+                uint8_t ml_pkt[128];
+
+                fd_sock = socket(AF_INET6, SOCK_DGRAM, 0);
+                sink_sock = socket(AF_INET6, SOCK_DGRAM, 0);
+                if (fd_sock >= 0 && sink_sock >= 0) {
+                    int brc;
+
+                    memset(&fd_addr, 0, sizeof(fd_addr));
+                    fd_addr.sin6_family = AF_INET6;
+                    fd_addr.sin6_addr = in6addr_loopback;
+                    memset(&sink_addr, 0, sizeof(sink_addr));
+                    sink_addr.sin6_family = AF_INET6;
+                    sink_addr.sin6_addr = in6addr_loopback;
+                    brc = bind(fd_sock, (struct sockaddr *)&fd_addr,
+                               sizeof(fd_addr));
+                    brc |= getsockname(fd_sock, (struct sockaddr *)&fd_addr,
+                                       &slen);
+                    slen = sizeof(sink_addr);
+                    brc |= bind(sink_sock, (struct sockaddr *)&sink_addr,
+                                sizeof(sink_addr));
+                    brc |= getsockname(sink_sock,
+                                       (struct sockaddr *)&sink_addr, &slen);
+                    if (brc == 0) {
+                        unsigned long before_hist =
+                            pingProbeHistoryTable_count(ctl6);
+
+                        /* Pre-queue a non-matching packet so not_ours==1 */
+                        NETSNMP_IGNORE_RESULT(
+                            sendto(sink_sock, junk, sizeof(junk), 0,
+                                   (struct sockaddr *)&fd_addr,
+                                   sizeof(fd_addr)));
+                        init_resultsTable(ctl6);
+                        res6 = ctl6->pingResults;
+                        ctl6->pingCtlProbeCount = 1;
+                        ctl6->pingCtlTimeOut = 1;
+                        ctl6->probe_failed = 0;
+                        ctl6->test_failed = 0;
+                        ctl6->fail_series = 0;
+                        netsnmp_get_monotonic_clock(&tv_start);
+                        main_loop(ctl6, fd_sock, 1, ml_pkt, sizeof(ml_pkt),
+                                  0, NULL, &sink_addr, F_QUIET | F_FLOOD_POLL,
+                                  0, (char *)"loopback", 1000, 16, 0, 0,
+                                  outpack, &ident, &tv_start, &sw, &dl);
+                        OK(res6 != NULL && res6->pingResultsSendProbes == 1 &&
+                           res6->pingResultsProbeResponses == 0 &&
+                           pingProbeHistoryTable_count(ctl6) == before_hist + 1,
+                           "IPv6 main_loop poll() records timeout after F_FLOOD_POLL and not_ours");
+
+                        /* Normal F_QUIET mode & zero-probe guard must not block or loop */
+                        init_resultsTable(ctl6);
+                        res6 = ctl6->pingResults;
+                        ctl6->pingCtlProbeCount = 0;
+                        main_loop(ctl6, fd_sock, 1, ml_pkt, sizeof(ml_pkt),
+                                  0, NULL, &sink_addr, F_QUIET,
+                                  0, (char *)"loopback", 1000, 16, 0, 0,
+                                  outpack, &ident, &tv_start, &sw, &dl);
+                        OK(res6 != NULL && res6->pingResultsSendProbes == 0,
+                           "IPv6 main_loop breaks immediately when pingCtlProbeCount == 0");
+
+                        pingProbeHistoryTable_del(ctl6);
+                        before_hist = pingProbeHistoryTable_count(ctl6);
+                        ctl6->pingCtlProbeCount = 1;
+                        ctl6->pingCtlTimeOut = 1;
+                        ctl6->probe_failed = 0;
+                        ctl6->test_failed = 0;
+                        ctl6->fail_series = 0;
+                        netsnmp_get_monotonic_clock(&tv_start);
+                        main_loop(ctl6, fd_sock, 1, ml_pkt, sizeof(ml_pkt),
+                                  0, NULL, &sink_addr, F_QUIET,
+                                  0, (char *)"loopback", 1000, 16, 0, 0,
+                                  outpack, &ident, &tv_start, &sw, &dl);
+                        OK(res6 != NULL && res6->pingResultsSendProbes == 1 &&
+                           res6->pingResultsProbeResponses == 0 &&
+                           pingProbeHistoryTable_count(ctl6) == before_hist + 1,
+                           "IPv6 main_loop normal mode records timeout once pingCtlTimeOut elapses");
+                    } else {
+                        OK(1, "skip main_loop IPv6 test when loopback bind fails");
+                    }
+                } else {
+                    OK(1, "skip main_loop IPv6 test when AF_INET6 unavailable");
+                }
+                if (fd_sock >= 0)
+                    t140_closesocket(fd_sock);
+                if (sink_sock >= 0)
+                    t140_closesocket(sink_sock);
+            }
         }
 
         install_filter(-1, &ident);

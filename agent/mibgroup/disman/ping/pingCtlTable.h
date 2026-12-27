@@ -88,7 +88,6 @@
 # include <net/if.h>
 #endif
 #include <ctype.h>
-#include <sched.h>
 #ifdef __linux__
 # include <linux/sockios.h>
 # include <linux/errqueue.h>
@@ -405,7 +404,8 @@ int             __schedule_exit(int, long *, long *);
 int             pinger(int, int, int, char *, struct sockaddr_in6 *, int *,
                        int, int, int, int, int, char *, int *, int *,
                        int *, int *, uint16_t *, long *, long *, long *,
-                       long *, int *, int *, int *, struct timeval *);
+                       long *, int *, int *, int *, struct timeval *,
+                       int *);
 void            sock_setbufs(int, int, int);
 void            setup(int, int, int, int, int, int, int, char *, int *,
                       struct timeval *, int *, int *);

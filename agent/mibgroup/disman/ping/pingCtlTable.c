@@ -42,7 +42,6 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #include <netdb.h>
 #include <netinet/in.h>
 
-#include <linux/param.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <arpa/inet.h>
@@ -51,6 +50,16 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #include "pingResultsTable.h"
 #include "pingProbeHistoryTable.h"
 #include "header_complex.h"
+
+#if defined(_AIX) && !defined(MSG_DONTWAIT) && defined(MSG_NONBLOCK)
+#define MSG_DONTWAIT MSG_NONBLOCK
+#endif
+
+#ifdef MSG_DONTWAIT
+#define PING_MSG_DONTWAIT MSG_DONTWAIT
+#else
+#define PING_MSG_DONTWAIT 0
+#endif
 
 #ifdef NETSNMP_ENABLE_IPV6
 #ifndef SOL_IPV6
@@ -76,7 +85,9 @@ void pingCtlTable_cleaner(struct header_complex_index *thestuff);
 static char rcvd_tbl[MAX_DUP_CHK / 8];
 
 static volatile int    exiting;
+#ifdef NETSNMP_ENABLE_IPV6
 static volatile int    status_snapshot;
+#endif
 
 
 /*
@@ -1016,7 +1027,6 @@ store_pingCtlTable(int majorID, int minorID, void *serverarg,
 
         if (StorageTmp->storageType == ST_NONVOLATILE ||
             StorageTmp->storageType == ST_PERMANENT) {
-
             snmpd_store_config_formatted("store_pingCtlTable",
                                          format_pingCtlTable, StorageTmp);
         }
@@ -2402,6 +2412,335 @@ send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
 }
 
 
+#ifdef NETSNMP_ENABLE_IPV6
+static void
+_ping_run_v6(struct pingCtlTable_data *item,
+             const struct sockaddr_in6 *resolved)
+{
+    int             hold = 0, packlen = 0;
+    uint8_t        *packet = NULL;
+    char           *target = NULL;
+    struct sockaddr_in6 firsthop;
+    int             socket_errno = 0;
+    struct icmp6_filter filter;
+    int             err = 0;
+
+    int             icmp_sock = -1;
+    int             uid = 0;
+    struct sockaddr_in6 source;
+    int             preload = 0;
+    unsigned char   cmsgbuf[4096];
+    int             cmsglen = 0;
+    struct sockaddr_in6 whereto;    /* who to ping */
+    int             options = 0;
+    char           *hostname = NULL;
+    char           *device = NULL;
+    int             interval = 1000;        /* interval between packets (msec) */
+#ifdef IPV6_MTU_DISCOVER
+    int             pmtudisc = -1;
+#endif
+    int             datalen = DEFDATALEN;
+    int             timing = 0;     /* flag to do timing */
+    int             working_recverr = 0;
+    uint32_t        flowlabel = 0;
+
+    int             ident = 0;      /* process id to identify our packets */
+    u_char         *outpack = NULL;
+    struct timeval  start_time;
+    int             screen_width = INT_MAX;
+    int             deadline = 0;   /* time to die */
+    int             timeout = 0;
+
+    timeout = item->pingCtlTimeOut;
+    if (item->pingCtlDataSize == 0)
+        datalen = DEFDATALEN;
+    else if (item->pingCtlDataSize < sizeof(struct timeval))
+        datalen = (int) sizeof(struct timeval);
+    else if (item->pingCtlDataSize > 65487UL)
+        datalen = 65487;
+    else
+        datalen = (int) item->pingCtlDataSize;
+
+    memset(&source, 0, sizeof(source));
+    memset(cmsgbuf, 0, sizeof(cmsgbuf));
+    memset(rcvd_tbl, 0, sizeof(rcvd_tbl));
+    uid = getuid();
+
+    source.sin6_family = AF_INET6;
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    source.sin6_len = sizeof(source);
+#endif
+    memset(&firsthop, 0, sizeof(firsthop));
+    firsthop.sin6_family = AF_INET6;
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    firsthop.sin6_len = sizeof(firsthop);
+#endif
+    preload = 1;
+
+    target = item->pingCtlTargetAddress;
+    if (!target || target[0] == '\0') {
+        snmp_log(LOG_ERR, "pingCtlTable: empty IPv6 target address\n");
+        goto out_v6;
+    }
+
+    memset(&whereto, 0, sizeof(struct sockaddr_in6));
+    whereto.sin6_family = AF_INET6;
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    whereto.sin6_len = sizeof(whereto);
+#endif
+    whereto.sin6_port = htons(IPPROTO_ICMPV6);
+
+    if (resolved != NULL) {
+        whereto = *resolved;
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+        whereto.sin6_len = sizeof(whereto);
+#endif
+        whereto.sin6_port = htons(IPPROTO_ICMPV6);
+    } else if (inet_pton(AF_INET6, target, &whereto.sin6_addr) <= 0) {
+        struct addrinfo *ai6 = host_serv(target, NULL, AF_INET6, 0);
+
+        if (ai6 == NULL || !ai6->ai_addr ||
+            ai6->ai_addrlen < (socklen_t) sizeof(struct sockaddr_in6)) {
+            snmp_log(LOG_ERR, "pingCtlTable: unknown IPv6 host %s\n", target);
+            if (ai6)
+                freeaddrinfo(ai6);
+            goto out_v6;
+        }
+        memcpy(&whereto.sin6_addr,
+               &((const struct sockaddr_in6 *) ai6->ai_addr)->sin6_addr, 16);
+#ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
+        whereto.sin6_scope_id =
+            ((const struct sockaddr_in6 *) ai6->ai_addr)->sin6_scope_id;
+#endif
+        freeaddrinfo(ai6);
+    }
+    options |= F_NUMERIC;
+    if (ipv6_addr_any(&firsthop.sin6_addr)) {
+        memcpy(&firsthop.sin6_addr, &whereto.sin6_addr, 16);
+#ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
+        firsthop.sin6_scope_id = whereto.sin6_scope_id;
+#endif
+    }
+
+    hostname = target;
+
+    if (ipv6_addr_any(&source.sin6_addr)) {
+        socklen_t       alen;
+        int             probe_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+
+        if (probe_fd < 0) {
+            snmp_log_perror("pingCtlTable: IPv6 datagram socket creation");
+            goto out_v6;
+        }
+        if (device) {
+#ifdef SO_BINDTODEVICE
+            if (setsockopt
+                (probe_fd, SOL_SOCKET, SO_BINDTODEVICE, device,
+                 strlen(device) + 1) == -1) {
+#endif
+#ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
+                if (((firsthop.sin6_addr.s6_addr[0] == 0xfe) &&
+                     ((firsthop.sin6_addr.s6_addr[1] & 0xc0) == 0x80)) ||
+                    (firsthop.sin6_addr.s6_addr[0] == 0xff &&
+                     firsthop.sin6_addr.s6_addr[1] == 0x02)) {
+                    unsigned int ifidx = 0;
+
+# ifdef HAVE_IF_NAMETOINDEX
+                    ifidx = if_nametoindex(device);
+# elif defined(__linux__) && defined(SIOCGIFINDEX)
+                    {
+                        struct ifreq ifr;
+
+                        memset(&ifr, 0, sizeof(ifr));
+                        strlcpy(ifr.ifr_name, device, sizeof(ifr.ifr_name));
+                        if (ioctl(probe_fd, SIOCGIFINDEX, &ifr) >= 0)
+                            ifidx = (unsigned int) ifr.ifr_ifindex;
+                    }
+# endif
+                    if (ifidx == 0) {
+                        snmp_log(LOG_ERR, "ping: unknown iface %s\n",
+                                 device);
+                        close(probe_fd);
+                        goto out_v6;
+                    }
+                    firsthop.sin6_scope_id = ifidx;
+                }
+#endif /* HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID */
+#ifdef SO_BINDTODEVICE
+            }
+#endif
+        }
+        firsthop.sin6_port = htons(1025);
+        if (connect
+            (probe_fd, (struct sockaddr *) &firsthop,
+             sizeof(firsthop)) == -1) {
+            snmp_log_perror("pingCtlTable: IPv6 probe connect");
+            close(probe_fd);
+            goto out_v6;
+        }
+        alen = sizeof(source);
+        if (getsockname(probe_fd, (struct sockaddr *) &source, &alen)
+            == -1) {
+            snmp_log_perror("pingCtlTable: IPv6 getsockname");
+            close(probe_fd);
+            goto out_v6;
+        }
+        source.sin6_port = 0;
+        close(probe_fd);
+    }
+
+    icmp_sock = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
+    socket_errno = errno;
+    if (icmp_sock < 0) {
+        errno = socket_errno;
+        snmp_log_perror("pingCtlTable: icmpv6 open socket");
+        goto out_v6;
+    }
+
+    if (whereto.sin6_addr.s6_addr[0] == 0xff) {
+        if (uid) {
+            if (interval < 1000) {
+                snmp_log(LOG_ERR,
+                         "ping: multicast ping with too short interval.\n");
+                goto out_v6;
+            }
+#if defined(IPV6_MTU_DISCOVER) && defined(IPV6_PMTUDISC_DO)
+            if (pmtudisc >= 0 && pmtudisc != IPV6_PMTUDISC_DO) {
+                snmp_log(LOG_ERR,
+                         "ping: multicast ping does not fragment.\n");
+                goto out_v6;
+            }
+#endif
+        }
+#if defined(IPV6_MTU_DISCOVER) && defined(IPV6_PMTUDISC_DO)
+        if (pmtudisc < 0)
+            pmtudisc = IPV6_PMTUDISC_DO;
+#endif
+    }
+
+#if defined(IPV6_MTU_DISCOVER)
+    if (pmtudisc >= 0) {
+        if (setsockopt
+            (icmp_sock, SOL_IPV6, IPV6_MTU_DISCOVER, &pmtudisc,
+             sizeof(pmtudisc)) == -1) {
+            snmp_log_perror("ping: IPV6_MTU_DISCOVER");
+            goto out_v6;
+        }
+    }
+#endif
+    if (bind(icmp_sock, (struct sockaddr *) &source, sizeof(source)) == -1) {
+        snmp_log_perror("ping: bind icmp socket");
+        goto out_v6;
+    }
+    if ((size_t) datalen >= sizeof(struct timeval))
+        timing = 1;
+    packlen = datalen + 8 + 4096 + 40 + 8;  /* 4096 for rthdr */
+    if (!(packet = (uint8_t *) malloc((u_int) packlen))) {
+        snmp_log(LOG_ERR, "ping: out of memory.\n");
+        goto out_v6;
+    }
+
+#if defined(IPV6_RECVERR) && defined(MSG_ERRQUEUE) && defined(SO_EE_ORIGIN_ICMP6)
+    working_recverr = 1;
+    hold = 1;
+    if (setsockopt
+        (icmp_sock, SOL_IPV6, IPV6_RECVERR, (char *) &hold, sizeof(hold))) {
+        DEBUGMSGTL(("pingCtlTable",
+                    "WARNING: kernel lacks IPV6_RECVERR support.\n"));
+        working_recverr = 0;
+    }
+#else
+    working_recverr = 0;
+#endif
+
+    hold = datalen + 8;
+    hold += ((hold + 511) / 512) * (40 + 16 + 64 + 160);
+    sock_setbufs(icmp_sock, hold, preload);
+
+    /*
+     * select icmp echo reply as icmp type to receive
+     */
+    ICMPV6_FILTER_SETBLOCKALL(&filter);
+
+    if (!working_recverr) {
+        ICMPV6_FILTER_SETPASS(ICMP6_DST_UNREACH, &filter);
+        ICMPV6_FILTER_SETPASS(ICMP6_PACKET_TOO_BIG, &filter);
+        ICMPV6_FILTER_SETPASS(ICMP6_TIME_EXCEEDED, &filter);
+        ICMPV6_FILTER_SETPASS(ICMP6_PARAM_PROB, &filter);
+    }
+
+    ICMPV6_FILTER_SETPASS(ICMP6_ECHO_REPLY, &filter);
+
+    err = setsockopt(icmp_sock, SOL_ICMPV6, ICMP6_FILTER, &filter,
+                     sizeof(struct icmp6_filter));
+
+    if (err < 0) {
+        snmp_log_perror("setsockopt(ICMP6_FILTER)");
+        goto out_v6;
+    }
+
+    {
+#if defined(IPV6_RECVHOPLIMIT) || defined(IPV6_HOPLIMIT)
+        int             on = 1;
+#endif
+        int             res = 0;
+
+#ifdef IPV6_RECVHOPLIMIT
+        res = setsockopt(icmp_sock, IPPROTO_IPV6, IPV6_RECVHOPLIMIT,
+                         &on, sizeof(on));
+#elif defined(IPV6_HOPLIMIT)
+        res = setsockopt(icmp_sock, IPPROTO_IPV6, IPV6_HOPLIMIT,
+                         &on, sizeof(on));
+#endif
+        if (res < 0) {
+            snmp_log_perror("can't receive hop limit");
+            goto out_v6;
+        }
+    }
+
+    DEBUGMSGTL(("pingCtlTable", "PING %s(%s) ", hostname,
+                pr_addr(&whereto.sin6_addr, options)));
+    if (flowlabel)
+        DEBUGMSGTL(("pingCtlTable", ", flow 0x%05x, ",
+                    (unsigned) ntohl(flowlabel)));
+    if (device || (options & F_NUMERIC)) {
+        DEBUGMSGTL(("pingCtlTable", "from %s %s: ",
+                    pr_addr_n(&source.sin6_addr), device ? device : ""));
+    }
+    DEBUGMSGTL(("pingCtlTable", "%d data bytes\n", datalen));
+
+    outpack = calloc(1, MAX_PACKET);
+    if (!outpack) {
+        snmp_log(LOG_ERR, "ping: out of memory.\n");
+        goto out_v6;
+    }
+
+    if (item->pingCtlDataFill && item->pingCtlDataFillLen > 0) {
+        int             i;
+
+        options |= F_PINGFILLED;
+        for (i = 0; i < datalen; i++)
+            outpack[8 + i] =
+                (u_char) item->pingCtlDataFill[i % item->pingCtlDataFillLen];
+    }
+
+    setup(icmp_sock, options, uid, timeout, preload, interval, datalen,
+          (char *) outpack, &ident, &start_time, &screen_width, &deadline);
+
+    main_loop(item, icmp_sock, preload, packet, packlen, cmsglen,
+              (char *) cmsgbuf, &whereto, options, uid, hostname,
+              interval, datalen, timing, working_recverr,
+              (char *) outpack, &ident, &start_time, &screen_width,
+              &deadline);
+
+out_v6:
+    if (icmp_sock >= 0)
+        close(icmp_sock);
+    free(packet);
+    free(outpack);
+}
+#endif /* NETSNMP_ENABLE_IPV6 */
+
 static int
 _ping_record_failed_probe(struct pingCtlTable_data *item,
                           unsigned char trap_bits, unsigned long response,
@@ -2543,6 +2882,11 @@ run_ping(unsigned int clientreg, void *clientarg)
                         ai->ai_canonname ? ai->ai_canonname : host,
                         addrstr ? addrstr : "?", datalen));
             readloop(item, ai, datalen, minrtt, maxrtt, averagertt, pid);
+#ifdef NETSNMP_ENABLE_IPV6
+        } else if (ai && ai->ai_family == AF_INET6 && ai->ai_addr &&
+                   ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6)) {
+            _ping_run_v6(item, (const struct sockaddr_in6 *) ai->ai_addr);
+#endif
         } else if (ai) {
             snmp_log(LOG_ERR, "unknown address family %d\n", ai->ai_family);
         } else {
@@ -2556,269 +2900,11 @@ run_ping(unsigned int clientreg, void *clientarg)
         if (ai)
             freeaddrinfo(ai);
     }
+#ifdef NETSNMP_ENABLE_IPV6
     else if (item->pingCtlTargetAddressType == 2) {
-
-        int             hold = 0, packlen = 0;
-        u_char         *packet = NULL;
-        char           *target = NULL;
-        struct sockaddr_in6 firsthop;
-        int             socket_errno = 0;
-        struct icmp6_filter filter;
-        int             err = 0, csum_offset = 0, sz_opt = 0;
-
-        static int      icmp_sock = 0;
-        int             uid = 0;
-        struct sockaddr_in6 source;
-        int             preload = 0;
-        static unsigned char cmsgbuf[4096];
-        static int      cmsglen = 0;
-        struct sockaddr_in6 whereto;    /* who to ping */
-        int             options = 0;
-        char           *hostname = NULL;
-        char           *device = NULL;
-        int             interval = 1000;        /* interval between packets (msec) */
-        int             pmtudisc = -1;
-        int             datalen = DEFDATALEN;
-        int             timing = 0;     /* flag to do timing */
-        int             working_recverr = 0;
-        uint32_t        flowlabel = 0;
-
-        int             ident = 0;      /* process id to identify our packets */
-        u_char          outpack[MAX_PACKET];
-        struct timeval  start_time;
-        static int      screen_width = INT_MAX;
-        int             deadline = 0;   /* time to die */
-        int             timeout = 0;
-
-        timeout = item->pingCtlTimeOut;
-        memset(&source, 0, sizeof(source));
-        icmp_sock = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
-        socket_errno = errno;
-
-        uid = getuid();
-        NETSNMP_IGNORE_RESULT(setuid(uid));
-
-        source.sin6_family = AF_INET6;
-        memset(&firsthop, 0, sizeof(firsthop));
-        firsthop.sin6_family = AF_INET6;
-        preload = 1;
-
-        target = item->pingCtlTargetAddress;
-
-        memset(&whereto, 0, sizeof(struct sockaddr_in6));
-        whereto.sin6_family = AF_INET6;
-        whereto.sin6_port = htons(IPPROTO_ICMPV6);
-
-        if (inet_pton(AF_INET6, target, &whereto.sin6_addr) <= 0) {
-            struct hostent *hp = NULL;
-
-            hp = gethostbyname2(target, AF_INET6);
-
-            if (hp == NULL) {
-                fprintf(stderr, "unknown host\n");
-                return;
-            }
-
-            memcpy(&whereto.sin6_addr, hp->h_addr_list[0], 16);
-        } else {
-            options |= F_NUMERIC;
-        }
-        if (ipv6_addr_any(&firsthop.sin6_addr))
-            memcpy(&firsthop.sin6_addr, &whereto.sin6_addr, 16);
-
-        hostname = target;
-
-        if (ipv6_addr_any(&source.sin6_addr)) {
-            socklen_t       alen;
-            int             probe_fd = socket(AF_INET6, SOCK_DGRAM, 0);
-
-            if (probe_fd < 0) {
-                snmp_log_perror("pingCtlTable: IPv6 datagram socket creation");
-                return;
-            }
-            if (device) {
-                struct ifreq    ifr;
-                memset(&ifr, 0, sizeof(ifr));
-                strlcpy(ifr.ifr_name, device, IFNAMSIZ);
-                if (setsockopt
-                    (probe_fd, SOL_SOCKET, SO_BINDTODEVICE, device,
-                     strlen(device) + 1) == -1) {
-#ifdef HAVE_SIN6_SCOPEID
-                    if ((firsthop.sin6_addr.
-                         s6_addr16[0] & htons(0xffc0)) == htons(0xfe80)
-                        || (firsthop.sin6_addr.
-                            s6_addr16[0] & htons(0xffff)) ==
-                        htons(0xff02)) {
-                        if (ioctl(probe_fd, SIOCGIFINDEX, &ifr) < 0) {
-                            fprintf(stderr, "ping: unknown iface %s\n",
-                                    device);
-                            close(probe_fd);
-                            return;
-                        }
-                        firsthop.sin6_scope_id = ifr.ifr_ifindex;
-                    }
-#endif
-                }
-            }
-            firsthop.sin6_port = htons(1025);
-            if (connect
-                (probe_fd, (struct sockaddr *) &firsthop,
-                 sizeof(firsthop)) == -1) {
-                perror("connect");
-                close(probe_fd);
-                return;
-            }
-            alen = sizeof(source);
-            if (getsockname(probe_fd, (struct sockaddr *) &source, &alen)
-                == -1) {
-                perror("getsockname");
-                close(probe_fd);
-                return;
-            }
-            source.sin6_port = 0;
-            close(probe_fd);
-        }
-
-        if (icmp_sock < 0) {
-            errno = socket_errno;
-            perror("ping: icmp open socket");
-            return;
-        }
-
-        if ((whereto.sin6_addr.s6_addr16[0] & htons(0xff00)) ==
-            htons(0xff00)) {
-            if (uid) {
-                if (interval < 1000) {
-                    fprintf(stderr,
-                            "ping: multicast ping with too short interval.\n");
-                    return;
-                }
-                if (pmtudisc >= 0 && pmtudisc != IPV6_PMTUDISC_DO) {
-                    fprintf(stderr,
-                            "ping: multicast ping does not fragment.\n");
-                    return;
-                }
-            }
-            if (pmtudisc < 0)
-                pmtudisc = IPV6_PMTUDISC_DO;
-        }
-
-        if (pmtudisc >= 0) {
-            if (setsockopt
-                (icmp_sock, SOL_IPV6, IPV6_MTU_DISCOVER, &pmtudisc,
-                 sizeof(pmtudisc)) == -1) {
-                perror("ping: IPV6_MTU_DISCOVER");
-                return;
-            }
-        }
-        if (bind(icmp_sock, (struct sockaddr *) &source, sizeof(source)) ==
-            -1) {
-            perror("ping: bind icmp socket");
-            return;
-        }
-        if (datalen >= sizeof(struct timeval))  /* can we time transfer */
-            timing = 1;
-        packlen = datalen + 8 + 4096 + 40 + 8;  /* 4096 for rthdr */
-        if (!(packet = (u_char *) malloc((u_int) packlen))) {
-            fprintf(stderr, "ping: out of memory.\n");
-            return;
-        }
-
-        working_recverr = 1;
-        hold = 1;
-        if (setsockopt
-            (icmp_sock, SOL_IPV6, IPV6_RECVERR, (char *) &hold,
-             sizeof(hold))) {
-            fprintf(stderr,
-                    "WARNING: your kernel is veeery old. No problems.\n");
-            working_recverr = 0;
-        }
-
-        /*
-         * Estimate memory eaten by single packet. It is rough estimate.
-         * * Actually, for small datalen's it depends on kernel side a lot. 
-         */
-        hold = datalen + 8;
-        hold += ((hold + 511) / 512) * (40 + 16 + 64 + 160);
-        sock_setbufs(icmp_sock, hold, preload);
-
-        csum_offset = 2;
-        sz_opt = sizeof(int);
-
-        err =
-            setsockopt(icmp_sock, SOL_RAW, IPV6_CHECKSUM, &csum_offset,
-                       sz_opt);
-        if (err < 0) {
-            perror("setsockopt(RAW_CHECKSUM)");
-            free(packet);
-            return;
-        }
-
-        /*
-         *      select icmp echo reply as icmp type to receive
-         */
-
-        ICMPV6_FILTER_SETBLOCKALL(&filter);
-
-        if (!working_recverr) {
-            ICMPV6_FILTER_SETPASS(ICMP6_DST_UNREACH, &filter);
-            ICMPV6_FILTER_SETPASS(ICMP6_PACKET_TOO_BIG, &filter);
-            ICMPV6_FILTER_SETPASS(ICMP6_TIME_EXCEEDED, &filter);
-            ICMPV6_FILTER_SETPASS(ICMP6_PARAM_PROB, &filter);
-        }
-
-        ICMPV6_FILTER_SETPASS(ICMP6_ECHO_REPLY, &filter);
-
-        err = setsockopt(icmp_sock, SOL_ICMPV6, ICMP6_FILTER, &filter,
-                         sizeof(struct icmp6_filter));
-
-        if (err < 0) {
-            perror("setsockopt(ICMP6_FILTER)");
-            free(packet);
-            return;
-        }
-
-        if (1) {
-            int             on = 1, res;
-
-#ifdef IPV6_RECVHOPLIMIT
-            res = setsockopt(icmp_sock, IPPROTO_IPV6, IPV6_RECVHOPLIMIT,
-                             &on, sizeof(on));
-#else
-            res = setsockopt(icmp_sock, IPPROTO_IPV6, IPV6_HOPLIMIT,
-                             &on, sizeof(on));
-#endif
-            if (res < 0) {
-                perror("can't receive hop limit");
-                free(packet);
-                return;
-            }
-        }
-
-        DEBUGMSGTL(("pingCtlTable", "PING %s(%s) ", hostname,
-                    pr_addr(&whereto.sin6_addr, options)));
-        if (flowlabel)
-            DEBUGMSGTL(("pingCtlTable", ", flow 0x%05x, ",
-                        (unsigned) ntohl(flowlabel)));
-        if (device || (options & F_NUMERIC)) {
-            DEBUGMSGTL(("pingCtlTable", "from %s %s: ",
-                        pr_addr_n(&source.sin6_addr), device ? : ""));
-        }
-        DEBUGMSGTL(("pingCtlTable", "%d data bytes\n", datalen));
-
-        setup(icmp_sock, options, uid, timeout, preload, interval, datalen,
-              (char *) outpack, &ident, &start_time, &screen_width,
-              &deadline);
-
-        main_loop(item, icmp_sock, preload, packet, packlen, cmsglen,
-                  (char *) cmsgbuf, &whereto, options, uid, hostname,
-                  interval, datalen, timing, working_recverr,
-                  (char *) outpack, &ident, &start_time, &screen_width,
-                  &deadline);
-
-        close(icmp_sock);
-        free(packet);
+        _ping_run_v6(item, NULL);
     }
+#endif
     if (item->pingCtlFrequency == 0)
         modify_ResultsOper(item, 3);
     item->in_progress = 0;
@@ -4250,9 +4336,8 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
        int *ident, int *screen_width, int *deadline, uint16_t * acked,
        long *npackets, long *nreceived, long *ntransmitted, long *nerrors,
        int *confirm_flag, int *confirm, int *pipesize,
-       struct timeval *cur_time)
+       struct timeval *cur_time, int *tokens)
 {
-    static int      tokens;
     int             i;
 
     /*
@@ -4270,7 +4355,7 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
      */
     if ((*cur_time).tv_sec == 0) {
         netsnmp_get_monotonic_clock(cur_time);
-        tokens = interval * (preload - 1);
+        *tokens = interval * (preload - 1);
     } else {
         long            ntokens;
         struct timeval  tv;
@@ -4288,7 +4373,7 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
                              nerrors) >= preload)
                 return MININTERVAL - ntokens;
         }
-        ntokens += tokens;
+        ntokens += *tokens;
 
         if (ntokens > interval * preload)
             ntokens = interval * preload;
@@ -4297,7 +4382,7 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
             return interval - ntokens;
         }
         *cur_time = tv;
-        tokens = ntokens - interval;
+        *tokens = (int) (ntokens - interval);
     }
 
   resend:
@@ -4318,22 +4403,20 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
                 NETSNMP_IGNORE_RESULT(write(STDOUT_FILENO, ".", 1));
         }
 
-        return interval - tokens;
+        return interval - *tokens;
     }
 
     /*
      * And handle various errors... 
      */
     if (i > 0) {
-        /*
-         * Apparently, it is some fatal bug. 
-         */
-        abort();
+        snmp_log(LOG_ERR, "ping: partial IPv6 send (%d)\n", i);
+        return SCHINT(interval);
     } else if (errno == ENOBUFS || errno == ENOMEM) {
         /*
          * Device queue overflow or OOM. Packet is not sent. 
          */
-        tokens = 0;
+        *tokens = 0;
         /*
          * Slowdown. This works only in adaptive mode (option -A) 
          */
@@ -4346,7 +4429,7 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
         /*
          * Socket buffer is full. 
          */
-        tokens += interval;
+        *tokens += interval;
 
         return MININTERVAL;
     } else {
@@ -4356,7 +4439,7 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
             /*
              * An ICMP error arrived. 
              */
-            tokens += interval;
+            *tokens += interval;
 
             return MININTERVAL;
         }
@@ -4379,9 +4462,9 @@ pinger(int icmp_sock, int preload, int cmsglen, char *cmsgbuf,
             if (options & F_FLOOD)
                 NETSNMP_IGNORE_RESULT(write(STDOUT_FILENO, "E", 1));
             else
-                perror("ping: sendmsg");
+                snmp_log_perror("ping: sendmsg");
         }
-        tokens = 0;
+        *tokens = 0;
 
         return SCHINT(interval);
     }
@@ -4501,6 +4584,7 @@ setup(int icmp_sock, int options, int uid, int timeout, int preload,
     }
 #endif
 
+#ifdef TIOCGWINSZ
     if (isatty(STDOUT_FILENO)) {
         struct winsize  w;
 
@@ -4509,8 +4593,40 @@ setup(int icmp_sock, int options, int uid, int timeout, int preload,
                 *screen_width = w.ws_col;
         }
     }
+#endif
 }
 
+static int
+_ping_record_v6_timeout(struct pingCtlTable_data *item,
+                        unsigned char trap_bits, time_t timep)
+{
+    struct pingResultsTable_data *StorageNew;
+
+    if (item->fail_series == 0)
+        item->probe_failed = 1;
+    else
+        item->probe_failed = item->probe_failed + 1;
+    item->fail_series = 1;
+    item->test_failed = item->test_failed + 1;
+
+    StorageNew = _ping_get_results(item);
+    if (!StorageNew)
+        return -1;
+
+    StorageNew->pingResultsSendProbes =
+        StorageNew->pingResultsSendProbes + 1;
+
+    _ping_record_history_row(item, item->pingCtlTimeOut * 1000, 4, 1, timep);
+    if ((trap_bits & PINGTRAPGENERATION_PROBEFAILED) != 0) {
+        if ((unsigned long) item->probe_failed >=
+            item->pingCtlTrapProbeFailureFilter) {
+            send_ping_trap(item, pingProbeFailed,
+                           OID_LENGTH(pingProbeFailed));
+            item->probe_failed = 0;
+        }
+    }
+    return 0;
+}
 void
 main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
           uint8_t * packet, int packlen, int cmsglen, char *cmsgbuf,
@@ -4553,38 +4669,34 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
 
     int             pipesize = -1;
     struct timeval  cur_time;
+    struct timeval  probe_send_time[16];
+    unsigned char   probe_timed_out[16];
+    int             tokens = 0;
+    unsigned char   trap_bits = 0;
+
     cur_time.tv_sec = 0;
     cur_time.tv_usec = 0;
+    memset(probe_send_time, 0, sizeof(probe_send_time));
+    memset(probe_timed_out, 0, sizeof(probe_timed_out));
 
-    {
-    static int      probeFailed = 0;
-    static int      testFailed = 0;
-    static int      series = 0;
+    if (item->pingCtlTrapGeneration && item->pingCtlTrapGenerationLen > 0)
+        trap_bits = (unsigned char) item->pingCtlTrapGeneration[0];
 
     iov.iov_base = (char *) packet;
     npackets = item->pingCtlProbeCount;
     for (;;) {
-        /*
-         * Check exit conditions. 
-         */
-        if (exiting) {
+        long long       timeout_ms = (long long) item->pingCtlTimeOut * 1000LL;
+        long long       rem_oldest_ms = -1;
+        long            pending = 0;
+        long            tracked_tx, k;
+        struct timeval  now;
+        struct pingResultsTable_data *StorageNew;
+
+        if (exiting || npackets <= 0)
             break;
-        }
-        if (npackets && nreceived >= npackets) {
+        if (nreceived >= npackets) {
             DEBUGMSGTL(("pingCtlTable", "npackets,nreceived=%ld\n", nreceived));
             break;
-        }
-        if (npackets && ntransmitted >= npackets) {
-            struct timeval now;
-            long elapsed_ms;
-
-            netsnmp_get_monotonic_clock(&now);
-            elapsed_ms = (now.tv_sec - cur_time.tv_sec) * 1000 +
-                (now.tv_usec - cur_time.tv_usec) / 1000;
-            if (elapsed_ms >= item->pingCtlTimeOut * 1000) {
-                DEBUGMSGTL(("pingCtlTable", "timeout after all packets sent\n"));
-                break;
-            }
         }
         if (deadline && nerrors) {
             DEBUGMSGTL(("pingCtlTable", "deadline\n"));
@@ -4592,88 +4704,162 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
         }
 
         /*
-         * Check for and do special actions. 
+         * Expire only probes whose full pingCtlTimeOut elapsed since send.
          */
+        netsnmp_get_monotonic_clock(&now);
+        tracked_tx = ntransmitted < 16 ? ntransmitted : 16;
+        for (k = 0; k < tracked_tx; k++) {
+            uint16_t        seq1 = (uint16_t) (k + 1);
+            long long       elapsed_ms, rem_ms;
+
+            if (probe_timed_out[k] || TST(seq1 % MAX_DUP_CHK))
+                continue;
+            elapsed_ms =
+                ((long long) now.tv_sec - (long long) probe_send_time[k].tv_sec) *
+                1000LL +
+                ((long long) now.tv_usec - (long long) probe_send_time[k].tv_usec) /
+                1000LL;
+            if (elapsed_ms >= timeout_ms) {
+                time_t timep = time(NULL);
+
+                probe_timed_out[k] = 1;
+                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                    break;
+            } else {
+                pending++;
+                rem_ms = timeout_ms - elapsed_ms;
+                if (rem_oldest_ms < 0 || rem_ms < rem_oldest_ms)
+                    rem_oldest_ms = rem_ms;
+            }
+        }
+        StorageNew = _ping_get_results(item);
+        if (ntransmitted >= npackets && pending == 0 &&
+            (in_flight(&acked, &nreceived, &ntransmitted, &nerrors) == 0 ||
+             (StorageNew &&
+              StorageNew->pingResultsSendProbes >= (unsigned long) npackets))) {
+            DEBUGMSGTL(("pingCtlTable", "all IPv6 probes finished or timed out\n"));
+            break;
+        }
+
         if (status_snapshot)
             status(timing, &rtt, &nreceived, &nrepeats, &ntransmitted,
                    &tmin, &tmax, &tsum, &tsum2);
 
         /*
-         * Send probes scheduled to this time. 
+         * Send probes scheduled to this time and record each probe send time.
          */
         do {
+            long prev_tx = ntransmitted;
+
             DEBUGMSGTL(("pingCtlTable", "pinger\n"));
             next =
                 pinger(icmp_sock, preload, cmsglen, cmsgbuf, whereto,
-                       &rtt_addend, uid, options, interval, datalen,
+                       &rtt_addend, options, uid, interval, datalen,
                        timing, outpack, &rtt, ident, screen_width,
                        deadline, &acked, &npackets, &nreceived,
                        &ntransmitted, &nerrors, &confirm_flag, &confirm,
-                       &pipesize, &cur_time);
-            DEBUGMSGTL(("pingCtlTable", "1:next=%d\n", next));
+                       &pipesize, &cur_time, &tokens);
+            if (ntransmitted > prev_tx) {
+                struct timeval stv;
+                long tx_idx;
+
+                netsnmp_get_monotonic_clock(&stv);
+                for (tx_idx = prev_tx; tx_idx < ntransmitted && tx_idx < 16;
+                     tx_idx++) {
+                    probe_send_time[tx_idx] = stv;
+                    probe_timed_out[tx_idx] = 0;
+                }
+            }
             next =
                 schedule_exit(next, deadline, &npackets, &nreceived,
                               &ntransmitted, &tmax);
-            DEBUGMSGTL(("pingCtlTable", "2:next=%d\n", next));
         } while (next <= 0);
 
-        /*
-         * "next" is time to send next probe, if positive.
-         * * If next<=0 send now or as soon as possible. 
-         */
+        /* Recompute oldest pending probe remaining timeout after sending. */
+        netsnmp_get_monotonic_clock(&now);
+        tracked_tx = ntransmitted < 16 ? ntransmitted : 16;
+        rem_oldest_ms = -1;
+        pending = 0;
+        for (k = 0; k < tracked_tx; k++) {
+            uint16_t        seq1 = (uint16_t) (k + 1);
+            long long       elapsed_ms, rem_ms;
 
-        /*
-         * Technical part. Looks wicked. Could be dropped,
-         * * if everyone used the newest kernel. :-) 
-         * * Its purpose is:
-         * * 1. Provide intervals less than resolution of scheduler.
-         * *    Solution: spinning.
-         * * 2. Avoid use of poll(), when recvmsg() can provide
-         * *    timed waiting (SO_RCVTIMEO). 
-         */
-        polling = 0;
-        if ((options & (F_ADAPTIVE | F_FLOOD_POLL))
-            || next < SCHINT(interval)) {
-            int             recv_expected =
-                in_flight(&acked, &nreceived, &ntransmitted, &nerrors);
+            if (probe_timed_out[k] || TST(seq1 % MAX_DUP_CHK))
+                continue;
+            elapsed_ms =
+                ((long long) now.tv_sec - (long long) probe_send_time[k].tv_sec) *
+                1000LL +
+                ((long long) now.tv_usec - (long long) probe_send_time[k].tv_usec) /
+                1000LL;
+            if (elapsed_ms >= timeout_ms) {
+                time_t timep = time(NULL);
 
-            /*
-             * If we are here, recvmsg() is unable to wait for
-             * * required timeout. 
-             */
-            if (1000 * next <= 1000000 / (int) HZ) {
-                /*
-                 * Very short timeout... So, if we wait for
-                 * * something, we sleep for MININTERVAL.
-                 * * Otherwise, spin! 
-                 */
-                if (recv_expected) {
-                    next = MININTERVAL;
-                } else {
-                    next = 0;
-                    /*
-                     * When spinning, no reasons to poll.
-                     * * Use nonblocking recvmsg() instead. 
-                     */
-                    polling = MSG_DONTWAIT;
-                    /*
-                     * But yield yet. 
-                     */
-                    sched_yield();
+                probe_timed_out[k] = 1;
+                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                    break;
+            } else {
+                pending++;
+                rem_ms = timeout_ms - elapsed_ms;
+                if (rem_oldest_ms < 0 || rem_ms < rem_oldest_ms)
+                    rem_oldest_ms = rem_ms;
+            }
+        }
+        StorageNew = _ping_get_results(item);
+        if (ntransmitted >= npackets && pending == 0 &&
+            (in_flight(&acked, &nreceived, &ntransmitted, &nerrors) == 0 ||
+             (StorageNew &&
+              StorageNew->pingResultsSendProbes >= (unsigned long) npackets))) {
+            DEBUGMSGTL(("pingCtlTable", "all IPv6 probes finished or timed out\n"));
+            break;
+        }
+
+        /* Bound wait by min(next, rem_oldest_ms) and never block in recvmsg(). */
+        {
+            long long       wait_ms = next;
+            struct timeval  poll_end, poll_now;
+            int             poll_rc = 0;
+
+            if (rem_oldest_ms >= 0 && (wait_ms <= 0 || rem_oldest_ms < wait_ms))
+                wait_ms = rem_oldest_ms;
+            if (wait_ms > 0) {
+                long long rem_poll_ms;
+
+                netsnmp_get_monotonic_clock(&poll_end);
+                poll_end.tv_sec += wait_ms / 1000LL;
+                poll_end.tv_usec += (wait_ms % 1000LL) * 1000LL;
+                if (poll_end.tv_usec >= 1000000) {
+                    poll_end.tv_sec += poll_end.tv_usec / 1000000;
+                    poll_end.tv_usec %= 1000000;
+                }
+                for (;;) {
+                    if (exiting) {
+                        poll_rc = -1;
+                        break;
+                    }
+                    netsnmp_get_monotonic_clock(&poll_now);
+                    rem_poll_ms =
+                        ((long long) poll_end.tv_sec -
+                         (long long) poll_now.tv_sec) * 1000LL +
+                        ((long long) poll_end.tv_usec -
+                         (long long) poll_now.tv_usec) / 1000LL;
+                    if (rem_poll_ms <= 0) {
+                        poll_rc = 0;
+                        break;
+                    }
+                    poll_rc = _ping_wait_fd(icmp_sock, 1,
+                                            rem_poll_ms > INT_MAX ?
+                                            INT_MAX : (int) rem_poll_ms,
+                                            NULL);
+                    if (poll_rc < 0 && errno == EINTR && !exiting)
+                        continue;
+                    break;
                 }
             }
-
-            if (!polling &&
-                ((options & (F_ADAPTIVE | F_FLOOD_POLL)) || interval)) {
-                struct pollfd   pset;
-                pset.fd = icmp_sock;
-                pset.events = POLLIN | POLLERR;
-                pset.revents = 0;
-                if (poll(&pset, 1, next) < 1 ||
-                    !(pset.revents & (POLLIN | POLLERR)))
-                    continue;
-                polling = MSG_DONTWAIT;
-            }
+            if (poll_rc < 0)
+                break;
+            if (poll_rc == 0)
+                continue;
+            polling = PING_MSG_DONTWAIT;
         }
 
         for (;;) {
@@ -4682,6 +4868,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             int             not_ours = 0;       /* Raw socket can receive messages
                                                  * destined to other running pings. */
             time_t          timep;
+            int             was_blocking = (polling == 0);
 
             iov.iov_len = packlen;
             msg.msg_name = addrbuf;
@@ -4694,57 +4881,28 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
 
             cc = recvmsg(icmp_sock, &msg, polling);
             time(&timep);
-            polling = MSG_DONTWAIT;
+            polling = PING_MSG_DONTWAIT;
 
             if (cc < 0) {
-                if (errno == EAGAIN || errno == EINTR)
+                if (errno == EINTR)
                     break;
-                if (errno == EWOULDBLOCK) {
-                    struct pingResultsTable_data *StorageNew = NULL;
-                    netsnmp_variable_list *vars = NULL;
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+#else
+                if (errno == EAGAIN) {
+#endif
+                    if (!was_blocking)
+                        break;
 
-                    if (series == 0)
-                        probeFailed = 1;
-                    else
-                        probeFailed = probeFailed + 1;
-                    series = 1;
-                    testFailed = testFailed + 1;
-
-                    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                              item->pingCtlOwnerIndex,
-                                              item->pingCtlOwnerIndexLen);
-                    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                              item->pingCtlTestName,
-                                              item->pingCtlTestNameLen);
-
-                    StorageNew = header_complex_get(pingResultsTableStorage,
-                                                    vars);
-                    snmp_free_varbind(vars);
-                    if (!StorageNew)
-                        return;
-
-                    StorageNew->pingResultsSendProbes =
-                        StorageNew->pingResultsSendProbes + 1;
-
-                    _ping_record_history_row(item,
-                                             item->pingCtlTimeOut * 1000,
-                                             4, 1, timep);
-                    if ((item->
-                         pingCtlTrapGeneration[0] &
-                         PINGTRAPGENERATION_PROBEFAILED) != 0) {
-                        if (probeFailed >=
-                            item->pingCtlTrapProbeFailureFilter)
-                            send_ping_trap(item, pingProbeFailed,
-                                           sizeof(pingProbeFailed) /
-                                           sizeof(oid));
-                    }
+                    if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                        break;
                     break;
                 }
                 /* timeout finish                                 */
                 if (!receive_error_msg
                     (icmp_sock, whereto, options, ident, &nerrors)) {
                     if (errno) {
-                        perror("ping: recvmsg");
+                        snmp_log_perror("ping: recvmsg");
                         break;
                     }
                     not_ours = 1;
@@ -4755,7 +4913,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 recv_timep = &recv_time;
 
                 not_ours =
-                    parse_reply(&series, item, &msg, cc, addrbuf,
+                    parse_reply(&item->fail_series, item, &msg, cc, addrbuf,
                                 recv_timep, timep, uid, whereto,
                                 &rtt_addend, options, interval, datalen,
                                 timing, working_recverr, outpack, &rtt,
@@ -4778,6 +4936,11 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 0)
                 break;
 
+#ifndef MSG_DONTWAIT
+            if (_ping_wait_fd(icmp_sock, 1, 0, &ready_err) <= 0)
+                break;
+#endif
+
             /*
              * Otherwise, try to recvmsg() again. recvmsg()
              * * is nonblocking after the first iteration, so that
@@ -4787,36 +4950,20 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
         }
     }
 
-    if (ntransmitted == item->pingCtlProbeCount) {
-
-        if ((item->
-             pingCtlTrapGeneration[0] & PINGTRAPGENERATION_TESTCOMPLETED)
-            != 0) {
+    if ((unsigned long) ntransmitted == item->pingCtlProbeCount && !exiting) {
+        if ((trap_bits & PINGTRAPGENERATION_TESTCOMPLETED) != 0)
             send_ping_trap(item, pingTestCompleted,
                            OID_LENGTH(pingTestCompleted));
-        } else
-            if ((item->
-                 pingCtlTrapGeneration[0] & PINGTRAPGENERATION_TESTFAILED)
-                != 0) {
-
-            if (testFailed >= item->pingCtlTrapTestFailureFilter)
+        if ((trap_bits & PINGTRAPGENERATION_TESTFAILED) != 0) {
+            if ((unsigned long) item->test_failed >=
+                item->pingCtlTrapTestFailureFilter)
                 send_ping_trap(item, pingTestFailed,
                                OID_LENGTH(pingTestFailed));
         }
-
-        else if ((item->
-                  pingCtlTrapGeneration[0] &
-                  PINGTRAPGENERATION_PROBEFAILED) != 0) {;
-        } else {
-            ;
-        }
-
-        series = 0;
-        probeFailed = 0;
-        testFailed = 0;
-
     }
-    }
+    item->fail_series = 0;
+    item->probe_failed = 0;
+    item->test_failed = 0;
 
     finish(options, hostname, interval, timing, &rtt, start_time, deadline,
            &npackets, &nreceived, &nrepeats, &ntransmitted, &nchecksum,
@@ -5066,8 +5213,9 @@ finish(int options, char *hostname, int interval, int timing, int *rtt,
                     (int) ((((long long) ((*ntransmitted) -
                                           (*nreceived))) * 100) /
                            (*ntransmitted))));
-        DEBUGMSGTL(("pingCtlTable", ", time %ldms",
-                    1000 * tv.tv_sec + tv.tv_usec / 1000));
+        DEBUGMSGTL(("pingCtlTable", ", time %lldms",
+                    (long long) tv.tv_sec * 1000LL +
+                    (long long) (tv.tv_usec / 1000)));
     }
 
     if ((*nreceived) && timing) {
@@ -5123,7 +5271,8 @@ status(int timing, int *rtt, long *nreceived, long *nrepeats,
 
         DEBUGMSGTL(("pingCtlTable", ", min/avg/ewma/max = %ld.%03ld/%lu.%03ld"
                     "/%d.%03d/%ld.%03ld ms",
-                    (*tmin) / 1000, (*tmin) % 1000, tavg / 1000, tavg % 1000,
+                    (*tmin) / 1000, (*tmin) % 1000,
+                    (unsigned long) (tavg / 1000), tavg % 1000,
                     (*rtt) / 8000, ((*rtt) / 8) % 1000, (*tmax) / 1000,
                     (*tmax) % 1000));
     }
