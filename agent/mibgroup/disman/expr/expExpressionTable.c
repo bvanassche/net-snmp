@@ -463,6 +463,10 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                        request->requestvb->val_len);
                 expExpression_resetTemporal(entry);
                 expExpression_updatePrefix(entry->expOwner, entry->expName);
+                if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                    (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                    entry->expDeltaInterval > 0)
+                    expExpression_enable_deferred(entry);
                 break;
             case COLUMN_EXPEXPRESSIONVALUETYPE:
                 entry->expValueType = *request->requestvb->val.integer;

@@ -3588,6 +3588,114 @@ test_main(void)
                 snmp_free_varbind(res);
             }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            /* Modifying active periodic expression's object schedules refresh */
+            {
+                static const oid rf_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+                static const oid obj_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 3, 1 };
+                netsnmp_subtree *obj_sub =
+                    netsnmp_subtree_find(obj_tbl_oid, OID_LENGTH(obj_tbl_oid),
+                                         NULL, "");
+                netsnmp_mib_handler *oh =
+                    (obj_sub && obj_sub->reginfo) ?
+                    netsnmp_find_handler_by_name(obj_sub->reginfo,
+                                                 "expObjectTable") : NULL;
+                netsnmp_tdata_row *or_rf =
+                    expObject_createRow("o138", "miss_err", 2, 0);
+
+                if (oh && obj_sub->reginfo && or_rf && or_rf->data) {
+                    struct expObject *orf = (struct expObject *)or_rf->data;
+                    netsnmp_agent_request_info *reqinfo =
+                        SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                    netsnmp_agent_session asp;
+                    netsnmp_pdu *spdu;
+                    netsnmp_request_info *req =
+                        SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                    netsnmp_table_request_info *tinfo =
+                        SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                    netsnmp_variable_list vb;
+                    u_long oidx2 = 2;
+                    long tv_true = TV_TRUE;
+
+                    memset(&asp, 0, sizeof(asp));
+                    spdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (spdu) {
+#if !defined(NETSNMP_DISABLE_SNMPV2C)
+                        spdu->version = SNMP_VERSION_2c;
+                        spdu->community = (u_char *)strdup("public");
+                        spdu->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV1)
+                        spdu->version = SNMP_VERSION_1;
+                        spdu->community = (u_char *)strdup("public");
+                        spdu->community_len = 6;
+#elif !defined(NETSNMP_DISABLE_SNMPV3)
+                        spdu->version = SNMP_VERSION_3;
+                        spdu->securityModel = SNMP_SEC_MODEL_USM;
+                        spdu->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                        spdu->securityName = strdup("u138");
+                        spdu->securityNameLen = 4;
+#endif
+                        asp.pdu = spdu;
+                        reqinfo->asp = &asp;
+                    }
+
+                    em->session = NULL;
+                    em->expDeltaInterval = 60;
+                    strlcpy(em->expExpression, "$2", sizeof(em->expExpression));
+                    em->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                    memcpy(orf->expObjectID, rf_oid, sizeof(rf_oid));
+                    orf->expObjectID_len = OID_LENGTH(rf_oid);
+                    orf->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+                    expExpression_enable_deferred(em);
+                    if (em->oneshot_reg) {
+                        snmp_alarm_unregister(em->oneshot_reg);
+                        em->oneshot_reg = 0;
+                    }
+                    snmp_varlist_add_variable(&em->pvars, rf_oid,
+                                              OID_LENGTH(rf_oid),
+                                              ASN_INTEGER,
+                                              (const u_char *)&oidx2,
+                                              sizeof(oidx2));
+
+                    tinfo->colnum = COLUMN_EXPOBJECTIDWILDCARD;
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "o138", 4);
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "miss_err", 8);
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_UNSIGNED, &oidx2,
+                                              sizeof(oidx2));
+                    netsnmp_request_add_list_data(
+                        req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                      tinfo, NULL));
+                    _t138_insert_tdata_row(req, or_rf);
+                    memset(&vb, 0, sizeof(vb));
+                    snmp_set_var_typed_integer(&vb, ASN_INTEGER, tv_true);
+                    req->requestvb = &vb;
+                    req->agent_req_info = reqinfo;
+                    reqinfo->mode = MODE_SET_COMMIT;
+                    oh->access_method(oh, obj_sub->reginfo, reqinfo, req);
+
+                    OK(em->oneshot_reg != 0 && em->pvars == NULL,
+                       "expObjectTable COMMIT schedules refresh for active periodic expression");
+
+                    expExpression_disable(em);
+                    if (spdu)
+                        snmp_free_pdu(spdu);
+                    snmp_reset_var_buffers(&vb);
+                    snmp_free_varbind(tinfo->indexes);
+                    free(tinfo);
+                    netsnmp_free_request_data_sets(req);
+                    free(req);
+                    free(reqinfo);
+                } else {
+                    OK(0, "setup active periodic refresh test");
+                }
+                if (or_rf)
+                    expObject_removeEntry(or_rf);
+            }
+#endif
+
             _t138_inst1 = saved_inst1;
         } else {
             OK(0, "setup missing object expErrorCount test");
