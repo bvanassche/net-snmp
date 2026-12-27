@@ -544,6 +544,12 @@ var_pingResultsTable(struct variable *vp,
         return (u_char *) & StorageTmp->pingResultsIpTargetAddressType;
 
     case COLUMN_PINGRESULTSIPTARGETADDRESS:
+        if (!StorageTmp->pingResultsIpTargetAddress) {
+            static u_char empty_str[1];
+
+            *var_len = 0;
+            return empty_str;
+        }
         *var_len = (StorageTmp->pingResultsIpTargetAddressLen);
         return (u_char *) StorageTmp->pingResultsIpTargetAddress;
 
@@ -572,6 +578,12 @@ var_pingResultsTable(struct variable *vp,
         return (u_char *) & StorageTmp->pingResultsRttSumOfSquares;
 
     case COLUMN_PINGRESULTSLASTGOODPROBE:
+        if (!StorageTmp->pingResultsLastGoodProbe) {
+            static u_char empty_str[1];
+
+            *var_len = 0;
+            return empty_str;
+        }
         *var_len = (StorageTmp->pingResultsLastGoodProbeLen);
         return (u_char *) StorageTmp->pingResultsLastGoodProbe;
 

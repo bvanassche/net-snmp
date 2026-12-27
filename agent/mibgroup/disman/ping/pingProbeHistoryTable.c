@@ -475,6 +475,12 @@ var_pingProbeHistoryTable(struct variable *vp,
         return (u_char *) & StorageTmp->pingProbeHistoryLastRC;
 
     case COLUMN_PINGPROBEHISTORYTIME:
+        if (!StorageTmp->pingProbeHistoryTime) {
+            static u_char empty_str[1];
+
+            *var_len = 0;
+            return empty_str;
+        }
         *var_len = (StorageTmp->pingProbeHistoryTimeLen);
         return (u_char *) StorageTmp->pingProbeHistoryTime;
 

@@ -2539,6 +2539,60 @@ test_main(void)
             h2->next = NULL;
             ctl->pingProbeHis = h1;
         }
+        if (ctl && ctl->pingResults && h1) {
+            struct variable v_addr = {
+                COLUMN_PINGRESULTSIPTARGETADDRESS, ASN_OCTET_STR,
+                NETSNMP_OLDAPI_RONLY, var_pingResultsTable, 11,
+                { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 3 }
+            };
+            struct variable v_last = {
+                COLUMN_PINGRESULTSLASTGOODPROBE, ASN_OCTET_STR,
+                NETSNMP_OLDAPI_RONLY, var_pingResultsTable, 11,
+                { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 10 }
+            };
+            struct variable v_htime = {
+                COLUMN_PINGPROBEHISTORYTIME, ASN_OCTET_STR,
+                NETSNMP_OLDAPI_RONLY, var_pingProbeHistoryTable, 11,
+                { 1, 3, 6, 1, 2, 1, 80, 1, 4, 1, 5 }
+            };
+            oid g_addr[MAX_OID_LEN] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 3,
+                4, 'o', '1', '4', '0',
+                9, 'c', 'l', 'n', '_', 'c', 'h', 'i', 'l', 'd'
+            };
+            oid g_last[MAX_OID_LEN] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 10,
+                4, 'o', '1', '4', '0',
+                9, 'c', 'l', 'n', '_', 'c', 'h', 'i', 'l', 'd'
+            };
+            oid g_htime[MAX_OID_LEN] = {
+                1, 3, 6, 1, 2, 1, 80, 1, 4, 1, 5,
+                4, 'o', '1', '4', '0',
+                9, 'c', 'l', 'n', '_', 'c', 'h', 'i', 'l', 'd', 1
+            };
+            size_t l_addr = 26, l_last = 26, l_htime = 27;
+            size_t vl1 = 99, vl2 = 99, vl3 = 99;
+            WriteMethod *wm = NULL;
+            u_char *p1, *p2, *p3;
+
+            free(ctl->pingResults->pingResultsIpTargetAddress);
+            ctl->pingResults->pingResultsIpTargetAddress = NULL;
+            ctl->pingResults->pingResultsIpTargetAddressLen = 0;
+            free(ctl->pingResults->pingResultsLastGoodProbe);
+            ctl->pingResults->pingResultsLastGoodProbe = NULL;
+            ctl->pingResults->pingResultsLastGoodProbeLen = 0;
+            free(h1->pingProbeHistoryTime);
+            h1->pingProbeHistoryTime = NULL;
+            h1->pingProbeHistoryTimeLen = 0;
+            p1 = var_pingResultsTable(&v_addr, g_addr, &l_addr, 1, &vl1, &wm);
+            p2 = var_pingResultsTable(&v_last, g_last, &l_last, 1, &vl2, &wm);
+            p3 = var_pingProbeHistoryTable(&v_htime, g_htime, &l_htime, 1,
+                                           &vl3, &wm);
+            OK(p1 != NULL && vl1 == 0 &&
+               p2 != NULL && vl2 == 0 &&
+               p3 != NULL && vl3 == 0,
+               "var_pingResultsTable/History return empty OCTET STRING for unset DateAndTime/address");
+        }
         shutdown_pingResultsTable();
         shutdown_pingProbeHistoryTable();
         OK(ctl != NULL && ctl->pingResults == NULL && ctl->pingProbeHis == NULL,
