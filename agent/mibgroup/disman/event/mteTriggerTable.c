@@ -511,6 +511,10 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_MTETRIGGERFREQUENCY:
                 entry->mteTriggerFrequency = *request->requestvb->val.integer;
+                if ((entry->flags &
+                     (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE)) ==
+                    (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE))
+                    mteTrigger_enable(entry);
                 break;
             case COLUMN_MTETRIGGEROBJECTSOWNER:
                 memset(entry->mteTriggerOOwner, 0,
@@ -527,16 +531,24 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
                        request->requestvb->val_len);
                 break;
             case COLUMN_MTETRIGGERENABLED:
-                if (*request->requestvb->val.integer == TV_TRUE)
-                    entry->flags |=  MTE_TRIGGER_FLAG_ENABLED;
-                else
+                if (*request->requestvb->val.integer == TV_TRUE) {
+                    entry->flags |= MTE_TRIGGER_FLAG_ENABLED;
+                    if (entry->flags & MTE_TRIGGER_FLAG_ACTIVE)
+                        mteTrigger_enable(entry);
+                } else {
                     entry->flags &= ~MTE_TRIGGER_FLAG_ENABLED;
+                    mteTrigger_disable(entry);
+                }
                 break;
             case COLUMN_MTETRIGGERENTRYSTATUS:
                 switch (*request->requestvb->val.integer) {
                 case RS_ACTIVE:
                     entry->flags |= MTE_TRIGGER_FLAG_ACTIVE;
                     mteTrigger_enable( entry );
+                    break;
+                case RS_NOTINSERVICE:
+                    entry->flags &= ~MTE_TRIGGER_FLAG_ACTIVE;
+                    mteTrigger_disable(entry);
                     break;
                 case RS_CREATEANDGO:
                     entry->flags |= MTE_TRIGGER_FLAG_ACTIVE;

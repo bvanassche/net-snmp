@@ -412,6 +412,9 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
                 case RS_ACTIVE:
                     entry->flags |= MTE_EVENT_FLAG_ACTIVE;
                     break;
+                case RS_NOTINSERVICE:
+                    entry->flags &= ~MTE_EVENT_FLAG_ACTIVE;
+                    break;
                 case RS_CREATEANDGO:
                     entry->flags |= MTE_EVENT_FLAG_ACTIVE;
                     NETSNMP_FALLTHROUGH;

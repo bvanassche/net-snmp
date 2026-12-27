@@ -72,6 +72,7 @@ return 0;
 
 static int _t137_phase = 0;
 static int _t137_set_calls = 0;
+static struct mteTrigger *_t137_self_dis_trig = NULL;
 
 void mteTrigger_run(unsigned int reg, void *clientarg);
 #ifndef NETSNMP_FEATURE_REMOVE_DISMAN_DEBUGGING
@@ -155,6 +156,11 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
 #ifndef NETSNMP_NO_WRITE_SUPPORT
         if (pdu->command == SNMP_MSG_SET) {
             _t137_set_calls++;
+            if (_t137_self_dis_trig) {
+                _t137_self_dis_trig->flags &= ~MTE_TRIGGER_FLAG_ENABLED;
+                mteTrigger_disable(_t137_self_dis_trig);
+                _t137_self_dis_trig = NULL;
+            }
             val = 1;
             snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                   &val, sizeof(val));
@@ -1349,6 +1355,127 @@ test_main(void)
         }
     }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+#ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
+            { mteEventTable_handler, "mteEventTable", 1 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
+            { mteObjectsTable_handler, "mteObjectsTable", 1 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
+            { mteEventNotificationTable_handler, "mteEventNotificationTable", 0 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
+            { mteEventSetTable_handler, "mteEventSetTable", 0 },
+#endif
+            { NULL, NULL, 0 }
+        };
+        int i;
+
+        for (i = 0; handlers[i].fn; i++) {
+            int pass;
+
+            for (pass = 0; pass <= handlers[i].has_reserve2; pass++) {
+                static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1 };
+                netsnmp_mib_handler *handler;
+                netsnmp_handler_registration *reginfo;
+                netsnmp_agent_request_info *reqinfo;
+                netsnmp_request_info *req;
+                netsnmp_variable_list vb;
+                long val = RS_CREATEANDWAIT;
+                char msg[96];
+
+                handler = netsnmp_create_handler("t137_notinfo", handlers[i].fn);
+                reginfo = netsnmp_handler_registration_create(
+                    "t137_notinfo", handler, dummy_oid, OID_LENGTH(dummy_oid),
+                    HANDLER_CAN_RWRITE);
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, val);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                reqinfo->mode = (pass == 0) ? MODE_SET_RESERVE1 :
+                                              MODE_SET_RESERVE2;
+                handlers[i].fn(handler, reginfo, reqinfo, req);
+                snprintf(msg, sizeof(msg),
+                         "%s %s handles missing tinfo cleanly",
+                         handlers[i].name, pass == 0 ? "RESERVE1" : "RESERVE2");
+                OK(req->status == SNMP_ERR_GENERR, msg);
+                snmp_reset_var_buffers(&vb);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                netsnmp_handler_registration_free(reginfo);
+            }
+        }
+
+#ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
+        {
+            static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1, 4, 2 };
+            netsnmp_tdata_row *erow = mteEvent_createEntry("o137", "ev_nis", 0);
+            netsnmp_mib_handler *handler;
+            netsnmp_handler_registration *reginfo;
+            netsnmp_agent_request_info *reqinfo;
+            netsnmp_request_info *req;
+            netsnmp_table_request_info *tinfo;
+            netsnmp_variable_list vb;
+            long val = RS_NOTINSERVICE;
+            struct mteEvent *eentry = erow ? (struct mteEvent *)erow->data : NULL;
+
+            OK(eentry != NULL && eentry->mteSetOID_len == 2 &&
+               eentry->mteSetOID[0] == 0 && eentry->mteSetOID[1] == 0,
+               "mteEvent_createEntry initializes mteSetOID_len to 2 (zeroDotZero)");
+            if (eentry) {
+                eentry->flags |= MTE_EVENT_FLAG_VALID | MTE_EVENT_FLAG_ACTIVE;
+
+                handler = netsnmp_create_handler("t137_ev", mteEventTable_handler);
+                reginfo = netsnmp_handler_registration_create(
+                    "t137_ev", handler, dummy_oid, OID_LENGTH(dummy_oid),
+                    HANDLER_CAN_RWRITE);
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_MTEEVENTENTRYSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o137", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_PRIV_IMPLIED_OCTET_STR,
+                                          "ev_nis", 6);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+                netsnmp_insert_tdata_row(req, erow);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, val);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+
+                reqinfo->mode = MODE_SET_RESERVE1;
+                mteEventTable_handler(handler, reginfo, reqinfo, req);
+                OK(req->status == SNMP_ERR_INCONSISTENTVALUE,
+                   "mteEventTable RESERVE1 rejects active -> notInService");
+
+                req->processed = 0;
+                req->status = SNMP_ERR_NOERROR;
+                reqinfo->mode = MODE_SET_COMMIT;
+                mteEventTable_handler(handler, reginfo, reqinfo, req);
+                OK(!(eentry->flags & MTE_EVENT_FLAG_ACTIVE),
+                   "mteEventTable COMMIT RS_NOTINSERVICE clears MTE_EVENT_FLAG_ACTIVE");
+
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                netsnmp_handler_registration_free(reginfo);
+                mteEvent_removeEntry(erow);
+            }
+        }
+#endif
+    }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
     /*
      * 17. mteObjects_vblist filters invalid/inactive/empty-OID objects,
      *     parse_* rejects empty names/index=0/invalid bool op, setEvent parses
@@ -1521,9 +1648,13 @@ test_main(void)
 
             te->session = cli;
             te->mteTriggerFrequency = 10;
-            te->flags = MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
-                        MTE_TRIGGER_FLAG_VALID | MTE_TRIGGER_FLAG_VWILD |
-                        MTE_TRIGGER_FLAG_DELTA;
+            te->flags = MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            mteTrigger_enable(te);
+            OK(te->alarm == 0 && te->oneshot_reg == 0,
+               "mteTrigger_enable does not arm trigger when ENABLED is false");
+
+            te->flags |= MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_VWILD |
+                         MTE_TRIGGER_FLAG_DELTA;
             te->flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
             memcpy(te->mteTriggerValueID, base_oid, sizeof(base_oid));
             te->mteTriggerValueID_len = OID_LENGTH(base_oid);
@@ -1571,10 +1702,69 @@ test_main(void)
             mteTrigger_run(0, te);
             OK(1, "mteTrigger_run bounds-checks invalid mteTBoolComparison on _ops");
 
+            mteTrigger_disable(te);
+            OK(te->old_results == NULL && te->old_deltaDs == NULL &&
+               te->sysUpTime == 0 && te->alarm == 0 && te->oneshot_reg == 0,
+               "mteTrigger_disable clears old_results, old_deltaDs, and sysUpTime");
+
             mteTrigger_removeEntry(trow);
         } else {
             OK(0, "setup mteTrigger enable/disable test row");
         }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        /* Self-disabling event fired mid-wildcard loop aborts without UAF */
+        {
+            netsnmp_tdata_row *tr_sd = mteTrigger_createEntry("o137", "sd_w", 0);
+            netsnmp_tdata_row *er_sd = mteEvent_createEntry("o137", "sd_ev", 0);
+
+            if (tr_sd && tr_sd->data && er_sd && er_sd->data) {
+                struct mteTrigger *ts = (struct mteTrigger *)tr_sd->data;
+                struct mteEvent *es = (struct mteEvent *)er_sd->data;
+
+                ts->session = cli;
+                ts->flags = MTE_TRIGGER_FLAG_VWILD | MTE_TRIGGER_FLAG_ENABLED |
+                            MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID |
+                            MTE_TRIGGER_FLAG_BSTART;
+                memcpy(ts->mteTriggerValueID, base_oid, sizeof(base_oid));
+                ts->mteTriggerValueID_len = OID_LENGTH(base_oid);
+                ts->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+                ts->mteTBoolComparison = MTE_BOOL_GREATER;
+                ts->mteTBoolValue = 100;
+                strlcpy(ts->mteTBoolEvOwner, "o137",
+                        sizeof(ts->mteTBoolEvOwner));
+                strlcpy(ts->mteTBoolEvent, "sd_ev",
+                        sizeof(ts->mteTBoolEvent));
+
+                es->session = cli;
+                es->mteEventActions = MTE_EVENT_SET;
+                memcpy(es->mteSetOID, base_oid, sizeof(base_oid));
+                es->mteSetOID_len = OID_LENGTH(base_oid);
+                es->mteSetValue = 2;
+                es->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                            MTE_EVENT_FLAG_VALID;
+
+                _t137_phase = 0; /* .1=10, .2=20 */
+                _t137_set_calls = 0;
+                mteTrigger_run(0, ts);
+                OK(ts->old_results != NULL && _t137_set_calls == 0,
+                   "wildcard self-disable baseline poll populates old_results");
+
+                ts->mteTBoolValue = 5;
+                _t137_set_calls = 0;
+                _t137_self_dis_trig = ts;
+                mteTrigger_run(0, ts);
+                _t137_self_dis_trig = NULL;
+                OK(_t137_set_calls == 1 && ts->old_results == NULL &&
+                   !(ts->flags & MTE_TRIGGER_FLAG_ENABLED),
+                   "wildcard trigger stops cleanly if event disables entry mid-loop");
+            }
+            if (er_sd)
+                mteEvent_removeEntry(er_sd);
+            if (tr_sd)
+                mteTrigger_removeEntry(tr_sd);
+        }
+#endif
     }
 
 #ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE

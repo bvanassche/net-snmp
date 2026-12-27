@@ -513,6 +513,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     int64_t value = 0;
     int  gt_max = 0;
     const char *reason;
+    netsnmp_variable_list  *orig_old_res, *orig_old_dd;
     int is_startup;
 
     memset(&sysUT_var, 0, sizeof(netsnmp_variable_list));
@@ -856,6 +857,16 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
      *    Boolean tests if there's no corresponding event.
      *   (Even if the trigger matched, nothing would be done anyway).
      */
+#define _MTE_ENTRY_ABORTED(e, res, dd)                              \
+    ((e)->deleted ||                                                 \
+     ((e)->flags & (MTE_TRIGGER_FLAG_ENABLED |                       \
+                    MTE_TRIGGER_FLAG_ACTIVE)) !=                     \
+     (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE) ||         \
+     (e)->old_results != (res) || (e)->old_deltaDs != (dd))
+
+    orig_old_res = entry->old_results;
+    orig_old_dd = entry->old_deltaDs;
+
     if ((entry->mteTriggerTest & MTE_TRIGGER_EXISTENCE) &&
         (entry->mteTExEvent[0] != '\0' )) {
         /*
@@ -889,7 +900,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                       vp1->name + n : NULL,
                                   vp1->name_length >= (size_t)n ?
                                       vp1->name_length - n : 0);
-                    if (entry->deleted)
+                    if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                         goto out;
                 }
             }
@@ -924,7 +935,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                       var->name + n : NULL,
                                   var->name_length >= (size_t)n ?
                                       var->name_length - n : 0);
-                    if (entry->deleted)
+                    if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                         goto out;
                 }
             }
@@ -1005,7 +1016,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                       vp1->name + n : NULL,
                                   vp1->name_length >= (size_t)n ?
                                       vp1->name_length - n : 0);
-                    if (entry->deleted)
+                    if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                         goto out;
                 }
             }
@@ -1270,7 +1281,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                       vp1->name + n : NULL,
                                   vp1->name_length >= (size_t)n ?
                                       vp1->name_length - n : 0);
-                    if (entry->deleted)
+                    if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                         goto out;
                 }
               }
@@ -1397,7 +1408,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                           vp1->name + n : NULL,
                                       vp1->name_length >= (size_t)n ?
                                           vp1->name_length - n : 0);
-                        if (entry->deleted)
+                        if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                             goto out;
                     }
                 }
@@ -1433,7 +1444,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                           vp1->name + n : NULL,
                                       vp1->name_length >= (size_t)n ?
                                           vp1->name_length - n : 0);
-                        if (entry->deleted)
+                        if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                             goto out;
                     }
                 }
@@ -1505,7 +1516,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                           vp1->name + n : NULL,
                                       vp1->name_length >= (size_t)n ?
                                           vp1->name_length - n : 0);
-                        if (entry->deleted)
+                        if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                             goto out;
                     }
                 }
@@ -1536,7 +1547,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                                           vp1->name + n : NULL,
                                       vp1->name_length >= (size_t)n ?
                                           vp1->name_length - n : 0);
-                        if (entry->deleted)
+                        if (_MTE_ENTRY_ABORTED(entry, orig_old_res, orig_old_dd))
                             goto out;
                     }
                 }
@@ -1561,6 +1572,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     }
 
 out:
+#undef _MTE_ENTRY_ABORTED
     snmp_free_varbind(var);
     snmp_free_varbind(dvar);
     snmp_reset_var_buffers(&sysUT_var);
@@ -1588,16 +1600,25 @@ mteTrigger_run(unsigned int reg, void *clientarg)
 void
 mteTrigger_enable( struct mteTrigger *entry )
 {
-    if (!entry || (entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
-        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session))
+    if (!entry)
         return;
+
+    if ((entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
+        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
+        (entry->flags & (MTE_TRIGGER_FLAG_ENABLED |
+                         MTE_TRIGGER_FLAG_ACTIVE |
+                         MTE_TRIGGER_FLAG_VALID)) !=
+        (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+         MTE_TRIGGER_FLAG_VALID)) {
+        mteTrigger_disable(entry);
+        return;
+    }
 
     if (entry->oneshot_reg) {
         snmp_alarm_unregister(entry->oneshot_reg);
         entry->oneshot_reg = 0;
     }
     if (entry->alarm) {
-        /* XXX - or explicitly call mteTrigger_disable ?? */
         snmp_alarm_unregister( entry->alarm );
         entry->alarm = 0;
     }
@@ -1628,8 +1649,12 @@ mteTrigger_disable( struct mteTrigger *entry )
     if (entry->alarm) {
         snmp_alarm_unregister( entry->alarm );
         entry->alarm = 0;
-        /* XXX - perhaps release any previous results */
     }
+    snmp_free_varbind(entry->old_results);
+    entry->old_results = NULL;
+    snmp_free_varbind(entry->old_deltaDs);
+    entry->old_deltaDs = NULL;
+    entry->sysUpTime = 0;
 }
 
 long _mteTrigger_MaxCount = 0;
