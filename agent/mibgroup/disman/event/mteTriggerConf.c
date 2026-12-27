@@ -930,9 +930,16 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
          * Backwards compatability with the previous (combined) 
          *   style reads these in explicitly.
          */
-        len  = 1;
-        vp   = &entry->mteTriggerTest;
-        line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+        if (line) {
+            char tmp_test[2];
+
+            memset(tmp_test, 0, sizeof(tmp_test));
+            len  = sizeof(tmp_test);
+            vp   = tmp_test;
+            line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+            if (len > 0)
+                entry->mteTriggerTest = tmp_test[0];
+        }
         if (line) {
             tmp = 0;
             line = read_config_read_data(ASN_UNSIGNED,  line, &tmp, NULL);
@@ -1195,12 +1202,24 @@ _parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
     size_t len;
 
     if (bcomp) {
-        len  = 1;
-        vp   = &entry->mteTExTest;
-        line = read_config_read_data(ASN_OCTET_STR,  line, &vp, &len);
-        len  = 1;
-        vp   = &entry->mteTExStartup;
-        line = read_config_read_data(ASN_OCTET_STR,  line, &vp, &len);
+        char tmp_bit[2];
+
+        if (line) {
+            memset(tmp_bit, 0, sizeof(tmp_bit));
+            len  = sizeof(tmp_bit);
+            vp   = tmp_bit;
+            line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+            if (len > 0)
+                entry->mteTExTest = tmp_bit[0];
+        }
+        if (line) {
+            memset(tmp_bit, 0, sizeof(tmp_bit));
+            len  = sizeof(tmp_bit);
+            vp   = tmp_bit;
+            line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+            if (len > 0)
+                entry->mteTExStartup = tmp_bit[0];
+        }
     } else {
         if (line) {
             tmp = 0;

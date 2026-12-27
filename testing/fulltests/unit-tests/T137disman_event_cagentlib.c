@@ -2012,6 +2012,37 @@ test_main(void)
         if (fx_tr)
             mteTrigger_removeEntry(fx_tr);
     }
+    {
+        char leg_bits[] =
+            "\"o137\" \"leg_bits\" \"c\" 0x80 1 .1.3.6.1.2.1.1.3.0 2 "
+            "\"\" \"\" 2 60 \"\" \"\" 1 2 "
+            ".0.0 2 1 "
+            "0x40 0x20 \"\" \"\" \"\" \"\" "
+            "1 0 2 \"\" \"\" \"\" \"\" "
+            "0 0 0 0 0 \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\"";
+        netsnmp_variable_list idx_o, idx_n;
+        netsnmp_tdata_row *trow;
+        struct mteTrigger *te;
+
+        parse_mteTriggerTable("mteTriggerTable", leg_bits);
+        memset(&idx_o, 0, sizeof(idx_o));
+        memset(&idx_n, 0, sizeof(idx_n));
+        snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR, "o137", 4);
+        snmp_set_var_typed_value(&idx_n, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 "leg_bits", 8);
+        idx_o.next_variable = &idx_n;
+        trow = netsnmp_tdata_row_get_byidx(trigger_table_data, &idx_o);
+        te = trow ? (struct mteTrigger *)trow->data : NULL;
+        OK(te != NULL &&
+           (u_char)te->mteTriggerTest == 0x80 &&
+           (u_char)te->mteTExTest == 0x40 &&
+           (u_char)te->mteTExStartup == 0x20,
+           "parse_mteTriggerTable reads 1-byte hex bitmasks");
+        snmp_reset_var_buffers(&idx_o);
+        snmp_reset_var_buffers(&idx_n);
+        if (trow)
+            mteTrigger_removeEntry(trow);
+    }
 
     if (cli) {
         static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
