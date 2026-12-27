@@ -3536,7 +3536,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     int             count = 0;
     int             flag = 0;
 
-    int             n, k;
+    int             n = 0, k;
     const char     *cp;
     char           *err = NULL;
     u_char         *outp;
@@ -3555,7 +3555,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     int             tos = 0, settos = 0;
     int             lsrr = 0;
     u_short         off = 0;
-    struct ifaddrlist *al;
+    struct ifaddrlist *al = NULL;
     char            errbuf[132];
     int             minpacket = 0;
 
@@ -3758,18 +3758,17 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
         NETSNMP_IGNORE_RESULT(setsockopt(sndsock, SOL_SOCKET, SO_DONTROUTE,
                                          (char *) &on, sizeof(on)));
 
-    n = ifaddrlist(&al, errbuf, sizeof(errbuf));
-    if (n < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable", "ifaddrlist: %s\n", errbuf));
-        goto out;
-    }
-    if (n == 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "Can't find any network interfaces\n"));
-        goto out;
-    }
-
     if (device != NULL) {
+        n = ifaddrlist(&al, errbuf, sizeof(errbuf));
+        if (n < 0) {
+            DEBUGMSGTL(("traceRouteCtlTable", "ifaddrlist: %s\n", errbuf));
+            goto out;
+        }
+        if (n == 0) {
+            DEBUGMSGTL(("traceRouteCtlTable",
+                        "Can't find any network interfaces\n"));
+            goto out;
+        }
         for (i = n; i > 0; --i, ++al)
             if (strcmp(device, al->device) == 0)
                 break;
