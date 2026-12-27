@@ -122,8 +122,9 @@ struct header_complex_index *traceRouteResultsTableStorage = NULL;
 struct header_complex_index *traceRouteProbeHistoryTableStorage = NULL;
 struct header_complex_index *traceRouteHopsTableStorage = NULL;
 
-static char *
-findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from);
+int
+findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from,
+          char **errbuf);
 static void
 free_ifaddrlist(void);
 static void
@@ -3533,10 +3534,11 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
          */
         if (device != NULL)
             setsin(from, al->addr);
-        else if ((err = findsaddr(to, from)) != NULL) {
+        else if (findsaddr(to, from, &err) < 0) {
             DEBUGMSGTL(("traceRouteCtlTable",
-                        " findsaddr: %s\n", err));
+                        "findsaddr: %s\n", err ? err : "unknown error"));
             free(err);
+            err = NULL;
             exit(1);
         }
 
@@ -5209,78 +5211,55 @@ sock_ntop_host_tr(const struct sockaddr *sa, socklen_t salen)
 /*
  * Return the source address for the given destination address
  */
-static char *
-findsaddr(const struct sockaddr_in *to,
-          struct sockaddr_in *from)
+int
+findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from,
+          char **errbuf)
 {
-    int    i, n;
-    FILE  *f;
-    u_int32_t mask;
-    u_int32_t       dest, tmask;
-    struct ifaddrlist *al;
-    char            buf[256], tdevice[256], device[256];
-    char            *errbuf = NULL;
-    char            errbuf_arr[132];
-    static const char route[] = "/proc/net/route";
+    int             fd;
+    socklen_t       alen;
+    struct sockaddr_in dst, local;
 
-    if ((f = fopen(route, "r")) == NULL) {
-        if (asprintf(&errbuf, "open %s: %s", route, strerror(errno)) < 0)
-            snmp_log(LOG_ERR, "error buffer allocation failed\n");
-        return errbuf;
+    if (errbuf)
+        *errbuf = NULL;
+    if (!to || !from) {
+        if (errbuf)
+            *errbuf = strdup("invalid arguments");
+        return -1;
     }
 
-    /*
-     * Find the appropriate interface 
-     */
-    n = 0;
-    mask = 0;
-    device[0] = '\0';
-    while (fgets(buf, sizeof(buf), f) != NULL) {
-        ++n;
-        if (n == 1 && strncmp(buf, "Iface", 5) == 0)
-            continue;
-        if ((i = sscanf(buf, "%s %x %*s %*s %*s %*s %*s %x",
-                        tdevice, &dest, &tmask)) != 3) {
-            fclose(f);
-            return strdup("junk in buffer");
-        }
-        if ((to->sin_addr.s_addr & tmask) == dest &&
-            (tmask > mask || mask == 0)) {
-            mask = tmask;
-            strcpy(device, tdevice);
-        }
-    }
-    fclose(f);
-
-    if (device[0] == '\0')
-        return strdup("Can't find interface");
-
-    /*
-     * Get the interface address list 
-     */
-    n = ifaddrlist(&al, errbuf_arr, sizeof(errbuf_arr));
-    if (n < 0)
-        return strdup(errbuf_arr);
-
-    if (n == 0)
-        return strdup("Can't find any network interfaces");
-
-    /*
-     * Find our appropriate source address 
-     */
-    for (i = n; i > 0; --i, ++al)
-        if (strcmp(device, al->device) == 0)
-            break;
-    if (i <= 0) {
-        if (asprintf(&errbuf, "Can't find interface \"%.32s\"", device) < 0)
-            return NULL;
-        return errbuf;
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        if (errbuf)
+            *errbuf = strdup(strerror(errno));
+        return -1;
     }
 
-    setsin(from, al->addr);
-    return (NULL);
+    dst = *to;
+    dst.sin_family = AF_INET;
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
+    dst.sin_len = sizeof(dst);
+#endif
+    if (dst.sin_port == 0)
+        dst.sin_port = htons(33434);
+    if (connect(fd, (const struct sockaddr *) &dst, sizeof(dst)) < 0) {
+        if (errbuf)
+            *errbuf = strdup(strerror(errno));
+        close(fd);
+        return -1;
+    }
+
+    alen = sizeof(local);
+    memset(&local, 0, sizeof(local));
+    if (getsockname(fd, (struct sockaddr *) &local, &alen) < 0) {
+        if (errbuf)
+            *errbuf = strdup(strerror(errno));
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    setsin(from, local.sin_addr.s_addr);
+    return 0;
 }
-
 #define MAX_IPADDR (32 * 1024 / sizeof(struct ifreq))
 static struct ifaddrlist tr_ifaddrlist[MAX_IPADDR];
 

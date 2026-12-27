@@ -83,6 +83,8 @@ void            traceRouteProbeHistoryTable_cleaner(
 void            traceRouteHopsTable_cleaner(struct header_complex_index *);
 struct traceRouteCtlTable_data *create_traceRouteCtlTable_data(void);
 char           *sock_ntop_host_tr(const struct sockaddr *, socklen_t);
+int             findsaddr(const struct sockaddr_in *, struct sockaddr_in *,
+                          char **);
 
 static int _t141_trap_seen;
 static int _t141_trap_objs_ok;
@@ -2115,6 +2117,46 @@ test_main(void)
                deltaT(&ta, &tb) == 1999999200UL &&
                deltaT(&ts1, &ts2) == 999,
                "deltaT widens and borrows negative usec without truncation skew");
+        }
+        {
+            struct sockaddr_in dst4, src4;
+            char *errbuf = NULL;
+            int rc_null, rc_0, rc_port;
+
+            rc_null = findsaddr(NULL, &src4, &errbuf);
+            OK(rc_null < 0 && errbuf != NULL,
+               "findsaddr rejects NULL destination with error message");
+            free(errbuf);
+            errbuf = NULL;
+
+            memset(&dst4, 0, sizeof(dst4));
+            dst4.sin_family = AF_INET;
+            dst4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            memset(&src4, 0, sizeof(src4));
+            rc_0 = findsaddr(&dst4, &src4, &errbuf);
+            OK(rc_0 == 0 && errbuf == NULL && src4.sin_family == AF_INET &&
+               src4.sin_addr.s_addr == htonl(INADDR_LOOPBACK),
+               "findsaddr resolves loopback source address with default port");
+            free(errbuf);
+            errbuf = NULL;
+
+            dst4.sin_port = htons(12345);
+            memset(&src4, 0, sizeof(src4));
+            rc_port = findsaddr(&dst4, &src4, &errbuf);
+            OK(rc_port == 0 && errbuf == NULL && src4.sin_family == AF_INET &&
+               src4.sin_addr.s_addr == htonl(INADDR_LOOPBACK),
+               "findsaddr resolves loopback source address with explicit port");
+            free(errbuf);
+            errbuf = NULL;
+
+            memset(&dst4, 0, sizeof(dst4));
+            dst4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            memset(&src4, 0, sizeof(src4));
+            OK(findsaddr(&dst4, &src4, &errbuf) == 0 && errbuf == NULL &&
+               src4.sin_family == AF_INET &&
+               src4.sin_addr.s_addr == htonl(INADDR_LOOPBACK),
+               "findsaddr sets sin_family even when caller omits it");
+            free(errbuf);
         }
 
         netsnmp_get_monotonic_clock(&t1);
