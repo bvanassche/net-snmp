@@ -963,8 +963,7 @@ shutdown_traceRouteCtlTable(void)
 static int
 _traceroute_is_valid_inet_addr_type(long val)
 {
-    return val == 0 || val == 1 || val == 2 || val == 3 || val == 4 ||
-           val == 16;
+    return TRACEROUTE_IS_VALID_INET_ADDR_TYPE(val);
 }
 
 static int

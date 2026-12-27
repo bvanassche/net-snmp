@@ -220,6 +220,10 @@ WriteMethod     write_traceRouteCtlRowStatus;
 #define TRACEROUTETRAPGENERATION_TESTCOMPLETED          	0x20
 #define TRACEROUTETRAPGENERATION_NULL					0x00
 
+#define TRACEROUTE_IS_VALID_INET_ADDR_TYPE(val) \
+    ((val) == 0 || (val) == 1 || (val) == 2 || (val) == 3 || (val) == 4 || \
+     (val) == 16)
+
 
 /*
  * column number definitions for table traceRouteCtlTable 

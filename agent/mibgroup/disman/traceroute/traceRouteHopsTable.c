@@ -236,6 +236,10 @@ parse_traceRouteHopsTable(const char *token, char *line)
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->traceRouteHopsHopIndex);
+    if (StorageTmp->traceRouteHopsHopIndex < 1) {
+        config_perror("invalid specification for traceRouteHopsHopIndex");
+        goto fail;
+    }
     if (!line) {
         config_perror("missing traceRouteHopsIpTgtAddressType");
         goto fail;
@@ -244,6 +248,12 @@ parse_traceRouteHopsTable(const char *token, char *line)
         read_config_read_data_long(line,
                                    &StorageTmp->
                                    traceRouteHopsIpTgtAddressType);
+    if (!TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
+                                            traceRouteHopsIpTgtAddressType)) {
+        config_perror
+            ("invalid specification for traceRouteHopsIpTgtAddressType");
+        goto fail;
+    }
     if (!line) {
         config_perror("missing traceRouteHopsIpTgtAddress");
         goto fail;
@@ -253,7 +263,10 @@ parse_traceRouteHopsTable(const char *token, char *line)
                               &StorageTmp->traceRouteHopsIpTgtAddress,
                               &StorageTmp->traceRouteHopsIpTgtAddressLen);
     if (StorageTmp->traceRouteHopsIpTgtAddress == NULL ||
-        StorageTmp->traceRouteHopsIpTgtAddressLen > 255) {
+        StorageTmp->traceRouteHopsIpTgtAddressLen > 255 ||
+        (StorageTmp->traceRouteHopsIpTgtAddressLen > 0 &&
+         memchr(StorageTmp->traceRouteHopsIpTgtAddress, '\0',
+                StorageTmp->traceRouteHopsIpTgtAddressLen) != NULL)) {
         config_perror
             ("invalid specification for traceRouteHopsIpTgtAddress");
         goto fail;

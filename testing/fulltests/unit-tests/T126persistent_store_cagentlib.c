@@ -1599,8 +1599,8 @@ run_t126(void)
         char            ok[] =
             "\"lo\" \"trok\" 2 7 3 1 \"127.0.0.1\" 10 9 0x07d00102";
         char           *over =
-            t126_fmt_with_hex("\"lo\" \"trover\" 1 3 2 1 ", 2100,
-                              " 5 4 0x07d00102");
+            t126_fmt_with_hex("\"lo\" \"trover\" 2 3 2 1 \"127.0.0.1\" 5 4 ",
+                              2100, "");
 
         parse_traceRouteResultsTable("traceRouteResultsTable", ok);
         if (over) {

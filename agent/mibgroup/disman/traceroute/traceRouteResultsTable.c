@@ -241,6 +241,11 @@ parse_traceRouteResultsTable(const char *token, char *line)
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->traceRouteResultsOperStatus);
+    if (StorageTmp->traceRouteResultsOperStatus < 1 ||
+        StorageTmp->traceRouteResultsOperStatus > 3) {
+        config_perror("invalid specification for traceRouteResultsOperStatus");
+        goto fail;
+    }
     if (!line) {
         config_perror("missing traceRouteResultsCurHopCount");
         goto fail;
@@ -264,6 +269,12 @@ parse_traceRouteResultsTable(const char *token, char *line)
         read_config_read_data_long(line,
                                    &StorageTmp->
                                    traceRouteResultsIpTgtAddrType);
+    if (!TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
+                                            traceRouteResultsIpTgtAddrType)) {
+        config_perror
+            ("invalid specification for traceRouteResultsIpTgtAddrType");
+        goto fail;
+    }
     if (!line) {
         config_perror("missing traceRouteResultsIpTgtAddr");
         goto fail;
@@ -273,7 +284,10 @@ parse_traceRouteResultsTable(const char *token, char *line)
                               &StorageTmp->traceRouteResultsIpTgtAddr,
                               &StorageTmp->traceRouteResultsIpTgtAddrLen);
     if (StorageTmp->traceRouteResultsIpTgtAddr == NULL ||
-        StorageTmp->traceRouteResultsIpTgtAddrLen > 255) {
+        StorageTmp->traceRouteResultsIpTgtAddrLen > 255 ||
+        (StorageTmp->traceRouteResultsIpTgtAddrLen > 0 &&
+         memchr(StorageTmp->traceRouteResultsIpTgtAddr, '\0',
+                StorageTmp->traceRouteResultsIpTgtAddrLen) != NULL)) {
         config_perror
             ("invalid specification for traceRouteResultsIpTgtAddr");
         goto fail;

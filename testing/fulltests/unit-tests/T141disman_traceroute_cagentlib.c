@@ -755,6 +755,50 @@ test_main(void)
             }
         }
 
+        /* Secondary table parsers reject out-of-range MIB values */
+        {
+            char bad_res_op[] = "\"o141bad\" \"r1\" 9 1 1 1 \"127.0.0.1\" 0 0 \"\"";
+            char bad_res_at[] = "\"o141bad\" \"r2\" 2 1 1 99 \"127.0.0.1\" 0 0 \"\"";
+            char bad_his_idx[] = "\"o141bad\" \"h1\" 0 1 1 1 \"127.0.0.1\" 10 1 0 \"\"";
+            char bad_his_hop[] = "\"o141bad\" \"h2\" 1 256 1 1 \"127.0.0.1\" 10 1 0 \"\"";
+            char bad_his_at[] = "\"o141bad\" \"h3\" 1 1 1 7 \"127.0.0.1\" 10 1 0 \"\"";
+            char bad_hop_idx[] = "\"o141bad\" \"p1\" 0 1 \"127.0.0.1\" 1 1 1 1 1 1 \"\"";
+            char bad_hop_at[] = "\"o141bad\" \"p2\" 1 5 \"127.0.0.1\" 1 1 1 1 1 1 \"\"";
+            struct header_complex_index *hci;
+            int found_bad = 0;
+
+            parse_traceRouteResultsTable("traceRouteResultsTable", bad_res_op);
+            parse_traceRouteResultsTable("traceRouteResultsTable", bad_res_at);
+            parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable",
+                                              bad_his_idx);
+            parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable",
+                                              bad_his_hop);
+            parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable",
+                                              bad_his_at);
+            parse_traceRouteHopsTable("traceRouteHopsTable", bad_hop_idx);
+            parse_traceRouteHopsTable("traceRouteHopsTable", bad_hop_at);
+            for (hci = traceRouteResultsTableStorage; hci; hci = hci->next) {
+                struct traceRouteResultsTable_data *r =
+                    (struct traceRouteResultsTable_data *)hci->data;
+                if (r && strcmp(r->traceRouteCtlOwnerIndex, "o141bad") == 0)
+                    found_bad = 1;
+            }
+            for (hci = traceRouteProbeHistoryTableStorage; hci; hci = hci->next) {
+                struct traceRouteProbeHistoryTable_data *h =
+                    (struct traceRouteProbeHistoryTable_data *)hci->data;
+                if (h && strcmp(h->traceRouteCtlOwnerIndex, "o141bad") == 0)
+                    found_bad = 1;
+            }
+            for (hci = traceRouteHopsTableStorage; hci; hci = hci->next) {
+                struct traceRouteHopsTable_data *hp =
+                    (struct traceRouteHopsTable_data *)hci->data;
+                if (hp && strcmp(hp->traceRouteCtlOwnerIndex, "o141bad") == 0)
+                    found_bad = 1;
+            }
+            OK(!found_bad,
+               "secondary table config parsers reject out-of-range MIB fields");
+        }
+
 
         {
             int n1 = ifaddrlist(&al, errbuf, sizeof(errbuf));
