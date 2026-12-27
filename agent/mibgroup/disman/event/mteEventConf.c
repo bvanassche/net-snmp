@@ -725,10 +725,11 @@ store_mteETable(int majorID, int minorID, void *serverarg, void *clientarg)
          row = netsnmp_tdata_row_next( event_table_data, row )) {
 
         /*
-         * Skip entries that were set up via static config directives
+         * Skip NULL, static config, or unvalidated entries
          */
         entry = (struct mteEvent *)netsnmp_tdata_row_entry( row );
-        if ( entry->flags & MTE_EVENT_FLAG_FIXED )
+        if ( !entry || (entry->flags & MTE_EVENT_FLAG_FIXED) ||
+             !(entry->flags & MTE_EVENT_FLAG_VALID) )
             continue;
 
         DEBUGMSGTL(("disman:event:conf", "  Storing (%s %s)\n",

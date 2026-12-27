@@ -982,7 +982,8 @@ run_t126(void)
         e->mteSetValue = -42;
         strlcpy(e->mteSetTarget, "tgt", sizeof(e->mteSetTarget));
         strlcpy(e->mteSetContext, "ctx", sizeof(e->mteSetContext));
-        e->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE;
+        e->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                   MTE_EVENT_FLAG_VALID;
     }
     store_mteETable(0, 0, NULL, NULL);
 #endif
@@ -3080,12 +3081,112 @@ run_t126(void)
             ob->mteObjectID_len = MAX_OID_LEN;
             ob->flags = MTE_OBJECT_FLAG_ACTIVE | MTE_OBJECT_FLAG_VALID;
         }
+#if defined(USING_DISMAN_EVENT_MTETRIGGER_MODULE) && defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE)
+        init_trigger_table_data();
+        {
+            netsnmp_tdata_row *tinv = mteTrigger_createEntry("o126big", "tinv", 0);
+            netsnmp_tdata_row *einv = mteEvent_createEntry("o126big", "einv", 0);
+            netsnmp_tdata_row *oinv = mteObjects_createEntry("o126big", "oinv", 1, 0);
+            netsnmp_tdata_row *tnul = mteTrigger_createEntry("o126big", "tnul", 0);
+            netsnmp_tdata_row *enul = mteEvent_createEntry("o126big", "enul", 0);
+            netsnmp_tdata_row *onul = mteObjects_createEntry("o126big", "onul", 1, 0);
+            void *td_saved = NULL, *ed_saved = NULL, *od_saved = NULL;
+
+            if (tnul) {
+                td_saved = tnul->data;
+                tnul->data = NULL;
+            }
+            if (enul) {
+                ed_saved = enul->data;
+                enul->data = NULL;
+            }
+            if (onul) {
+                od_saved = onul->data;
+                onul->data = NULL;
+            }
+            (void)tinv;
+            (void)einv;
+            (void)oinv;
+            store_mteTTable(0, 0, NULL, NULL);
+            store_mteETable(0, 0, NULL, NULL);
+            store_mteOTable(0, 0, NULL, NULL);
+            if (tnul)
+                tnul->data = td_saved;
+            if (enul)
+                enul->data = ed_saved;
+            if (onul)
+                onul->data = od_saved;
+            while (trigger_table_data &&
+                   netsnmp_tdata_row_first(trigger_table_data) != NULL)
+                mteTrigger_removeEntry(
+                    netsnmp_tdata_row_first(trigger_table_data));
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
+            if (trigger_table_data) {
+                netsnmp_tdata_delete_table(trigger_table_data);
+                trigger_table_data = NULL;
+            }
+#endif
+        }
+#else
         store_mteETable(0, 0, NULL, NULL);
         store_mteOTable(0, 0, NULL, NULL);
+#endif
         big_content = t126_read_file(pfile);
         if (big_content) {
             char *el, *nl, *sl, *ol;
 
+            OK(strstr(big_content, "\"tinv\"") == NULL &&
+               strstr(big_content, "\"einv\"") == NULL &&
+               strstr(big_content, "\"oinv\"") == NULL &&
+               strstr(big_content, "\"tnul\"") == NULL &&
+               strstr(big_content, "\"enul\"") == NULL &&
+               strstr(big_content, "\"onul\"") == NULL,
+               "store_mte*Table skips NULL and unvalidated entries");
+            if (event_table_data) {
+                netsnmp_tdata_row *erow2;
+                netsnmp_variable_list ovar, nvar;
+
+                memset(&ovar, 0, sizeof(ovar));
+                memset(&nvar, 0, sizeof(nvar));
+                snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126big", 7);
+                snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                         "einv", 4);
+                ovar.next_variable = &nvar;
+                erow2 = netsnmp_tdata_row_get_byidx(event_table_data, &ovar);
+                if (erow2)
+                    mteEvent_removeEntry(erow2);
+                snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                         "enul", 4);
+                erow2 = netsnmp_tdata_row_get_byidx(event_table_data, &ovar);
+                if (erow2)
+                    mteEvent_removeEntry(erow2);
+                snmp_reset_var_buffers(&ovar);
+                snmp_reset_var_buffers(&nvar);
+            }
+            if (objects_table_data) {
+                netsnmp_tdata_row *orow2;
+                netsnmp_variable_list ovar, nvar, ivar;
+                u_long idx1 = 1;
+
+                memset(&ovar, 0, sizeof(ovar));
+                memset(&nvar, 0, sizeof(nvar));
+                memset(&ivar, 0, sizeof(ivar));
+                snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "o126big", 7);
+                snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "oinv", 4);
+                snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx1, sizeof(idx1));
+                ovar.next_variable = &nvar;
+                nvar.next_variable = &ivar;
+                orow2 = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
+                if (orow2)
+                    mteObjects_removeEntry(orow2);
+                snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "onul", 4);
+                orow2 = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
+                if (orow2)
+                    mteObjects_removeEntry(orow2);
+                snmp_reset_var_buffers(&ovar);
+                snmp_reset_var_buffers(&nvar);
+                snmp_reset_var_buffers(&ivar);
+            }
             el = t126_find_line_payload(big_content, "_mteETable ",
                                         NULL, NULL);
             nl = t126_find_line_payload(big_content, "_mteENotTable ",
