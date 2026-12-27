@@ -304,9 +304,9 @@ _mteTrigger_reconcile_deltaDs(struct mteTrigger *entry,
             cmp = -1;
         else
             cmp = snmp_oid_compare(
-                vp1->name + n,
+                vp1->name_length >= n ? vp1->name + n : NULL,
                 vp1->name_length >= n ? vp1->name_length - n : 0,
-                vp2->name + n2,
+                vp2->name_length >= n2 ? vp2->name + n2 : NULL,
                 vp2->name_length >= n2 ? vp2->name_length - n2 : 0);
         if (cmp < 0) {
             vtmp = (netsnmp_variable_list *)
