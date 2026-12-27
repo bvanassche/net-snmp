@@ -16,18 +16,24 @@
 
 #include <limits.h>
 
-netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
 netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery);
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
+netsnmp_feature_require(table_tdata_remove_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 static netsnmp_handler_registration *object_table_reg;
 
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
 static void
 _expObjectTable_cleanup_new_row(netsnmp_request_info *requests)
 {
@@ -63,6 +69,7 @@ _expObjectTable_cleanup_new_row(netsnmp_request_info *requests)
         }
     }
 }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 /* Initializes the expObjectTable module */
 void
@@ -87,11 +94,19 @@ init_expObjectTable(void)
     /*
      * ... then set up the MIB interface to the expObjectTable
      */
+#ifndef NETSNMP_NO_WRITE_SUPPORT
     reg = netsnmp_create_handler_registration("expObjectTable",
                                             expObjectTable_handler,
                                             expObjectTable_oid,
                                             expObjectTable_oid_len,
                                             HANDLER_CAN_RWRITE);
+#else /* !NETSNMP_NO_WRITE_SUPPORT */
+    reg = netsnmp_create_handler_registration("expObjectTable",
+                                            expObjectTable_handler,
+                                            expObjectTable_oid,
+                                            expObjectTable_oid_len,
+                                            HANDLER_CAN_RONLY);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     if (!reg)
         return;
 
@@ -149,14 +164,16 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
 
     netsnmp_request_info       *request;
     netsnmp_table_request_info *tinfo;
-    netsnmp_tdata_row          *row;
     struct expObject           *entry;
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    netsnmp_tdata_row          *row;
     struct expExpression       *exp;
     char   expOwner[EXP_STR1_LEN+1];
     char   expName[ EXP_STR1_LEN+1];
     u_long objIndex;
-    long   ret;
     netsnmp_variable_list *vp;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+    long   ret;
 
     DEBUGMSGTL(("disman:expr:mib", "Expression Object Table handler (%d)\n",
                                     reqinfo->mode));
@@ -248,6 +265,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
         }
         break;
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         /*
          * Write-support
          */
@@ -577,6 +595,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
         }
         snmp_store_needed(NULL);
         break;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     }
     DEBUGMSGTL(("disman:expr:mib", "Expression Object handler - done \n"));
     return SNMP_ERR_NOERROR;

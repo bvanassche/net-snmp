@@ -12,8 +12,8 @@
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expExpression.h"
-#include "disman/expr/expObject.h"
 #include "disman/expr/expExpressionTable.h"
+#include "disman/expr/expObject.h"
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
@@ -21,6 +21,7 @@ netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(table_tdata_insert_row);
+netsnmp_feature_require(table_tdata_remove_row);
 netsnmp_feature_require(iquery_pdu_session);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
@@ -28,6 +29,7 @@ static Netsnmp_Node_Handler expExpressionTable_handler;
 
 static netsnmp_handler_registration *expr_table_reg;
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
 static void
 _expExpressionTable_cleanup_new_row(netsnmp_request_info *requests)
 {
@@ -63,6 +65,7 @@ _expExpressionTable_cleanup_new_row(netsnmp_request_info *requests)
         }
     }
 }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 /* Initializes the expExpressionTable module */
 void
@@ -87,11 +90,19 @@ init_expExpressionTable(void)
     /*
      * ... then set up the MIB interface to the expExpressionTable slice
      */
+#ifndef NETSNMP_NO_WRITE_SUPPORT
     reg = netsnmp_create_handler_registration("expExpressionTable",
                                             expExpressionTable_handler,
                                             expExpressionTable_oid,
                                             expExpressionTable_oid_len,
                                             HANDLER_CAN_RWRITE);
+#else /* !NETSNMP_NO_WRITE_SUPPORT */
+    reg = netsnmp_create_handler_registration("expExpressionTable",
+                                            expExpressionTable_handler,
+                                            expExpressionTable_oid,
+                                            expExpressionTable_oid_len,
+                                            HANDLER_CAN_RONLY);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     if (!reg)
         return;
 
@@ -147,10 +158,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
 
     netsnmp_request_info       *request;
     netsnmp_table_request_info *tinfo;
-    netsnmp_tdata_row          *row;
     struct expExpression       *entry;
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    netsnmp_tdata_row          *row;
     char   expOwner[EXP_STR1_LEN+1];
     char   expName[ EXP_STR1_LEN+1];
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     long   ret;
 
     DEBUGMSGTL(("disman:expr:mib", "Expression Table handler (%d)\n",
@@ -228,6 +241,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
         }
         break;
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         /*
          * Write-support
          */
@@ -509,6 +523,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
         }
         snmp_store_needed(NULL);
         break;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     }
     DEBUGMSGTL(("disman:expr:mib", "Expression Table handler - done \n"));
     return SNMP_ERR_NOERROR;

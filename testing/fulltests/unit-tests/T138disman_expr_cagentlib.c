@@ -1489,8 +1489,6 @@ test_main(void)
                     static const oid zero_inst[] = { 0, 0, 0 };
                     struct expExpression *exp_wrec, *exp_i32n;
                     struct expObject *obj_wrec;
-                    netsnmp_mib_handler *handler;
-                    netsnmp_handler_registration *reginfo;
                     netsnmp_agent_request_info *reqinfo;
                     netsnmp_request_info *req;
                     netsnmp_table_request_info *tinfo;
@@ -1673,6 +1671,7 @@ test_main(void)
             snmp_close(srv);
     }
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
     /*
      * expObjectTable MODE_SET_COMMIT must recompute expExpressionPrefix for all
      * modified expressions in a single multi-varbind SET PDU (and even when an
@@ -1788,7 +1787,6 @@ test_main(void)
             expExpression_removeEntry(er2);
     }
 
-#ifndef NETSNMP_NO_WRITE_SUPPORT
     /*
      * expExpressionTable and expObjectTable MODE_SET_RESERVE2 must reject
      * missing, empty, or NUL-containing names and handle empty owners safely.
@@ -2506,7 +2504,6 @@ test_main(void)
         if (srv)
             snmp_close(srv);
     }
-
 
     /* store_expETable / store_expOTable skip unvalidated rows */
     {
