@@ -2108,6 +2108,18 @@ _expValue_hexVal(char c)
     return (u_char)(c - 'A' + 10);
 }
 
+static int
+_expValue_applyMissing(netsnmp_variable_list *var, int allow_missing)
+{
+    if (!var || var->type != ASN_NULL || !allow_missing || var->index != 2)
+        return 0;
+    snmp_reset_var_buffers(var);
+    var->type = ASN_PRIV_MISSING;
+    var->index = 0;
+    var->data = NULL;
+    return 1;
+}
+
 static netsnmp_variable_list *
 _expValue_evalExpr_impl(struct expExpression *exp,
                         netsnmp_variable_list *expIdx,
@@ -2174,11 +2186,7 @@ _expValue_evalExpr_impl(struct expExpression *exp,
                     *exprEnd = cp1;
                     return NULL;
                 } else if ( var->type == ASN_NULL ) {
-                    if (allow_missing && var->index == 2) {
-                        snmp_reset_var_buffers(var);
-                        var->type = ASN_PRIV_MISSING;
-                        var->index = 0;
-                        var->data = NULL;
+                    if (_expValue_applyMissing(var, allow_missing)) {
                         if (vtail)
                             vtail->next_variable = var;
                         else
@@ -2855,7 +2863,8 @@ DIGIT:
                         } else {
                             var = _expValue_evalAggregate(fname, expIdx,
                                                           (u_long)uidx);
-                            if (!var || var->type == ASN_NULL) {
+                            if ((!var || var->type == ASN_NULL) &&
+                                !_expValue_applyMissing(var, allow_missing)) {
                                 _expValue_freeVarbind(exprAlDente);
                                 if (var)
                                     var->data = EXP_ERR_POS(exprRaw, ap);

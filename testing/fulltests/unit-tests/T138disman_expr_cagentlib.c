@@ -3387,6 +3387,22 @@ test_main(void)
                     expExpression_getData(0, ew);
                     OK(_t138_walk_calls == 0 && ow->vars == NULL,
                        "expObject_getData skips wildcard walk on empty expObjectID");
+
+                    strlcpy(ew->expExpression, "exists(sum($1))",
+                            sizeof(ew->expExpression));
+                    res = expValue_evaluateExpression(ew, NULL, 0);
+                    OK(res != NULL && res->type == ASN_UNSIGNED &&
+                       res->val.integer && *res->val.integer == 0,
+                       "exists(sum($1)) returns 0 when sum($1) has no instances");
+                    snmp_free_varbind(res);
+
+                    strlcpy(ew->expExpression, "exists(average(sum($1)))",
+                            sizeof(ew->expExpression));
+                    res = expValue_evaluateExpression(ew, NULL, 0);
+                    OK(res != NULL && res->type == ASN_UNSIGNED &&
+                       res->val.integer && *res->val.integer == 0,
+                       "average(sum($1)) propagates ASN_PRIV_MISSING cleanly");
+                    snmp_free_varbind(res);
                 }
                 if (owr)
                     expObject_removeEntry(owr);
