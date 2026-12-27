@@ -4732,7 +4732,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             DEBUGMSGTL(("pingCtlTable", "npackets,nreceived=%ld\n", nreceived));
             break;
         }
-        if (deadline && nerrors) {
+        if (deadline && *deadline && nerrors) {
             DEBUGMSGTL(("pingCtlTable", "deadline\n"));
             break;
         }

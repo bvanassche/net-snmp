@@ -2345,8 +2345,50 @@ test_main(void)
 #endif
                                    ),
                                    "IPv6 main_loop drains POLLERR/MSG_ERRQUEUE instead of spinning");
+
+                                {
+                                    int dl0 = 0, dl1 = 1;
+
+                                    init_resultsTable(ctl6);
+                                    res6 = ctl6->pingResults;
+                                    ctl6->pingCtlProbeCount = 2;
+                                    ctl6->pingCtlTimeOut = 1;
+                                    ctl6->probe_failed = 0;
+                                    ctl6->test_failed = 0;
+                                    ctl6->fail_series = 0;
+                                    netsnmp_get_monotonic_clock(&tv_start);
+                                    main_loop(ctl6, fd_sock, 1, ml_pkt,
+                                              sizeof(ml_pkt), 0, NULL,
+                                              &sink_addr, F_QUIET, 0,
+                                              (char *)"loopback", 10, 16, 0, 1,
+                                              outpack, &ident, &tv_start, &sw,
+                                              &dl0);
+                                    OK(res6 != NULL &&
+                                       res6->pingResultsSendProbes == 2,
+                                       "IPv6 main_loop continues all probes after nerrors when *deadline == 0");
+
+                                    init_resultsTable(ctl6);
+                                    res6 = ctl6->pingResults;
+                                    ctl6->pingCtlProbeCount = 2;
+                                    ctl6->pingCtlTimeOut = 1;
+                                    ctl6->probe_failed = 0;
+                                    ctl6->test_failed = 0;
+                                    ctl6->fail_series = 0;
+                                    netsnmp_get_monotonic_clock(&tv_start);
+                                    main_loop(ctl6, fd_sock, 1, ml_pkt,
+                                              sizeof(ml_pkt), 0, NULL,
+                                              &sink_addr, F_QUIET, 0,
+                                              (char *)"loopback", 10, 16, 0, 1,
+                                              outpack, &ident, &tv_start, &sw,
+                                              &dl1);
+                                    OK(res6 != NULL &&
+                                       res6->pingResultsSendProbes < 2,
+                                       "IPv6 main_loop exits early on nerrors when *deadline != 0");
+                                }
                             } else {
                                 OK(1, "skip IPV6_RECVERR test when setsockopt unsupported");
+                                OK(1, "skip *deadline == 0 nerrors test when setsockopt unsupported");
+                                OK(1, "skip *deadline != 0 nerrors test when setsockopt unsupported");
                             }
                         }
 #endif
