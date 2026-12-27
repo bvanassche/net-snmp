@@ -2419,6 +2419,19 @@ test_main(void)
                                     &confirm_flag, &confirm, &pipesize);
                 OK(rc_short == 1 && rc_null == 1 && rc_ss == 0,
                    "parse_reply validates msg_namelen and non-NULL address");
+
+                {
+                    char small_out[8];
+
+                    memset(small_out, 0x5a, sizeof(small_out));
+                    OK(send_v6(-1, 0, NULL, &whereto6, MAX_PACKET, 0,
+                               small_out, &ident, &ntransmitted, &confirm) == -1 &&
+                       send_v6(-1, 0, NULL, &whereto6, 4, 1,
+                               small_out, &ident, &ntransmitted, &confirm) == -1 &&
+                       (unsigned char)small_out[0] == 0x5a &&
+                       (unsigned char)small_out[7] == 0x5a,
+                       "send_v6 validates bounds before writing to outpack");
+                }
             }
             /* main_loop() poll() timeout accounting (F_FLOOD_POLL + not_ours) */
             {

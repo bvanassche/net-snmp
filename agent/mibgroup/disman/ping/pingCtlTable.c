@@ -5474,19 +5474,28 @@ send_v6(int icmp_sock, int cmsglen, char *cmsgbuf,
         struct sockaddr_in6 *whereto, int datalen, int timing,
         char *outpack, int *ident, long *ntransmitted, int *confirm)
 {
-    struct icmp6_hdr *icmph;
+    struct icmp6_hdr icmph;
     int             cc;
     int             i;
     int             mx_dup_ck = MAX_DUP_CHK;
 
-    icmph = (struct icmp6_hdr *) outpack;
-    icmph->icmp6_type = ICMP6_ECHO_REQUEST;
-    icmph->icmp6_code = 0;
-    icmph->icmp6_cksum = 0;
-    icmph->icmp6_seq = (*ntransmitted) + 1;
-    icmph->icmp6_id = *ident;
+    if (!whereto || !outpack || !ident || !ntransmitted || !confirm ||
+        cmsglen < 0 || (cmsglen > 0 && !cmsgbuf) ||
+        datalen < 0 || datalen > MAX_PACKET - 8 ||
+        (timing && (size_t) datalen < sizeof(struct timeval)))
+        return -1;
 
-    CLR(icmph->icmp6_seq % mx_dup_ck);
+    cc = datalen + 8;           /* skips ICMP portion */
+
+    memset(&icmph, 0, sizeof(icmph));
+    icmph.icmp6_type = ICMP6_ECHO_REQUEST;
+    icmph.icmp6_code = 0;
+    icmph.icmp6_cksum = 0;
+    icmph.icmp6_seq = (uint16_t) ((*ntransmitted) + 1);
+    icmph.icmp6_id = (uint16_t) *ident;
+    memcpy(outpack, &icmph, sizeof(icmph));
+
+    CLR(icmph.icmp6_seq % mx_dup_ck);
 
     if (timing) {
         struct timeval now_tv;
@@ -5494,10 +5503,6 @@ send_v6(int icmp_sock, int cmsglen, char *cmsgbuf,
         netsnmp_get_monotonic_clock(&now_tv);
         memcpy(&outpack[8], &now_tv, sizeof(now_tv));
     }
-
-    cc = datalen + 8;           /* skips ICMP portion */
-    if (cc < 8 || cc > MAX_PACKET)
-        return -1;
 
     if (cmsglen == 0) {
         i = sendto(icmp_sock, (char *) outpack, cc, *confirm,
