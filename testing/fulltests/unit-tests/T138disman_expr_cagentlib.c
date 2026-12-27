@@ -757,6 +757,30 @@ test_main(void)
                    res->val.integer && *res->val.integer == 0,
                    "_expValue_evalParam handles empty EXPSAMPLETYPE_CHANGED strings");
                 snmp_free_varbind(res);
+
+                {
+                    int v_int = 42;
+                    long v_long = 42;
+                    long v_long2 = 43;
+
+                    snmp_set_var_typed_value(obj_dc->vars, ASN_INTEGER,
+                                             &v_int, sizeof(v_int));
+                    snmp_set_var_typed_value(obj_dc->old_vars, ASN_INTEGER,
+                                             &v_long, sizeof(v_long));
+                    res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                    OK(res != NULL && res->type == ASN_UNSIGNED &&
+                       res->val.integer && *res->val.integer == 0,
+                       "EXPSAMPLETYPE_CHANGED treats equal 4-byte and long ints as unchanged");
+                    snmp_free_varbind(res);
+
+                    snmp_set_var_typed_value(obj_dc->vars, ASN_INTEGER,
+                                             &v_long2, sizeof(v_long2));
+                    res = expValue_evaluateExpression(exp_dc, &sfx1, 1);
+                    OK(res != NULL && res->type == ASN_UNSIGNED &&
+                       res->val.integer && *res->val.integer == 1,
+                       "EXPSAMPLETYPE_CHANGED detects numeric difference across int widths");
+                    snmp_free_varbind(res);
+                }
             } else {
                 OK(0, "setup _expValue_evalParam delta tests");
             }

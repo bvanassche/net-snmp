@@ -442,7 +442,13 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
     case EXPSAMPLETYPE_CHANGED:
         if (val_var->type != oval_var->type) {
             n = 1;
-        } else if (val_var->type == ASN_COUNTER64) {
+        } else if (val_var->type == ASN_COUNTER64
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+                   || val_var->type == ASN_OPAQUE_COUNTER64
+                   || val_var->type == ASN_OPAQUE_U64
+                   || val_var->type == ASN_OPAQUE_I64
+#endif
+                   ) {
             if (!val_var->val.counter64 || !oval_var->val.counter64)
                 n = 1;
             else
@@ -450,6 +456,25 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
                      oval_var->val.counter64->high ||
                      val_var->val.counter64->low !=
                      oval_var->val.counter64->low);
+        } else if (val_var->type == ASN_INTEGER) {
+            if (!val_var->val.integer || !oval_var->val.integer ||
+                val_var->val_len < sizeof(long) ||
+                oval_var->val_len < sizeof(long))
+                n = 1;
+            else
+                n = ((int32_t)*val_var->val.integer !=
+                     (int32_t)*oval_var->val.integer);
+        } else if (val_var->type == ASN_UNSIGNED ||
+                   val_var->type == ASN_COUNTER ||
+                   val_var->type == ASN_TIMETICKS ||
+                   val_var->type == ASN_UINTEGER) {
+            if (!val_var->val.integer || !oval_var->val.integer ||
+                val_var->val_len < sizeof(u_long) ||
+                oval_var->val_len < sizeof(u_long))
+                n = 1;
+            else
+                n = ((uint32_t)(u_long)*val_var->val.integer !=
+                     (uint32_t)(u_long)*oval_var->val.integer);
         } else if (val_var->val_len != oval_var->val_len) {
             n = 1;
         } else if (val_var->val_len == 0) {
