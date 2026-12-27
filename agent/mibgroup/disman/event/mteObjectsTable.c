@@ -213,7 +213,11 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteObject *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry && tinfo && tinfo->indexes && objects_table_data) {
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
+            if (!entry && tinfo->indexes && objects_table_data) {
                 row = netsnmp_tdata_row_get_byidx(objects_table_data,
                                                   tinfo->indexes);
                 entry = (struct mteObject *)netsnmp_tdata_row_entry(row);
@@ -298,6 +302,10 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEOBJECTSENTRYSTATUS:
@@ -306,11 +314,27 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
+                    if (!tinfo || !tinfo->indexes ||
+                        !tinfo->indexes->next_variable ||
+                        !tinfo->indexes->next_variable->next_variable ||
+                        !tinfo->indexes->next_variable->next_variable->val.integer ||
+                        tinfo->indexes->val_len > MTE_STR1_LEN ||
+                        tinfo->indexes->next_variable->val_len == 0 ||
+                        tinfo->indexes->next_variable->val_len > MTE_STR1_LEN ||
+                        (tinfo->indexes->val_len > 0 &&
+                         (!tinfo->indexes->val.string ||
+                          memchr(tinfo->indexes->val.string, '\0',
+                                 tinfo->indexes->val_len) != NULL)) ||
+                        !tinfo->indexes->next_variable->val.string ||
+                        memchr(tinfo->indexes->next_variable->val.string, '\0',
+                               tinfo->indexes->next_variable->val_len) != NULL) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOCREATION);
+                        return SNMP_ERR_NOERROR;
+                    }
                     oindex = (u_long)
                         *tinfo->indexes->next_variable->next_variable->val.integer;
-                    if (tinfo->indexes->val_len > MTE_STR1_LEN ||
-                        tinfo->indexes->next_variable->val_len > MTE_STR1_LEN ||
-                        oindex == 0 || oindex > 0xffffffffUL) {
+                    if (oindex == 0 || oindex > 0xffffffffUL) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -319,8 +343,9 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                      * Create an (empty) new row structure
                      */
                     memset(mteOwner, 0, sizeof(mteOwner));
-                    memcpy(mteOwner, tinfo->indexes->val.string,
-                                     tinfo->indexes->val_len);
+                    if (tinfo->indexes->val_len > 0)
+                        memcpy(mteOwner, tinfo->indexes->val.string,
+                                         tinfo->indexes->val_len);
                     memset(mteOName, 0, sizeof(mteOName));
                     memcpy(mteOName,
                            tinfo->indexes->next_variable->val.string,

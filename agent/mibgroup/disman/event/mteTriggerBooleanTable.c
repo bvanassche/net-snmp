@@ -192,7 +192,11 @@ mteTriggerBooleanTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteTrigger *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry && tinfo && tinfo->indexes && trigger_table_data) {
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
+            if (!entry && tinfo->indexes && trigger_table_data) {
                 netsnmp_tdata_row *row =
                     netsnmp_tdata_row_get_byidx(trigger_table_data,
                                                 tinfo->indexes);

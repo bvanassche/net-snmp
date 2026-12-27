@@ -186,6 +186,107 @@ _t137_test_reserve2_undo(Netsnmp_Node_Handler *handler_fn,
     free(reqinfo);
     netsnmp_handler_registration_free(reginfo);
 }
+
+static void
+_t137_test_reserve2_indexes(Netsnmp_Node_Handler *handler_fn,
+                            netsnmp_tdata *table, int colnum,
+                            int need_oindex, const char *name_pfx)
+{
+    static oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 88, 1 };
+    static const char nul_name[5] = { 'b', 'a', 'd', '\0', 'x' };
+    netsnmp_variable_list *idx;
+    netsnmp_mib_handler *handler;
+    netsnmp_handler_registration *reginfo;
+    netsnmp_agent_request_info *reqinfo;
+    netsnmp_request_info *req;
+    netsnmp_table_request_info *tinfo;
+    netsnmp_variable_list vb;
+    long rs = RS_CREATEANDWAIT;
+    u_long oidx = 1;
+    char label[96];
+    int case_id;
+
+    for (case_id = 0; case_id < 4; case_id++) {
+        size_t before_cnt = CONTAINER_SIZE(table->container);
+        netsnmp_tdata_row *created;
+
+        idx = NULL;
+        if (case_id == 0) {
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+            if (need_oindex)
+                snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR,
+                                          "part", 4);
+        } else if (case_id == 1) {
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, NULL, 0);
+            if (need_oindex)
+                snmp_varlist_add_variable(&idx, NULL, 0, ASN_UNSIGNED,
+                                          &oidx, sizeof(oidx));
+        } else if (case_id == 2) {
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, "o137", 4);
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR,
+                                      nul_name, sizeof(nul_name));
+            if (need_oindex)
+                snmp_varlist_add_variable(&idx, NULL, 0, ASN_UNSIGNED,
+                                          &oidx, sizeof(oidx));
+        } else {
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR, NULL, 0);
+            idx->val.string = NULL;
+            snmp_varlist_add_variable(&idx, NULL, 0, ASN_OCTET_STR,
+                                      "empty_own", 9);
+            if (need_oindex)
+                snmp_varlist_add_variable(&idx, NULL, 0, ASN_UNSIGNED,
+                                          &oidx, sizeof(oidx));
+        }
+
+        handler = netsnmp_create_handler("t137_idx", handler_fn);
+        reginfo = netsnmp_handler_registration_create(
+            "t137_idx", handler, dummy_oid, OID_LENGTH(dummy_oid),
+            HANDLER_CAN_RWRITE);
+        reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+        req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+        tinfo->colnum = colnum;
+        tinfo->indexes = idx;
+        netsnmp_request_add_list_data(
+            req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+        memset(&vb, 0, sizeof(vb));
+        snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+        req->requestvb = &vb;
+        req->agent_req_info = reqinfo;
+
+        reqinfo->mode = MODE_SET_RESERVE2;
+        handler_fn(handler, reginfo, reqinfo, req);
+        created = netsnmp_tdata_extract_row(req);
+        if (case_id < 3) {
+            snprintf(label, sizeof(label),
+                     "%s RESERVE2 rejects invalid index case %d",
+                     name_pfx, case_id);
+            OK(created == NULL && req->status == SNMP_ERR_NOCREATION &&
+               CONTAINER_SIZE(table->container) == before_cnt, label);
+        } else {
+            snprintf(label, sizeof(label),
+                     "%s RESERVE2 accepts empty owner safely", name_pfx);
+            OK(created != NULL && req->status == SNMP_ERR_NOERROR &&
+               CONTAINER_SIZE(table->container) == before_cnt + 1, label);
+            reqinfo->mode = MODE_SET_UNDO;
+            handler_fn(handler, reginfo, reqinfo, req);
+        }
+
+        created = netsnmp_tdata_extract_row(req);
+        if (created) {
+            netsnmp_remove_tdata_row(req, created);
+            netsnmp_tdata_remove_and_delete_row(table, created);
+        }
+        snmp_reset_var_buffers(&vb);
+        snmp_free_varbind(tinfo->indexes);
+        free(tinfo);
+        netsnmp_free_request_data_sets(req);
+        free(req);
+        free(reqinfo);
+        netsnmp_handler_registration_free(reginfo);
+    }
+}
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 static int
@@ -1431,6 +1532,9 @@ test_main(void)
         _t137_test_reserve2_undo(mteTriggerTable_handler, trigger_table_data,
                                  COLUMN_MTETRIGGERENTRYSTATUS, idx,
                                  "mteTriggerTable MODE_SET_UNDO removes new row");
+        _t137_test_reserve2_indexes(mteTriggerTable_handler, trigger_table_data,
+                                    COLUMN_MTETRIGGERENTRYSTATUS, 0,
+                                    "mteTriggerTable");
 #endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
         idx = NULL;
@@ -1439,6 +1543,9 @@ test_main(void)
         _t137_test_reserve2_undo(mteEventTable_handler, event_table_data,
                                  COLUMN_MTEEVENTENTRYSTATUS, idx,
                                  "mteEventTable MODE_SET_UNDO removes new row");
+        _t137_test_reserve2_indexes(mteEventTable_handler, event_table_data,
+                                    COLUMN_MTEEVENTENTRYSTATUS, 0,
+                                    "mteEventTable");
 #endif
 #ifdef USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE
         idx = NULL;
@@ -1449,10 +1556,25 @@ test_main(void)
         _t137_test_reserve2_undo(mteObjectsTable_handler, objects_table_data,
                                  COLUMN_MTEOBJECTSENTRYSTATUS, idx,
                                  "mteObjectsTable MODE_SET_UNDO removes new row");
+        _t137_test_reserve2_indexes(mteObjectsTable_handler, objects_table_data,
+                                    COLUMN_MTEOBJECTSENTRYSTATUS, 1,
+                                    "mteObjectsTable");
 #endif
         (void)oidx;
     }
 
+    /*
+     * 16c. Null tinfo guards in RESERVE1/RESERVE2 and mteEventTable RS_NOTINSERVICE.
+     */
+    {
+        struct {
+            Netsnmp_Node_Handler *fn;
+            const char *name;
+            int has_reserve2;
+        } handlers[] = {
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE
+            { mteTriggerTable_handler, "mteTriggerTable", 1 },
+#endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE
             { mteEventTable_handler, "mteEventTable", 1 },
 #endif
@@ -1464,6 +1586,18 @@ test_main(void)
 #endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
             { mteEventSetTable_handler, "mteEventSetTable", 0 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
+            { mteTriggerBooleanTable_handler, "mteTriggerBooleanTable", 0 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
+            { mteTriggerDeltaTable_handler, "mteTriggerDeltaTable", 0 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
+            { mteTriggerExistenceTable_handler, "mteTriggerExistenceTable", 0 },
+#endif
+#ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
+            { mteTriggerThresholdTable_handler, "mteTriggerThresholdTable", 0 },
 #endif
             { NULL, NULL, 0 }
         };
