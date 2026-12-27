@@ -2,6 +2,7 @@
 #define MTESCALARS_H
 
 void            init_mteScalars(void);
+void            shutdown_mteScalars(void);
 Netsnmp_Node_Handler handle_mteResourceGroup;
 Netsnmp_Node_Handler handle_mteTriggerFailures;
 

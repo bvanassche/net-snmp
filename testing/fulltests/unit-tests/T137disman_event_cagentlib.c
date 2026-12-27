@@ -2488,6 +2488,26 @@ test_main(void)
             free(req);
             free(reqinfo);
             netsnmp_handler_registration_free(reginfo);
+
+            init_mteScalars();
+            {
+                static const oid tf_oid[] = {
+                    1, 3, 6, 1, 2, 1, 88, 1, 2, 1
+                };
+                netsnmp_subtree *sf;
+
+                sf = netsnmp_subtree_find(tf_oid, OID_LENGTH(tf_oid), NULL, "");
+                OK(sf != NULL &&
+                   snmp_oid_compare(sf->name_a, sf->namelen, tf_oid,
+                                    OID_LENGTH(tf_oid)) == 0,
+                   "init_mteScalars registers scalar handlers");
+                shutdown_mteScalars();
+                sf = netsnmp_subtree_find(tf_oid, OID_LENGTH(tf_oid), NULL, "");
+                OK(sf == NULL ||
+                   snmp_oid_compare(sf->name_a, sf->namelen, tf_oid,
+                                    OID_LENGTH(tf_oid)) != 0,
+                   "shutdown_mteScalars unregisters scalar handlers");
+            }
         }
 #endif
     }
