@@ -157,6 +157,9 @@ struct pingCtlTable_data {
 
     struct pingResultsTable_data *pingResults;
     struct pingProbeHistoryTable_data *pingProbeHis;
+    int             probe_failed;
+    int             test_failed;
+    int             fail_series;
     int             in_progress;
 };
 
@@ -285,7 +288,9 @@ int             proc_v4(char *, ssize_t, struct timeval *, time_t,
                         unsigned long *, unsigned long *, unsigned long *,
                         unsigned long *, unsigned long, int, int, int,
                         pid_t);
-void            send_v4(int, pid_t, int, int, char *);
+int             send_v4(int, pid_t, int, int, char *,
+                        const struct sockaddr *, socklen_t,
+                        const u_char *, size_t);
 void            readloop(struct pingCtlTable_data *, struct addrinfo *,
                          int, unsigned long *, unsigned long *,
                          unsigned long *, pid_t);

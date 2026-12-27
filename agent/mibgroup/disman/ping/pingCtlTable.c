@@ -66,20 +66,6 @@ void pingCtlTable_cleaner(struct header_complex_index *thestuff);
 
 static char rcvd_tbl[MAX_DUP_CHK / 8];
 
-static struct proto {
-    int             (*fproc) (char *, ssize_t, struct timeval *, time_t,
-                              struct pingCtlTable_data *,
-                              struct addrinfo *, int, unsigned long *,
-                              unsigned long *, unsigned long *,
-                              unsigned long *, unsigned long, int, int,
-                              int, pid_t);
-    void            (*fsend) (int, pid_t, int, int, char *);
-    struct sockaddr *sasend;    /* sockaddr{} for send, from getaddrinfo */
-    struct sockaddr *sarecv;    /* sockaddr{} for receiving */
-    socklen_t       salen;      /* length of sockaddr{}s */
-    int             icmpproto;  /* IPPROTO_xxx value for ICMP */
-} *pr;
-
 static volatile int    exiting;
 static volatile int    status_snapshot;
 
@@ -1673,7 +1659,6 @@ _ping_get_results(const struct pingCtlTable_data *item)
     return res;
 }
 
-
 static int
 _ping_wait_fd(int fd, int want_err, int timeout_ms, int *ready_err)
 {
@@ -1748,6 +1733,16 @@ _ping_wait_fd(int fd, int want_err, int timeout_ms, int *ready_err)
 #endif
 }
 
+static unsigned long
+_ping_add_sum_of_squares(unsigned long cur, unsigned long rtt)
+{
+    uint64_t        sq_sum;
+
+    if (rtt > 0xffffffffULL)
+        return 0xffffffffUL;
+    sq_sum = (uint64_t) cur + (uint64_t) rtt * (uint64_t) rtt;
+    return (unsigned long) (sq_sum > 0xffffffffULL ? 0xffffffffULL : sq_sum);
+}
 
 int
 readable_timeo(int fd, int sec)
@@ -1927,85 +1922,408 @@ send_ping_trap(struct pingCtlTable_data *item,
     var_list = NULL;
 }
 
+static int
+_ping_proc_v4_internal(char *ptr, ssize_t len, struct timeval *tvrecv,
+                       time_t timep, struct pingCtlTable_data *item,
+                       struct addrinfo *ai, int datalen,
+                       unsigned long *minrtt, unsigned long *maxrtt,
+                       unsigned long *sumrtt, unsigned long *averagertt,
+                       unsigned long current_probe, int success_probe,
+                       int fail_probe, int flag,
+                       pid_t pid, int check_seq, int *matched)
+{
+    int             hlen1 = 0, icmplen = 0;
+    unsigned long   rtt = 0;
+    struct ip      *ip = NULL;
+    struct icmp    *icmp = NULL;
+    struct timeval  tvsend_val;
+    struct pingResultsTable_data *StorageNew = NULL;
+    unsigned char   trap_bits = 0;
+
+    (void) ai;
+    (void) datalen;
+    (void) success_probe;
+    (void) fail_probe;
+
+    if (matched)
+        *matched = 0;
+
+    if (!item || !tvrecv || !minrtt || !maxrtt || !sumrtt || !averagertt)
+        return SNMP_ERR_GENERR;
+
+    if (item->pingCtlTrapGeneration && item->pingCtlTrapGenerationLen > 0)
+        trap_bits = (unsigned char) item->pingCtlTrapGeneration[0];
+
+    DEBUGMSGTL(("pingCtlTable", "proc_v4(flag = %d)\n", flag));
+
+    if (flag == 0) {
+        long long       diff_us;
+
+        if (!ptr || len < (ssize_t) sizeof(struct ip)) {
+            DEBUGMSGTL(("pingCtlTable", "packet len (%ld) < sizeof(struct ip)\n",
+                        (long) len));
+            return SNMP_ERR_BADVALUE;
+        }
+        ip = (struct ip *) ptr;
+        hlen1 = ip->ip_hl << 2;
+        if (hlen1 < (int) sizeof(struct ip) || (ssize_t) hlen1 > len) {
+            DEBUGMSGTL(("pingCtlTable", "invalid IP header len (%d)\n", hlen1));
+            return SNMP_ERR_BADVALUE;
+        }
+
+        icmplen = (int) (len - hlen1);
+        if (icmplen < 8) {
+            DEBUGMSGTL(("pingCtlTable", "icmplen (%d) < 8\n", icmplen));
+            return SNMP_ERR_BADVALUE;
+        }
+
+        icmp = (struct icmp *) (ptr + hlen1);
+
+        DEBUGMSGTL(("pingCtlTable", "ICMP type = %d (%sa reply)\n",
+                    icmp->icmp_type,
+                    icmp->icmp_type == ICMP_ECHOREPLY ? "" : "not a "));
+
+        if (icmp->icmp_type != ICMP_ECHOREPLY)
+            return SNMP_ERR_NOERROR;
+
+        if ((icmp->icmp_id & 0xffff) != (pid & 0xffff)) {
+            DEBUGMSGTL(("pingCtlTable", "not a response to our ECHO_REQUEST\n"));
+            return SNMP_ERR_NOERROR;
+        }
+        if (check_seq && icmp->icmp_seq != (u_short) current_probe) {
+            DEBUGMSGTL(("pingCtlTable", "sequence mismatch (%u != %lu)\n",
+                        (unsigned) icmp->icmp_seq, current_probe));
+            return SNMP_ERR_NOERROR;
+        }
+        if (icmplen < (int) (8 + sizeof(struct timeval))) {
+            DEBUGMSGTL(("pingCtlTable", "icmplen (%d) < %d\n", icmplen,
+                        (int) (8 + sizeof(struct timeval))));
+            return SNMP_ERR_BADVALUE;
+        }
+
+        memcpy(&tvsend_val, icmp->icmp_data, sizeof(tvsend_val));
+        if ((long long) tvsend_val.tv_sec < 0 ||
+            (long long) tvsend_val.tv_usec < 0 ||
+            (long long) tvsend_val.tv_usec >= 1000000LL ||
+            (long long) tvsend_val.tv_sec > (long long) tvrecv->tv_sec ||
+            ((long long) tvsend_val.tv_sec == (long long) tvrecv->tv_sec &&
+             (long long) tvsend_val.tv_usec > (long long) tvrecv->tv_usec)) {
+            diff_us = 0;
+        } else {
+            long long       sec_diff =
+                (long long) tvrecv->tv_sec - (long long) tvsend_val.tv_sec;
+            long long       usec_diff =
+                (long long) tvrecv->tv_usec - (long long) tvsend_val.tv_usec;
+
+            if (sec_diff > (LLONG_MAX - 1000000LL) / 1000000LL)
+                diff_us = LLONG_MAX;
+            else
+                diff_us = sec_diff * 1000000LL + usec_diff;
+        }
+        if ((double) diff_us / 1000.0 >= (double) ULONG_MAX)
+            rtt = ULONG_MAX;
+        else
+            rtt = round_double((double) diff_us / 1000.0);
+
+        StorageNew = _ping_get_results(item);
+        if (!StorageNew) {
+            DEBUGMSGTL(("pingCtlTable", "StorageNew == NULL\n"));
+            return SNMP_ERR_NOSUCHNAME;
+        }
+
+        if (matched)
+            *matched = 1;
+        item->fail_series = 0;
+        item->probe_failed = 0;
+
+        if (StorageNew->pingResultsProbeResponses == 0) {
+            *averagertt = rtt;
+            *minrtt = rtt;
+            *maxrtt = rtt;
+            *sumrtt = rtt;
+        } else {
+            if (rtt < *minrtt)
+                *minrtt = rtt;
+            if (rtt > *maxrtt)
+                *maxrtt = rtt;
+            *sumrtt = (*sumrtt) + rtt;
+            *averagertt =
+                round_double((double) (*sumrtt) /
+                             (double) (StorageNew->pingResultsProbeResponses +
+                                       1));
+        }
+
+        StorageNew->pingResultsMinRtt = *minrtt;
+        StorageNew->pingResultsMaxRtt = *maxrtt;
+        StorageNew->pingResultsAverageRtt = *averagertt;
+        StorageNew->pingResultsProbeResponses =
+            StorageNew->pingResultsProbeResponses + 1;
+        StorageNew->pingResultsSendProbes =
+            StorageNew->pingResultsSendProbes + 1;
+        StorageNew->pingResultsRttSumOfSquares =
+            _ping_add_sum_of_squares(StorageNew->pingResultsRttSumOfSquares,
+                                     rtt);
+
+        StorageNew->pingResultsLastGoodProbe_time = timep;
+        free(StorageNew->pingResultsLastGoodProbe);
+        {
+            u_char         *dt =
+                date_n_time(&timep, &StorageNew->pingResultsLastGoodProbeLen);
+
+            StorageNew->pingResultsLastGoodProbe =
+                (dt && StorageNew->pingResultsLastGoodProbeLen > 0) ?
+                netsnmp_memdup(dt, StorageNew->pingResultsLastGoodProbeLen) :
+                NULL;
+            if (!StorageNew->pingResultsLastGoodProbe)
+                StorageNew->pingResultsLastGoodProbeLen = 0;
+        }
+
+        _ping_record_history_row(item, rtt, 1, 0, timep);
+    } else if (flag == 1) {
+        if (item->fail_series == 0)
+            item->probe_failed = 1;
+        else
+            item->probe_failed = item->probe_failed + 1;
+        item->fail_series = 1;
+        item->test_failed = item->test_failed + 1;
+
+        StorageNew = _ping_get_results(item);
+        if (!StorageNew)
+            return SNMP_ERR_NOSUCHNAME;
+
+        StorageNew->pingResultsSendProbes =
+            StorageNew->pingResultsSendProbes + 1;
+
+        _ping_record_history_row(item, item->pingCtlTimeOut * 1000, 4, 1,
+                                 timep);
+
+        if ((trap_bits & PINGTRAPGENERATION_PROBEFAILED) != 0) {
+            if ((unsigned long) item->probe_failed >=
+                item->pingCtlTrapProbeFailureFilter) {
+                send_ping_trap(item, pingProbeFailed,
+                               OID_LENGTH(pingProbeFailed));
+                item->probe_failed = 0;
+            }
+        }
+    }
+
+    if (current_probe == item->pingCtlProbeCount) {
+        if ((trap_bits & PINGTRAPGENERATION_TESTCOMPLETED) != 0)
+            send_ping_trap(item, pingTestCompleted,
+                           OID_LENGTH(pingTestCompleted));
+        if ((trap_bits & PINGTRAPGENERATION_TESTFAILED) != 0) {
+            if ((unsigned long) item->test_failed >=
+                item->pingCtlTrapTestFailureFilter)
+                send_ping_trap(item, pingTestFailed,
+                               OID_LENGTH(pingTestFailed));
+        }
+
+        item->fail_series = 0;
+        item->probe_failed = 0;
+        item->test_failed = 0;
+    }
+    return SNMP_ERR_NOERROR;
+}
+
+static int
+_ping_record_failed_probe(struct pingCtlTable_data *item,
+                          unsigned char trap_bits, unsigned long response,
+                          long status, long last_rc, time_t timep);
+static void
+_ping_finish_test(struct pingCtlTable_data *item, unsigned char trap_bits);
+
+static int
+_ping_send_fail_status(int err)
+{
+    return (err == ENETUNREACH || err == EHOSTUNREACH) ? 6 : 3;
+}
+
 void
 readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
          unsigned long *minrtt, unsigned long *maxrtt,
          unsigned long *averagertt, pid_t pid)
 {
-    char            recvbuf[BUFSIZE];
-    char            sendbuf[BUFSIZE];
+    char           *recvbuf = NULL;
+    char           *sendbuf = NULL;
+    size_t          send_sz, recv_sz;
+    struct sockaddr_storage recvaddr;
     int             nsent = 1;
     socklen_t       len;
     ssize_t         n;
     struct timeval  tval;
-    /* static int                    loop_num; */
-    /* struct pingProbeHistoryTable_data * current=NULL; */
     int             sockfd;
-    int             select_result;
-    int             current_probe_temp;
+    unsigned long   current_probe_temp;
     int             success_probe = 0;
     int             fail_probe = 0;
-    int             flag;
-    unsigned long   sumrtt;
+    unsigned long   sumrtt = 0;
     struct timeval  tv;
+    const struct in_addr *target_in = NULL;
+    int             check_src = 0;
 
-    memset(sendbuf, 0, sizeof(sendbuf));
+    if (!item || !ai || !ai->ai_addr || !minrtt || !maxrtt || !averagertt ||
+        ai->ai_addrlen > sizeof(recvaddr))
+        return;
 
-    sockfd = socket(pr->sasend->sa_family, SOCK_RAW, pr->icmpproto);
-    if (sockfd < 0) {
-	snmp_log_perror("pingCtlTable: failed to create socket");
-	return;
+    *minrtt = 0;
+    *maxrtt = 0;
+    *averagertt = 0;
+
+    if (datalen < (int) sizeof(struct timeval))
+        datalen = (int) sizeof(struct timeval);
+    if (datalen > 65507)
+        datalen = 65507;
+
+    send_sz = (size_t) datalen + 8;
+    recv_sz = (size_t) datalen + 128;
+    if (recv_sz < BUFSIZE)
+        recv_sz = BUFSIZE;
+    sendbuf = calloc(1, send_sz);
+    recvbuf = calloc(1, recv_sz);
+    if (!sendbuf || !recvbuf) {
+        free(sendbuf);
+        free(recvbuf);
+        return;
     }
-    /* don't need special permissions any more */
-    NETSNMP_IGNORE_RESULT(setuid(getuid()));
 
+    if (ai->ai_addr->sa_family == AF_INET &&
+        ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in)) {
+        target_in = &((const struct sockaddr_in *) ai->ai_addr)->sin_addr;
+        check_src = !IN_MULTICAST(ntohl(target_in->s_addr)) &&
+            ntohl(target_in->s_addr) != INADDR_BROADCAST;
+    }
+
+    sockfd = socket(ai->ai_addr->sa_family, SOCK_RAW, IPPROTO_ICMP);
+    if (sockfd < 0) {
+        snmp_log_perror("pingCtlTable: failed to create socket");
+        free(sendbuf);
+        free(recvbuf);
+        return;
+    }
+
+    memset(rcvd_tbl, 0, sizeof(rcvd_tbl));
     tv.tv_sec = 5;
     tv.tv_usec = 0;
     setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     for (current_probe_temp = 1;
-         current_probe_temp <= item->pingCtlProbeCount;
+         current_probe_temp <= item->pingCtlProbeCount && !exiting;
          current_probe_temp++) {
         time_t          timep;
-        (*pr->fsend) (datalen, pid, nsent, sockfd, sendbuf);
-        nsent++;
-        len = pr->salen;
-        select_result = readable_timeo(sockfd, item->pingCtlTimeOut);
-        do {
-            if (select_result == 0) {
-                DEBUGMSGTL(("pingCtlTable", "socket timeout\n"));
-                n = -1;
-                fail_probe = fail_probe + 1;
-                flag = 1;
-            } else {
-                n = recvfrom(sockfd, recvbuf, sizeof(recvbuf), 0, pr->sarecv,
-                             &len);
-                success_probe = success_probe + 1;
-                flag = 0;
+        struct timeval  deadline, now;
+        int             matched = 0;
+        int             sent_ok = 0;
+        int             send_err = 0;
+
+        errno = 0;
+        if (send_v4(datalen, pid, nsent, sockfd, sendbuf, ai->ai_addr,
+                    ai->ai_addrlen, (const u_char *) item->pingCtlDataFill,
+                    item->pingCtlDataFillLen) == 0) {
+            sent_ok = 1;
+            netsnmp_get_monotonic_clock(&deadline);
+            deadline.tv_sec += item->pingCtlTimeOut;
+
+            for (;;) {
+                long long       rem_ms;
+                int             poll_rc;
+
+                if (exiting)
+                    break;
+
+                netsnmp_get_monotonic_clock(&now);
+                rem_ms = ((long long) deadline.tv_sec -
+                          (long long) now.tv_sec) * 1000LL +
+                    ((long long) deadline.tv_usec -
+                     (long long) now.tv_usec) / 1000LL;
+                if (rem_ms <= 0)
+                    break;
+
+                poll_rc = _ping_wait_fd(sockfd, 0,
+                                        rem_ms > INT_MAX ? INT_MAX :
+                                        (int) rem_ms, NULL);
+                if (poll_rc < 0) {
+                    if (errno == EINTR && !exiting)
+                        continue;
+                    break;
+                }
+                if (poll_rc == 0)
+                    break;
+
+                len = sizeof(recvaddr);
+                n = recvfrom(sockfd, recvbuf, recv_sz, 0,
+                             (struct sockaddr *) &recvaddr, &len);
+                if (n < 0) {
+                    if (errno == EINTR || errno == EAGAIN)
+                        continue;
+                    break;
+                }
+                if (check_src) {
+                    const struct sockaddr_in *from_in =
+                        (const struct sockaddr_in *) &recvaddr;
+
+                    if (len < (socklen_t) sizeof(struct sockaddr_in) ||
+                        from_in->sin_family != AF_INET ||
+                        from_in->sin_addr.s_addr != target_in->s_addr)
+                        continue;
+                }
+
+                netsnmp_get_monotonic_clock(&tval);
+                time(&timep);
+                _ping_proc_v4_internal(recvbuf, n, &tval, timep, item, ai,
+                                       datalen, minrtt, maxrtt, &sumrtt,
+                                       averagertt, current_probe_temp,
+                                       success_probe + 1, fail_probe, 0, pid,
+                                       1, &matched);
+                if (matched) {
+                    success_probe++;
+                    break;
+                }
             }
+        } else {
+            send_err = errno ? errno : EIO;
+        }
 
-            netsnmp_get_monotonic_clock(&tval);
+        if (!sent_ok && !exiting) {
+            unsigned char   trap_bits = 0;
 
+            fail_probe++;
             time(&timep);
-
-            (*pr->fproc) (recvbuf, n, &tval, timep, item, ai, datalen, minrtt,
-                          maxrtt, &sumrtt, averagertt, current_probe_temp,
-                          success_probe, fail_probe, flag, pid);
-            select_result = readable_timeo(sockfd, 0);
-        } while (select_result > 0);
+            if (item->pingCtlTrapGeneration &&
+                item->pingCtlTrapGenerationLen > 0)
+                trap_bits = (unsigned char) item->pingCtlTrapGeneration[0];
+            _ping_record_failed_probe(item, trap_bits, 0,
+                                      _ping_send_fail_status(send_err),
+                                      send_err, timep);
+            if (item->pingCtlProbeCount > 0 &&
+                current_probe_temp == item->pingCtlProbeCount) {
+                _ping_finish_test(item, trap_bits);
+                item->fail_series = 0;
+                item->probe_failed = 0;
+                item->test_failed = 0;
+            }
+        } else if (!matched && !exiting) {
+            fail_probe++;
+            netsnmp_get_monotonic_clock(&tval);
+            time(&timep);
+            _ping_proc_v4_internal(recvbuf, -1, &tval, timep, item, ai, datalen,
+                                   minrtt, maxrtt, &sumrtt, averagertt,
+                                   current_probe_temp, success_probe,
+                                   fail_probe, 1, pid, 1, NULL);
+        }
+        nsent++;
     }
     close(sockfd);
+    free(sendbuf);
+    free(recvbuf);
 }
 
 unsigned long
 round_double(double number)
 {
-    unsigned long   ret_num = 0;
-    if (number - (unsigned long) number < 0.5)
-        ret_num = (unsigned long) number;
-    else
-        ret_num = (unsigned long) number + 1;
-    return ret_num;
+    if (number <= 0.0)
+        return 0;
+    if (number >= (double) ULONG_MAX - 0.5)
+        return ULONG_MAX;
+    return (unsigned long) (number + 0.5);
 }
 
 int
@@ -2016,282 +2334,219 @@ proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
         unsigned long current_probe, int success_probe, int fail_probe,
         int flag, pid_t pid)
 {
-    int             hlen1 = 0, icmplen = 0;
-    unsigned long   rtt = 0;
-
-    struct ip      *ip = NULL;
-    struct icmp    *icmp = NULL;
-    struct timeval *tvsend = NULL;
-    static int      probeFailed = 0;
-    static int      testFailed = 0;
-    static int      series = 0;
-    netsnmp_variable_list *vars = NULL;
-    struct pingResultsTable_data *StorageNew = NULL;
-
-    DEBUGMSGTL(("pingCtlTable", "proc_v4(flag = %d)\n", flag));
-
-    if (flag == 0) {
-        series = 0;
-        ip = (struct ip *) ptr; /* start of IP header */
-        hlen1 = ip->ip_hl << 2; /* length of IP header */
-
-        if ((icmplen = len - hlen1) < 8) {
-            DEBUGMSGTL(("pingCtlTable", "icmplen (%d) < 8", icmplen));
-            return SNMP_ERR_BADVALUE;
-        }
-
-        icmp = (struct icmp *) (ptr + hlen1);   /* start of ICMP header */
-
-        DEBUGMSGTL(("pingCtlTable", "ICMP type = %d (%sa reply)\n",
-                    icmp->icmp_type,
-                    icmp->icmp_type == ICMP_ECHOREPLY ? "" : "not a "));
-
-        if (icmp->icmp_type == ICMP_ECHOREPLY) {
-            if (icmp->icmp_id != pid) {
-                DEBUGMSGTL(("pingCtlTable", "not a response to our ECHO_REQUEST\n"));
-                return SNMP_ERR_NOERROR;
-            }
-
-            if (icmplen < 16) {
-                DEBUGMSGTL(("pingCtlTable", "icmplen (%d) < 16", icmplen));
-                return SNMP_ERR_BADVALUE;
-            }
-
-            tvsend = (struct timeval *) icmp->icmp_data;
-
-            rtt =
-                round_double((1000000 * (tvrecv->tv_sec - tvsend->tv_sec) +
-                              tvrecv->tv_usec - tvsend->tv_usec) / 1000);
-
-            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                      item->pingCtlOwnerIndex,
-                                      item->pingCtlOwnerIndexLen);
-            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                      item->pingCtlTestName,
-                                      item->pingCtlTestNameLen);
-
-            StorageNew = header_complex_get(pingResultsTableStorage, vars);
-            snmp_free_varbind(vars);
-            if (!StorageNew) {
-                DEBUGMSGTL(("pingCtlTable", "StorageNew == NULL\n"));
-                return SNMP_ERR_NOSUCHNAME;
-            }
-
-            if (current_probe == 1) {
-                *averagertt = rtt;
-                *minrtt = rtt;
-                *maxrtt = rtt;
-                *sumrtt = rtt;
-            } else {
-                if (rtt < *minrtt)
-                    *minrtt = rtt;
-                if (rtt > *maxrtt)
-                    *maxrtt = rtt;
-                *sumrtt = (*sumrtt) + rtt;
-                *averagertt =
-                    round_double((*sumrtt) /
-                                 (StorageNew->pingResultsProbeResponses +
-                                  1));
-            }
-
-
-            StorageNew->pingResultsMinRtt = *minrtt;
-            StorageNew->pingResultsMaxRtt = *maxrtt;
-            StorageNew->pingResultsAverageRtt = *averagertt;
-            StorageNew->pingResultsProbeResponses =
-                StorageNew->pingResultsProbeResponses + 1;
-            StorageNew->pingResultsSendProbes =
-                StorageNew->pingResultsSendProbes + 1;
-            StorageNew->pingResultsRttSumOfSquares =
-                StorageNew->pingResultsRttSumOfSquares + rtt * rtt;
-
-	    StorageNew->pingResultsLastGoodProbe_time = timep;
-            free(StorageNew->pingResultsLastGoodProbe);
-            StorageNew->pingResultsLastGoodProbe =
-                netsnmp_memdup(date_n_time(&timep,
-                                      &StorageNew->pingResultsLastGoodProbeLen),
-                               11);
-
-            _ping_record_history_row(item, rtt, 1, 0, timep);
-        }
-    } else if (flag == 1) {
-        if (series == 0)
-            probeFailed = 1;
-        else
-            probeFailed = probeFailed + 1;
-        series = 1;
-        testFailed = testFailed + 1;
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  item->pingCtlOwnerIndex,
-                                  item->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  item->pingCtlTestName,
-                                  item->pingCtlTestNameLen);
-
-        StorageNew = header_complex_get(pingResultsTableStorage, vars);
-        snmp_free_varbind(vars);
-        if (!StorageNew)
-            return SNMP_ERR_NOSUCHNAME;
-
-        if (current_probe == 1) {
-            *averagertt = rtt;
-            *minrtt = rtt;
-            *maxrtt = rtt;
-            *sumrtt = rtt;
-        }
-        StorageNew->pingResultsSendProbes =
-            StorageNew->pingResultsSendProbes + 1;
-
-        _ping_record_history_row(item, item->pingCtlTimeOut * 1000, 4, 1,
-                                 timep);
-
-        if ((item->
-             pingCtlTrapGeneration[0] & PINGTRAPGENERATION_PROBEFAILED) !=
-            0) {
-            if (probeFailed >= item->pingCtlTrapProbeFailureFilter)
-                send_ping_trap(item, pingProbeFailed,
-                               OID_LENGTH(pingProbeFailed));
-        }
-
-
-    }
-
-    if (current_probe == item->pingCtlProbeCount) {
-        if ((item->
-             pingCtlTrapGeneration[0] & PINGTRAPGENERATION_TESTCOMPLETED)
-            != 0) {
-            send_ping_trap(item, pingTestCompleted,
-                           OID_LENGTH(pingTestCompleted));
-        } else
-            if ((item->
-                 pingCtlTrapGeneration[0] & PINGTRAPGENERATION_TESTFAILED)
-                != 0) {
-
-            if (testFailed >= item->pingCtlTrapTestFailureFilter)
-                send_ping_trap(item, pingTestFailed,
-                               OID_LENGTH(pingTestFailed));
-        }
-
-        else if ((item->
-                  pingCtlTrapGeneration[0] &
-                  PINGTRAPGENERATION_PROBEFAILED) != 0) {;
-        } else {
-            ;
-        }
-
-        series = 0;
-        probeFailed = 0;
-        testFailed = 0;
-
-    }
-    return SNMP_ERR_NOERROR;
+    return _ping_proc_v4_internal(ptr, len, tvrecv, timep, item, ai, datalen,
+                                  minrtt, maxrtt, sumrtt, averagertt,
+                                  current_probe, success_probe, fail_probe,
+                                  flag, pid, 0, NULL);
 }
 
 
 
-void
-send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf)
+int
+send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
+        const struct sockaddr *sasend, socklen_t salen,
+        const u_char *fill, size_t fill_len)
 {
     int             len;
     struct icmp    *icmp = NULL;
+    struct timeval  now_tv;
+    size_t          off;
+    ssize_t         sent;
+
+    if (!sendbuf || !sasend || sockfd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (datalen < (int) sizeof(struct timeval))
+        datalen = (int) sizeof(struct timeval);
+    if (datalen > 65507)
+        datalen = 65507;
 
     icmp = (struct icmp *) sendbuf;
     icmp->icmp_type = ICMP_ECHO;
     icmp->icmp_code = 0;
-    icmp->icmp_id = pid;
-    icmp->icmp_seq = nsent;
-    netsnmp_get_monotonic_clock((struct timeval *) icmp->icmp_data);
+    icmp->icmp_id = (u_short) pid;
+    icmp->icmp_seq = (u_short) nsent;
+    netsnmp_get_monotonic_clock(&now_tv);
+    memcpy(icmp->icmp_data, &now_tv, sizeof(now_tv));
+
+    if (fill && fill_len > 0 && (size_t) datalen > sizeof(now_tv)) {
+        for (off = sizeof(now_tv); off < (size_t) datalen; off++)
+            sendbuf[8 + off] = (char) fill[(off - sizeof(now_tv)) % fill_len];
+    }
 
     len = 8 + datalen;          /* checksum ICMP header and data */
     icmp->icmp_cksum = 0;
     icmp->icmp_cksum = in_cksum((u_short *) icmp, len);
 
-    sendto(sockfd, sendbuf, len, 0, pr->sasend, pr->salen);
+    sent = sendto(sockfd, sendbuf, len, 0, sasend, salen);
+    if (sent < 0 || sent != len) {
+        int save_errno = sent < 0 ? errno : EMSGSIZE;
+
+        if (sent < 0)
+            snmp_log_perror("pingCtlTable: sendto");
+        errno = save_errno;
+        return -1;
+    }
+    return 0;
 }
 
+
+static int
+_ping_record_failed_probe(struct pingCtlTable_data *item,
+                          unsigned char trap_bits, unsigned long response,
+                          long status, long last_rc, time_t timep)
+{
+    struct pingResultsTable_data *StorageNew;
+
+    if (item->fail_series == 0)
+        item->probe_failed = 1;
+    else
+        item->probe_failed = item->probe_failed + 1;
+    item->fail_series = 1;
+    item->test_failed = item->test_failed + 1;
+
+    StorageNew = _ping_get_results(item);
+    if (!StorageNew)
+        return -1;
+
+    StorageNew->pingResultsSendProbes =
+        StorageNew->pingResultsSendProbes + 1;
+
+    _ping_record_history_row(item, response, status, last_rc, timep);
+    if ((trap_bits & PINGTRAPGENERATION_PROBEFAILED) != 0) {
+        if (item->probe_failed > 0 &&
+            (unsigned long) item->probe_failed >=
+            item->pingCtlTrapProbeFailureFilter) {
+            send_ping_trap(item, pingProbeFailed,
+                           OID_LENGTH(pingProbeFailed));
+            item->probe_failed = 0;
+        }
+    }
+    return 0;
+}
+
+/* Updates the operational status and sends notifications after a test */
+static void
+_ping_finish_test(struct pingCtlTable_data *item, unsigned char trap_bits)
+{
+    if (item->pingCtlFrequency == 0)
+        modify_ResultsOper(item, 3);
+    if ((trap_bits & PINGTRAPGENERATION_TESTCOMPLETED) != 0)
+        send_ping_trap(item, pingTestCompleted,
+                       OID_LENGTH(pingTestCompleted));
+    if ((trap_bits & PINGTRAPGENERATION_TESTFAILED) != 0) {
+        if (item->test_failed > 0 &&
+            (unsigned long) item->test_failed >=
+            item->pingCtlTrapTestFailureFilter)
+            send_ping_trap(item, pingTestFailed,
+                           OID_LENGTH(pingTestFailed));
+    }
+}
 
 void
 run_ping(unsigned int clientreg, void *clientarg)
 /* run_ping(struct pingCtlTable_data *item) */
 {
     struct pingCtlTable_data *item = clientarg;
-    netsnmp_variable_list *vars = NULL;
     struct pingResultsTable_data *StorageNew = NULL;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlOwnerIndex,
-                              item->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlTestName, item->pingCtlTestNameLen);
+    (void) clientreg;
 
-    StorageNew = header_complex_get(pingResultsTableStorage, vars);
-    snmp_free_varbind(vars);
-    if (!StorageNew)
+    if (!item || exiting || item->in_progress)
+        return;
+    if (clientreg != 0 && item->timer_id == clientreg)
+        item->timer_id = 0;
+    else if (item->pingCtlFrequency == 0 && item->timer_id != 0) {
+        snmp_alarm_unregister(item->timer_id);
+        item->timer_id = 0;
+    }
+
+    if (clientreg != 0 &&
+        (item->pingCtlRowStatus != RS_ACTIVE ||
+         item->pingCtlAdminStatus != 1))
         return;
 
+    item->in_progress = 1;
+    item->probe_failed = 0;
+    item->test_failed = 0;
+    item->fail_series = 0;
+
+    StorageNew = _ping_get_results(item);
+    if (!StorageNew) {
+        item->in_progress = 0;
+        return;
+    }
+
+    StorageNew->pingResultsMinRtt = 0;
+    StorageNew->pingResultsMaxRtt = 0;
+    StorageNew->pingResultsAverageRtt = 0;
     StorageNew->pingResultsSendProbes = 0;
     StorageNew->pingResultsProbeResponses = 0;
+    StorageNew->pingResultsRttSumOfSquares = 0;
 
     if (item->pingCtlTargetAddressType == 1
         || item->pingCtlTargetAddressType == 16) {
-        struct proto    proto_v4 =
-            { proc_v4, send_v4, NULL, NULL, 0, IPPROTO_ICMP };
         char           *host = NULL;
         pid_t           pid;    /* our PID */
-
         int             datalen;
+        int             family;
         unsigned long  *minrtt = NULL;
         unsigned long  *maxrtt = NULL;
         unsigned long  *averagertt = NULL;
         struct addrinfo *ai = NULL;
 
-        datalen = 56;           /* data that goes with ICMP echo request */
-        minrtt = malloc(sizeof(unsigned long));
-        maxrtt = malloc(sizeof(unsigned long));
-        averagertt = malloc(sizeof(unsigned long));
+        if (item->pingCtlDataSize == 0)
+            datalen = 56;
+        else if (item->pingCtlDataSize < sizeof(struct timeval))
+            datalen = (int) sizeof(struct timeval);
+        else if (item->pingCtlDataSize > 65507UL)
+            datalen = 65507;
+        else
+            datalen = (int) item->pingCtlDataSize;
+
+        minrtt = calloc(1, sizeof(unsigned long));
+        maxrtt = calloc(1, sizeof(unsigned long));
+        averagertt = calloc(1, sizeof(unsigned long));
+        if (!minrtt || !maxrtt || !averagertt) {
+            SNMP_FREE(minrtt);
+            SNMP_FREE(maxrtt);
+            SNMP_FREE(averagertt);
+            item->in_progress = 0;
+            return;
+        }
         host = item->pingCtlTargetAddress;
         /* ICMP echo identifiers are 16 bits; system PIDs may be wider. */
         pid = getpid() & 0xffff;
 
-        ai = host_serv(host, NULL, 0, 0);
-
-        if (ai) {
-            DEBUGMSGTL(("pingCtlTable", "PING %s (%s): %d data bytes\n",
-                        ai->ai_canonname,
-                        sock_ntop_host(ai->ai_addr, ai->ai_addrlen), datalen));
-
-            /*
-             * 4initialize according to protocol 
-             */
-            if (ai->ai_family == AF_INET) {
-                pr = &proto_v4;
-#ifdef	IPV6
-            } else if (ai->ai_family == AF_INET6) {
-                pr = &proto_v6;
-
-                if (IN6_IS_ADDR_V4MAPPED(&(((struct sockaddr_in6 *)
-                                            ai->ai_addr)->sin6_addr)))
-                    snmp_log(LOG_ERR, "cannot ping IPv4-mapped IPv6 address");
+#ifdef NETSNMP_ENABLE_IPV6
+        family = (item->pingCtlTargetAddressType == 1) ? AF_INET : AF_UNSPEC;
+#else
+        family = AF_INET;
 #endif
-            } else {
-                snmp_log(LOG_ERR, "unknown address family %d", ai->ai_family);
-            }
+        ai = (host && host[0] != '\0') ? host_serv(host, NULL, family, 0) : NULL;
 
-            pr->sasend = ai->ai_addr;
-            pr->sarecv = calloc(1, ai->ai_addrlen);
-            pr->salen = ai->ai_addrlen;
+        if (ai && ai->ai_family == AF_INET) {
+            const char *addrstr = sock_ntop_host(ai->ai_addr, ai->ai_addrlen);
+
+            DEBUGMSGTL(("pingCtlTable", "PING %s (%s): %d data bytes\n",
+                        ai->ai_canonname ? ai->ai_canonname : host,
+                        addrstr ? addrstr : "?", datalen));
             readloop(item, ai, datalen, minrtt, maxrtt, averagertt, pid);
-            free(pr->sarecv);
+        } else if (ai) {
+            snmp_log(LOG_ERR, "unknown address family %d\n", ai->ai_family);
         } else {
-            snmp_log(LOG_ERR, "PING: name resolution for %s failed.\n", host);
+            snmp_log(LOG_ERR, "PING: name resolution for %s failed.\n",
+                     host ? host : "");
         }
 
         SNMP_FREE(minrtt);
         SNMP_FREE(maxrtt);
         SNMP_FREE(averagertt);
-        freeaddrinfo(ai);
+        if (ai)
+            freeaddrinfo(ai);
     }
-
     else if (item->pingCtlTargetAddressType == 2) {
 
         int             hold = 0, packlen = 0;
@@ -2554,6 +2809,15 @@ run_ping(unsigned int clientreg, void *clientarg)
 
         close(icmp_sock);
         free(packet);
+    }
+    if (item->pingCtlFrequency == 0)
+        modify_ResultsOper(item, 3);
+    item->in_progress = 0;
+    if (clientreg != 0 && !exiting && item->pingCtlFrequency != 0 &&
+        item->pingCtlRowStatus == RS_ACTIVE &&
+        item->pingCtlAdminStatus == 1 && item->timer_id == 0) {
+        item->timer_id =
+            snmp_alarm_register(item->pingCtlFrequency, 0, run_ping, item);
     }
     return;
 }
@@ -3433,7 +3697,7 @@ _ping_write_col_handle(const struct ping_col_spec *spec, int action,
                     if (StorageTmp->pingCtlFrequency != 0)
                         StorageTmp->timer_id =
                             snmp_alarm_register(StorageTmp->pingCtlFrequency,
-                                                SA_REPEAT, run_ping, StorageTmp);
+                                                0, run_ping, StorageTmp);
                     else
                         StorageTmp->timer_id =
                             snmp_alarm_register(1, 0, run_ping, StorageTmp);
@@ -3824,7 +4088,7 @@ write_pingCtlRowStatus(int action,
                 if (StorageTmp->pingCtlFrequency != 0)
                     StorageTmp->timer_id =
                         snmp_alarm_register(StorageTmp->pingCtlFrequency,
-                                            SA_REPEAT, run_ping, StorageTmp);
+                                            0, run_ping, StorageTmp);
                 else
                     StorageTmp->timer_id =
                         snmp_alarm_register(1, 0, run_ping, StorageTmp);

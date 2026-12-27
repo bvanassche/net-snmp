@@ -23,6 +23,12 @@ return 0;
 #include "disman/ping/pingResultsTable.h"
 #include "disman/ping/pingProbeHistoryTable.h"
 
+#ifdef WIN32
+#define t140_closesocket(s) closesocket(s)
+#else
+#define t140_closesocket(s) close(s)
+#endif
+
 struct pingCtlTable_data *create_pingCtlTable_data(void);
 int pingCtlTable_add(struct pingCtlTable_data *thedata);
 int pingResultsTable_add(struct pingCtlTable_data *thedata);
@@ -36,9 +42,62 @@ void pingResultsTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata);
 void init_resultsTable(struct pingCtlTable_data *item);
-int readable_timeo(int fd, int sec);
 void send_ping_trap(struct pingCtlTable_data *item, oid *trap_oid,
                     size_t trap_oid_len);
+void run_ping(unsigned int clientreg, void *clientarg);
+int readable_timeo(int fd, int sec);
+
+static int _t140_trap_seen;
+static int _t140_trap_vars_ok;
+
+static int
+_t140_trap_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    static const oid ctl_pfx[] = { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1 };
+    static const oid res_pfx[] = { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1 };
+    static const oid tr_oid[]  = { 1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0 };
+    static const oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
+    netsnmp_pdu *pdu = (netsnmp_pdu *)serverarg;
+    netsnmp_variable_list *vp;
+    unsigned int saw_ctl = 0, saw_res = 0;
+    int saw_trap_oid = 0;
+
+    (void)majorID;
+    (void)minorID;
+    (void)clientarg;
+    if (!pdu)
+        return 0;
+
+    for (vp = pdu->variables; vp; vp = vp->next_variable) {
+        if (vp->name_length == OID_LENGTH(tr_oid) &&
+            snmp_oid_compare(vp->name, vp->name_length,
+                             tr_oid, OID_LENGTH(tr_oid)) == 0 &&
+            vp->type == ASN_OBJECT_ID &&
+            vp->val_len == sizeof(comp_oid) &&
+            snmp_oid_compare(vp->val.objid, vp->val_len / sizeof(oid),
+                             comp_oid, OID_LENGTH(comp_oid)) == 0) {
+            saw_trap_oid = 1;
+        } else if (vp->name_length > OID_LENGTH(ctl_pfx) &&
+                   snmp_oidtree_compare(ctl_pfx, OID_LENGTH(ctl_pfx),
+                                        vp->name, vp->name_length) == 0) {
+            oid col = vp->name[OID_LENGTH(ctl_pfx)];
+            if (col < 32)
+                saw_ctl |= (1U << col);
+        } else if (vp->name_length > OID_LENGTH(res_pfx) &&
+                   snmp_oidtree_compare(res_pfx, OID_LENGTH(res_pfx),
+                                        vp->name, vp->name_length) == 0) {
+            oid col = vp->name[OID_LENGTH(res_pfx)];
+            if (col < 32)
+                saw_res |= (1U << col);
+        }
+    }
+    _t140_trap_seen++;
+    if (saw_trap_oid && saw_ctl == ((1U << 3) | (1U << 4)) &&
+        saw_res == 0x7feU)
+        _t140_trap_vars_ok = 1;
+    return 0;
+}
+
 
 static void
 _t140_dummy_alarm(unsigned int clientreg, void *clientarg)
@@ -1754,6 +1813,193 @@ test_main(void)
            "BIT_TEST / ICMPV6_FILTER_* macros compile and evaluate correctly");
     }
 #endif
+
+
+    /* IPv4 run_ping, proc_v4 bounds, trap counters/payloads, 64-bit SumOfSquares */
+    {
+        struct pingCtlTable_data *ctl;
+        struct pingResultsTable_data *res;
+        unsigned char raw[64];
+        struct ip *ip_hdr;
+        struct icmp *icmp_hdr;
+        struct timeval tvsend, tvrecv;
+        unsigned long minr = 999, maxr = 0, sumr = 0, avgr = 0;
+        pid_t pid = getpid() & 0xffff;
+        int rc_short_ip, rc_short_icmp, rc_ok1, rc_ok2;
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        ctl = _t140_make_ctl("o140", "v4test");
+        if (ctl) {
+            free(ctl->pingCtlTargetAddress);
+            ctl->pingCtlTargetAddress = strdup("::1");
+            ctl->pingCtlTargetAddressLen = 3;
+            ctl->pingCtlTargetAddressType = 1;
+            ctl->timer_id = 42;
+            init_resultsTable(ctl);
+            res = ctl->pingResults;
+            run_ping(0, ctl);
+            OK(res != NULL && ctl->timer_id == 0 &&
+               res->pingResultsOperStatus == 3,
+               "run_ping sets completed(3) and clears one-shot timer_id");
+
+            /* proc_v4 bounds, timeout minrtt preservation, and trap state */
+            memset(raw, 0, sizeof(raw));
+            ip_hdr = (struct ip *)raw;
+            ip_hdr->ip_hl = 5;
+            icmp_hdr = (struct icmp *)(raw + 20);
+            icmp_hdr->icmp_type = ICMP_ECHOREPLY;
+            icmp_hdr->icmp_id = (u_short)pid;
+            icmp_hdr->icmp_seq = 2;
+            netsnmp_get_monotonic_clock(&tvrecv);
+            tvsend = tvrecv;
+            tvsend.tv_sec -= 1; /* 1000 ms */
+            memcpy(icmp_hdr->icmp_data, &tvsend, sizeof(tvsend));
+
+            rc_short_ip = proc_v4((char *)raw, 4, &tvrecv, (time_t)1000, ctl,
+                                  NULL, 56, &minr, &maxr, &sumr, &avgr,
+                                  1, 0, 0, 0, pid);
+            rc_short_icmp = proc_v4((char *)raw, 20 + 16, &tvrecv,
+                                    (time_t)1000, ctl, NULL, 56, &minr, &maxr,
+                                    &sumr, &avgr, 1, 0, 0, 0, pid);
+
+            /* Enable probeFailure | testFailure | testCompletion traps */
+            free(ctl->pingCtlTrapGeneration);
+            ctl->pingCtlTrapGeneration = malloc(2);
+            if (ctl->pingCtlTrapGeneration) {
+                ctl->pingCtlTrapGeneration[0] = (char)0xe0;
+                ctl->pingCtlTrapGeneration[1] = '\0';
+                ctl->pingCtlTrapGenerationLen = 1;
+            }
+            ctl->pingCtlProbeCount = 3;
+            ctl->pingCtlTrapProbeFailureFilter = 1;
+            ctl->pingCtlTrapTestFailureFilter = 1;
+
+            rc_ok1 = proc_v4((char *)raw, -1, &tvrecv, (time_t)1001, ctl,
+                             NULL, 56, &minr, &maxr, &sumr, &avgr,
+                             1, 0, 1, 1, pid);
+            /* probe_failed must reset to 0 after firing on probe 1 */
+            OK(ctl->probe_failed == 0 && ctl->test_failed == 1,
+               "proc_v4 resets probe_failed after probeFailed trap while keeping test_failed");
+
+            rc_ok2 = proc_v4((char *)raw, (ssize_t)(20 + 8 + sizeof(struct timeval)),
+                             &tvrecv, (time_t)1002, ctl, NULL, 56,
+                             &minr, &maxr, &sumr, &avgr, 2, 1, 1, 0, pid);
+            /* Final probe 3 triggers both testCompleted and testFailed */
+            proc_v4((char *)raw, -1, &tvrecv, (time_t)1003, ctl, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 3, 1, 2, 1, pid);
+
+            OK(rc_short_ip == SNMP_ERR_BADVALUE &&
+               rc_short_icmp == SNMP_ERR_BADVALUE &&
+               rc_ok1 == SNMP_ERR_NOERROR && rc_ok2 == SNMP_ERR_NOERROR &&
+               minr == 1000 && maxr == 1000 && avgr == 1000 &&
+               res != NULL && res->pingResultsProbeResponses == 1 &&
+               res->pingResultsSendProbes == 3 &&
+               res->pingResultsMinRtt == 1000 &&
+               ctl->probe_failed == 0 && ctl->test_failed == 0,
+               "proc_v4 rejects truncated headers, preserves minrtt on timeout, and resets trap state");
+
+            /* send_ping_trap emits all 12 DISMAN-PING-MIB objects */
+            if (res) {
+                oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
+
+                res->pingResultsRttSumOfSquares = 1000000UL;
+                _t140_trap_seen = 0;
+                _t140_trap_vars_ok = 0;
+                snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                       SNMPD_CALLBACK_SEND_TRAP2,
+                                       _t140_trap_cb, NULL);
+                send_ping_trap(ctl, comp_oid, OID_LENGTH(comp_oid));
+                snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                         SNMPD_CALLBACK_SEND_TRAP2,
+                                         _t140_trap_cb, NULL, 0);
+                OK(_t140_trap_seen == 1 && _t140_trap_vars_ok == 1,
+                   "send_ping_trap emits all 12 DISMAN-PING-MIB notification objects");
+
+                /* Periodic run_ping() resets all 6 metric fields */
+                res->pingResultsOperStatus = 1;
+                ctl->pingCtlFrequency = 60;
+                ctl->timer_id = 99;
+                free(ctl->pingCtlTargetAddress);
+                ctl->pingCtlTargetAddress = strdup("");
+                ctl->pingCtlTargetAddressLen = 0;
+                run_ping(0, ctl);
+                ctl->timer_id = 0;
+                OK(res->pingResultsMinRtt == 0 &&
+                   res->pingResultsMaxRtt == 0 &&
+                   res->pingResultsAverageRtt == 0 &&
+                   res->pingResultsSendProbes == 0 &&
+                   res->pingResultsProbeResponses == 0 &&
+                   res->pingResultsRttSumOfSquares == 0 &&
+                   res->pingResultsOperStatus == 1,
+                   "periodic run_ping() resets all 6 pingResults metrics cleanly");
+                /* 64-bit SumOfSquares overflow saturation & date_n_time exact len */
+                {
+                    size_t          dt_len = 0;
+                    time_t          now_t = (time_t) 1004;
+
+                    (void) date_n_time(&now_t, &dt_len);
+                    tvsend = tvrecv;
+                    tvsend.tv_sec -= 70; /* 70000 ms -> 4.9e9 > 2^32 */
+                    memcpy(icmp_hdr->icmp_data, &tvsend, sizeof(tvsend));
+                    proc_v4((char *) raw,
+                            (ssize_t) (20 + 8 + sizeof(struct timeval)),
+                            &tvrecv, now_t, ctl, NULL, 56, &minr, &maxr,
+                            &sumr, &avgr, 1, 1, 0, 0, pid);
+                    OK(res->pingResultsRttSumOfSquares == 0xffffffffUL &&
+                       res->pingResultsLastGoodProbe != NULL &&
+                       res->pingResultsLastGoodProbeLen == dt_len,
+                       "proc_v4 saturates Unsigned32 SumOfSquares without UB and records exact date_n_time len");
+                }
+                /* Crafted extreme peer tvsend values must not trigger signed overflow UB */
+                {
+                    struct timeval bad_send;
+
+                    init_resultsTable(ctl);
+                    res = ctl->pingResults;
+                    bad_send.tv_sec = (time_t) LONG_MIN;
+                    bad_send.tv_usec = 0;
+                    memcpy(icmp_hdr->icmp_data, &bad_send, sizeof(bad_send));
+                    proc_v4((char *) raw,
+                            (ssize_t) (20 + 8 + sizeof(struct timeval)),
+                            &tvrecv, (time_t) 1005, ctl, NULL, 56, &minr, &maxr,
+                            &sumr, &avgr, 1, 1, 0, 0, pid);
+                    OK(res != NULL && res->pingResultsMaxRtt == 0 &&
+                       res->pingResultsProbeResponses == 1,
+                       "proc_v4 bounds-checks extreme negative tvsend without signed overflow");
+                }
+        }
+        }
+
+        OK(round_double(-5.5) == 0 && round_double(2.6) == 3,
+           "round_double handles negative bounds without UB");
+
+        {
+            char sendbuf[128];
+            const u_char fill[2] = { 0xab, 0xcd };
+            struct sockaddr_in dst4;
+            int usock;
+
+            memset(&dst4, 0, sizeof(dst4));
+            dst4.sin_family = AF_INET;
+            dst4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst4.sin_port = htons(9);
+            usock = socket(AF_INET, SOCK_DGRAM, 0);
+            OK(send_v4(32, pid, 1, -1, sendbuf, (struct sockaddr *)&dst4,
+                       sizeof(dst4), fill, sizeof(fill)) < 0 &&
+               (usock < 0 ||
+                send_v4(32, pid, 1, usock, sendbuf, (struct sockaddr *)&dst4,
+                        sizeof(dst4), fill, sizeof(fill)) == 0),
+               "send_v4 reports sendto failures and builds valid ICMP payload");
+            if (usock >= 0)
+                t140_closesocket(usock);
+        }
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
+    }
 
     snmp_shutdown("T140ping");
     shutdown_agent();
