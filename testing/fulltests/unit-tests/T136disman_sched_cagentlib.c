@@ -572,6 +572,8 @@ init_schedTable();
         char r2[] = "30 .1.3.6.1.2.1.1.4.0 = 2";
         netsnmp_tdata_row *dyn_row, *srow;
         struct schedTable_entry *se;
+        size_t before_cnt = CONTAINER_SIZE(schedule_table->container);
+        long rs = RS_CREATEANDWAIT;
 
         dyn_row = schedTable_createEntry("o136", "dyn_keep");
         parse_sched_periodic("repeat", r1);
@@ -833,6 +835,50 @@ init_schedTable();
         reginfo = netsnmp_handler_registration_create(
             "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
             HANDLER_CAN_RWRITE);
+
+
+        handler = netsnmp_create_handler("schedTable", schedTable_handler);
+        reginfo = netsnmp_handler_registration_create(
+            "schedTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
+            HANDLER_CAN_RWRITE);
+        reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+        req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+        tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                                  "o136", 4);
+        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0, ASN_OCTET_STR,
+                                  "undo_new", 8);
+        netsnmp_request_add_list_data(
+            req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+        memset(&vb, 0, sizeof(vb));
+        snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+        req->requestvb = &vb;
+        reqinfo->mode = MODE_SET_RESERVE2;
+        schedTable_handler(handler, reginfo, reqinfo, req);
+        created = netsnmp_tdata_extract_row(req);
+        OK(created != NULL &&
+           CONTAINER_SIZE(schedule_table->container) == before_cnt + 1,
+           "schedTable_handler RESERVE2 creates unvalidated row before UNDO");
+
+        reqinfo->mode = MODE_SET_UNDO;
+        schedTable_handler(handler, reginfo, reqinfo, req);
+        OK(netsnmp_tdata_extract_row(req) == NULL &&
+           CONTAINER_SIZE(schedule_table->container) == before_cnt,
+           "schedTable_handler MODE_SET_UNDO removes unvalidated newly created row");
+
+        created = netsnmp_tdata_extract_row(req);
+        if (created) {
+            netsnmp_remove_tdata_row(req, created);
+            schedTable_removeEntry(created);
+        }
+        snmp_reset_var_buffers(&vb);
+        snmp_free_varbind(tinfo->indexes);
+        free(tinfo);
+        netsnmp_free_request_data_sets(req);
+        free(req);
+        free(reqinfo);
+
 
         /* Missing tinfo in RESERVE2 fails cleanly instead of dereferencing NULL */
         reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);

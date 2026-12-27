@@ -21,6 +21,7 @@ netsnmp_feature_require(tdata_unregister);
 netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_feature_require(date_n_time);
 netsnmp_feature_require(check_vb_uint);
+netsnmp_feature_require(table_tdata_remove_row);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(check_vb_oid);
@@ -101,6 +102,44 @@ shutdown_schedTable(void)
     if (table_info) {
         netsnmp_table_registration_info_free(table_info);
         table_info = NULL;
+    }
+}
+
+
+/** Cleans up unvalidated rows created during RESERVE2 on FREE or UNDO. */
+static void
+_schedTable_cleanup_new_row(netsnmp_request_info *requests)
+{
+    netsnmp_request_info       *request;
+    netsnmp_table_request_info *tinfo;
+    struct schedTable_entry    *entry;
+    netsnmp_tdata_row          *row;
+
+    for (request = requests; request; request = request->next) {
+        tinfo = netsnmp_extract_table_info(request);
+        if (!tinfo || !request->requestvb ||
+            request->requestvb->type != ASN_INTEGER ||
+            !request->requestvb->val.integer)
+            continue;
+
+        if (tinfo->colnum == COLUMN_SCHEDROWSTATUS) {
+            switch (*request->requestvb->val.integer) {
+            case RS_CREATEANDGO:
+            case RS_CREATEANDWAIT:
+                /*
+                 * Tidy up after a failed row creation request
+                 */
+                entry = (struct schedTable_entry *)
+                            netsnmp_tdata_extract_entry(request);
+                if (entry && !(entry->flags & SCHEDULE_FLAG_VALID)) {
+                    row = (netsnmp_tdata_row *)
+                            netsnmp_tdata_extract_row(request);
+                    netsnmp_remove_tdata_row(request, row);
+                    schedTable_removeEntry(row);
+                }
+                break;
+            }
+        }
     }
 }
 
@@ -444,32 +483,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_FREE:
-        for (request = requests; request; request = request->next) {
-            if (request->processed)
-                continue;
-
-            tinfo = netsnmp_extract_table_info(request);
-
-            switch (tinfo->colnum) {
-            case COLUMN_SCHEDROWSTATUS:
-                switch (*request->requestvb->val.integer) {
-                case RS_CREATEANDGO:
-                case RS_CREATEANDWAIT:
-                    /*
-                     * Tidy up after a failed row creation request
-                     */ 
-                    entry = (struct schedTable_entry *)
-                                netsnmp_tdata_extract_entry(request);
-                    if (entry &&
-                      !(entry->flags & SCHEDULE_FLAG_VALID)) {
-                        row = (netsnmp_tdata_row *)
-                                netsnmp_tdata_extract_row(request);
-                        netsnmp_remove_tdata_row(request, row);
-                        schedTable_removeEntry(row);
-                    }
-                }
-            }
-        }
+        _schedTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_ACTION:
@@ -497,6 +511,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_UNDO:
+        _schedTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_COMMIT:
