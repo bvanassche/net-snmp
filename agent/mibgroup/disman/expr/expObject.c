@@ -393,36 +393,49 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
          */
         new_vars = expr->pvars ? snmp_clone_varbind(expr->pvars) : NULL;
     } else {
-        if (!(obj->flags & EXP_OBJ_FLAG_OWILD ))
+        if ((obj->flags & EXP_OBJ_FLAG_OWILD) && !expr->expPrefix_len) {
             /*
-             * Set up the request 'list' for an
-             *   exact (non-wildcarded) object.
+             * Scalar expressions such as sum($1) have no expExpressionPrefix,
+             * so walk the wildcarded object subtree directly.
              */
             new_vars = _expObject_buildList(obj->expObjectID,
                                             obj->expObjectID_len, 0, NULL);
-        else {
-            if ( !expr->expPrefix_len ) {
-                /*
-                 * You can't really have wildcarded objects unless
-                 *   the expression as a whole is wildcarded too.
-                 */
-                goto out;
+            if (new_vars) {
+                ret = netsnmp_query_walk(new_vars, expr->session);
+                if (obj->deleted || expr->deleted)
+                    goto out;
+                if (ret != SNMP_ERR_NOERROR && ret != SNMP_ERR_NOSUCHNAME)
+                    goto out;
+                if (!new_vars->type || new_vars->type == ASN_NULL ||
+                    new_vars->type >= SNMP_NOSUCHOBJECT) {
+                    snmp_free_varbind(new_vars);
+                    new_vars = NULL;
+                }
             }
-            /*
-             * Set up the request list for a wildcarded object
-             */
-            new_vars = _expObject_buildList(obj->expObjectID,
-                                            obj->expObjectID_len,
-                                            expr->expPrefix_len,
-                                            expr->pvars);
-        }
-        if (new_vars) {
-            ret = netsnmp_query_get(new_vars, expr->session);
-            if (ret == SNMP_ERR_NOSUCHNAME) {
-                snmp_free_varbind(new_vars);
-                new_vars = NULL;
-            } else if (ret != SNMP_ERR_NOERROR) {
-                goto out;
+        } else {
+            if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
+                /*
+                 * Set up the request 'list' for an
+                 *   exact (non-wildcarded) object.
+                 */
+                new_vars = _expObject_buildList(obj->expObjectID,
+                                                obj->expObjectID_len, 0, NULL);
+            else
+                /*
+                 * Set up the request list for a wildcarded object
+                 */
+                new_vars = _expObject_buildList(obj->expObjectID,
+                                                obj->expObjectID_len,
+                                                expr->expPrefix_len,
+                                                expr->pvars);
+            if (new_vars) {
+                ret = netsnmp_query_get(new_vars, expr->session);
+                if (ret == SNMP_ERR_NOSUCHNAME) {
+                    snmp_free_varbind(new_vars);
+                    new_vars = NULL;
+                } else if (ret != SNMP_ERR_NOERROR) {
+                    goto out;
+                }
             }
         }
         if (obj->deleted || expr->deleted)
@@ -443,13 +456,17 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
           snmp_oid_compare(obj->expObjDeltaD, obj->expObjDeltaD_len,
                            _exp_sysUpTime_inst,
                            OID_LENGTH(_exp_sysUpTime_inst)) == 0)) &&
-        (!(obj->flags & EXP_OBJ_FLAG_DWILD) || expr->expPrefix_len)) {
+        (!(obj->flags & EXP_OBJ_FLAG_DWILD) || expr->expPrefix_len ||
+         ((obj->flags & EXP_OBJ_FLAG_OWILD) && new_vars))) {
         need_dvars = 1;
         if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
             new_dvars = _expObject_buildList(obj->expObjDeltaD,
                                              obj->expObjDeltaD_len,
-                                             expr->expPrefix_len,
-                                             expr->pvars);
+                                             expr->expPrefix_len ?
+                                             expr->expPrefix_len :
+                                             obj->expObjectID_len,
+                                             expr->expPrefix_len ?
+                                             expr->pvars : new_vars);
         } else {
             new_dvars = _expObject_buildList(obj->expObjDeltaD,
                                              obj->expObjDeltaD_len, 0, NULL);
@@ -477,11 +494,15 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
           obj->expObjCond[1] == 0)) {
         need_cvars = 1;
         if ( obj->flags & EXP_OBJ_FLAG_CWILD ) {
-            if (expr->expPrefix_len) {
+            if (expr->expPrefix_len ||
+                ((obj->flags & EXP_OBJ_FLAG_OWILD) && new_vars)) {
                 new_cvars = _expObject_buildList(obj->expObjCond,
                                                  obj->expObjCond_len,
-                                                 expr->expPrefix_len,
-                                                 expr->pvars);
+                                                 expr->expPrefix_len ?
+                                                 expr->expPrefix_len :
+                                                 obj->expObjectID_len,
+                                                 expr->expPrefix_len ?
+                                                 expr->pvars : new_vars);
                 if (new_cvars) {
                     ret = netsnmp_query_get(new_cvars, expr->session);
                     if (ret == SNMP_ERR_NOSUCHNAME) {
@@ -491,7 +512,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                         goto out;
                     }
                 }
-            } else {
+            } else if (!(obj->flags & EXP_OBJ_FLAG_OWILD)) {
                 new_cvars = _expObject_buildList(obj->expObjCond,
                                                  obj->expObjCond_len, 0, NULL);
                 if (new_cvars) {

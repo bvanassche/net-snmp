@@ -4,6 +4,8 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <ctype.h>
+#include <errno.h>
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
@@ -266,6 +268,74 @@ expExpression_getNextEntry(const  char *owner, const char *name )
     return (struct expExpression *)netsnmp_tdata_row_entry(row);
 }
 
+static int
+_expExpression_objUsedOutsideSum(const char *expr, u_long idx)
+{
+    const char *p = expr;
+    char in_quote = '\0';
+
+    if (!expr || !expr[0])
+        return 1;
+
+    while (*p) {
+        if (in_quote) {
+            if (*p == '\\' && p[1])
+                p += 2;
+            else if (*p == in_quote) {
+                in_quote = '\0';
+                p++;
+            } else {
+                p++;
+            }
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            in_quote = *p;
+            p++;
+            continue;
+        }
+        if (strncmp(p, "sum", 3) == 0 &&
+            (p == expr || (!isalnum((unsigned char)p[-1]) &&
+                           p[-1] != '_' && p[-1] != '$'))) {
+            const char *q = p + 3;
+
+            while (*q && isspace((unsigned char)*q))
+                q++;
+            if (*q == '(') {
+                q++;
+                while (*q && isspace((unsigned char)*q))
+                    q++;
+                if (*q == '$' && isdigit((unsigned char)q[1])) {
+                    q++;
+                    while (isdigit((unsigned char)*q))
+                        q++;
+                    while (*q && isspace((unsigned char)*q))
+                        q++;
+                    if (*q == ')') {
+                        p = q + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        if (*p == '$' && isdigit((unsigned char)p[1])) {
+            char *ep = NULL;
+            u_long n;
+
+            errno = 0;
+            n = strtoul(p + 1, &ep, 10);
+            if (ep > p + 1) {
+                if (!errno && n == idx)
+                    return 1;
+                p = ep;
+                continue;
+            }
+        }
+        p++;
+    }
+    return 0;
+}
+
 void
 expExpression_updatePrefix(const char *owner, const char *name)
 {
@@ -286,7 +356,9 @@ expExpression_updatePrefix(const char *owner, const char *name)
         if ((obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
                            EXP_OBJ_FLAG_OWILD)) ==
             (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID | EXP_OBJ_FLAG_OWILD) &&
-            obj->expObjectID_len > 0) {
+            obj->expObjectID_len > 0 &&
+            _expExpression_objUsedOutsideSum(exp->expExpression,
+                                             obj->expObjectIndex)) {
             if (obj->flags & EXP_OBJ_FLAG_PREFIX) {
                 chosen = obj;
                 break;

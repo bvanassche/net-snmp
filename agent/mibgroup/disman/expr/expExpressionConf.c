@@ -504,18 +504,8 @@ parse_expression(const char *token, char *line)
         object->expObjectID_len = name_len;
         object->flags |= EXP_OBJ_FLAG_VALID
                       |  EXP_OBJ_FLAG_ACTIVE;
-        if (!_expr_oid_is_scalar(name_buf, name_len)) {
+        if (!_expr_oid_is_scalar(name_buf, name_len))
             object->flags |= EXP_OBJ_FLAG_OWILD;
-            /*
-             * The first wildcard object can also be used as the
-             * expExpressionPrefix
-             */
-            if (entry->expPrefix_len == 0) {
-                memcpy(entry->expPrefix, name_buf, name_len * sizeof(oid));
-                entry->expPrefix_len = name_len;
-                object->flags |= EXP_OBJ_FLAG_PREFIX;
-            }
-        }
         n = snprintf(cp2, (size_t)(end - cp2 + 1), "$%d", i++);
         if (n < 0 || (size_t)n > (size_t)(end - cp2)) {
             config_perror("expression too long");
@@ -524,6 +514,7 @@ parse_expression(const char *token, char *line)
         cp2 += n;
     }
     *cp2 = '\0';
+    expExpression_updatePrefix(entry->expOwner, entry->expName);
 
     if (sess) {
         entry->session = sess;

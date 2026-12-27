@@ -161,7 +161,13 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
             } else if (snmp_oid_compare(vp->name, vp->name_length,
                                       inst2_oid, OID_LENGTH(inst2_oid)) == 0)
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
-            else if (_t138_sysut_enabled &&
+            else if (snmp_oid_compare(vp->name, vp->name_length,
+                                      cw_inst, OID_LENGTH(cw_inst)) == 0) {
+                if (_t138_cwild_val < 0)
+                    snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
+                else
+                    snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_cwild_val);
+            } else if (_t138_sysut_enabled &&
                      snmp_oid_compare(vp->name, vp->name_length,
                                       sysut_oid, OID_LENGTH(sysut_oid)) == 0)
                 snmp_set_var_typed_integer(vp, ASN_TIMETICKS, _t138_sysut);
@@ -3125,6 +3131,144 @@ test_main(void)
             snmp_close(cli_dw);
         if (srv_dw)
             snmp_close(srv_dw);
+    }
+
+    /* sum($1) keeps expPrefix empty, walks wildcard object, and returns scalar */
+    {
+        static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+        static const oid cw_pfx[]  = { 1, 3, 6, 1, 99, 138, 4 };
+        static const oid zero_inst[] = { 0, 0, 0 };
+        netsnmp_session *srv_s = NULL, *cli_s = NULL;
+        netsnmp_tdata_row *er_s = expExpression_createRow("o138", "sum_s", 0);
+        netsnmp_tdata_row *or_s1 = expObject_createRow("o138", "sum_s", 1, 0);
+        netsnmp_tdata_row *or_s2 = expObject_createRow("o138", "sum_s", 2, 0);
+        struct expExpression *es = er_s ? (struct expExpression *)er_s->data : NULL;
+        struct expObject *os1 = or_s1 ? (struct expObject *)or_s1->data : NULL;
+        struct expObject *os2 = or_s2 ? (struct expObject *)or_s2->data : NULL;
+
+        _t138_open_callback_pair(&srv_s, &cli_s);
+        if (es && os1 && os2 && cli_s) {
+            netsnmp_variable_list idx_own, idx_name, idx_inst;
+            netsnmp_variable_list *res;
+            int saved_inst1 = _t138_inst1;
+            int saved_inst2 = _t138_inst2;
+            int saved_cw    = _t138_cwild_val;
+
+            _t138_inst1 = 15;
+            _t138_inst2 = 27;
+            _t138_cwild_val = 1;
+
+            strlcpy(es->expExpression, "sum($1)", sizeof(es->expExpression));
+            es->expValueType = EXPVALTYPE_UNSIGNED;
+            es->session = cli_s;
+            es->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            memcpy(os1->expObjectID, pfx_oid, sizeof(pfx_oid));
+            os1->expObjectID_len = OID_LENGTH(pfx_oid);
+            os1->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                         EXP_OBJ_FLAG_OWILD;
+
+            expExpression_updatePrefix("o138", "sum_s");
+            OK(es->expPrefix_len == 0 && !(os1->flags & EXP_OBJ_FLAG_PREFIX),
+               "sum($1) leaves expExpressionPrefix empty");
+
+            /* A quote in a character constant does not start a string. */
+            strlcpy(es->expExpression, "('\"' == 34) * $1",
+                    sizeof(es->expExpression));
+            expExpression_updatePrefix("o138", "sum_s");
+            OK(es->expPrefix_len == OID_LENGTH(pfx_oid),
+               "expExpressionPrefix is set if a constant contains a quote");
+            strlcpy(es->expExpression, "sum($1)", sizeof(es->expExpression));
+            expExpression_updatePrefix("o138", "sum_s");
+
+            expExpression_getData(0, es);
+            res = expValue_evaluateExpression(es, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 42,
+               "sum($1) walks wildcard object and sums all instances without expPrefix");
+            snmp_free_varbind(res);
+
+            /* Scalar expValueTable GETNEXT/GET uses .0.0 when expPrefix is empty */
+            memset(&idx_own, 0, sizeof(idx_own));
+            memset(&idx_name, 0, sizeof(idx_name));
+            memset(&idx_inst, 0, sizeof(idx_inst));
+            snmp_set_var_typed_value(&idx_own, ASN_OCTET_STR, "o138", 4);
+            snmp_set_var_typed_value(&idx_name, ASN_OCTET_STR, "sum_s", 5);
+            snmp_set_var_typed_value(&idx_inst, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                     (const u_char *)zero_inst,
+                                     sizeof(zero_inst));
+            idx_own.next_variable = &idx_name;
+            idx_name.next_variable = &idx_inst;
+            res = expValueTable_getEntry(&idx_own, MODE_GET,
+                                         COLUMN_EXPVALUEUNSIGNED32VAL);
+            OK(res != NULL && res->val.integer && *res->val.integer == 42,
+               "expValueTable serves scalar .0.0 for sum($1) wildcard expression");
+            snmp_free_varbind(res);
+            snmp_reset_var_buffers(&idx_own);
+
+            /* CWILD on sum($1) matches walked instance suffixes */
+            memcpy(os1->expObjCond, cw_pfx, sizeof(cw_pfx));
+            os1->expObjCond_len = OID_LENGTH(cw_pfx);
+            os1->flags |= EXP_OBJ_FLAG_CWILD;
+            expExpression_getData(0, es);
+            res = expValue_evaluateExpression(es, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 15,
+               "sum($1) applies CWILD condition per walked suffix without expPrefix");
+            snmp_free_varbind(res);
+            os1->flags &= ~EXP_OBJ_FLAG_CWILD;
+
+            /* Mixed sum($1)+$2 chooses $2 as expExpressionPrefix, not $1 */
+            strlcpy(es->expExpression, "sum($1)+$2", sizeof(es->expExpression));
+            memcpy(os2->expObjectID, cw_pfx, sizeof(cw_pfx));
+            os2->expObjectID_len = OID_LENGTH(cw_pfx);
+            os2->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                         EXP_OBJ_FLAG_OWILD;
+            expExpression_updatePrefix("o138", "sum_s");
+            OK(es->expPrefix_len == OID_LENGTH(cw_pfx) &&
+               snmp_oid_compare(es->expPrefix, es->expPrefix_len,
+                                cw_pfx, OID_LENGTH(cw_pfx)) == 0 &&
+               !(os1->flags & EXP_OBJ_FLAG_PREFIX) &&
+               (os2->flags & EXP_OBJ_FLAG_PREFIX),
+               "sum($1)+$2 selects non-sum wildcard $2 as expExpressionPrefix");
+
+#ifndef NETSNMP_DISABLE_MIB_LOADING
+            {
+                char line_sum[128];
+                struct expExpression *es_conf;
+                netsnmp_tdata_row *or_conf;
+                struct expObject *oc;
+
+                strlcpy(line_sum, "-tu cf_sum sum(iso.3.6.1.99.138.1)",
+                        sizeof(line_sum));
+                parse_expression("expression", line_sum);
+                es_conf = expExpression_getEntry("snmpd.conf", "cf_sum");
+                or_conf = expObject_getFirst("snmpd.conf", "cf_sum");
+                oc = or_conf ? (struct expObject *)or_conf->data : NULL;
+                OK(es_conf != NULL && es_conf->expPrefix_len == 0 &&
+                   strcmp(es_conf->expExpression, "sum($1)") == 0 &&
+                   oc != NULL && (oc->flags & EXP_OBJ_FLAG_OWILD) &&
+                   !(oc->flags & EXP_OBJ_FLAG_PREFIX),
+                   "parse_expression keeps expExpressionPrefix empty for sum(wildcard)");
+                if (es_conf)
+                    expExpression_disable(es_conf);
+            }
+#endif
+
+            _t138_inst1 = saved_inst1;
+            _t138_inst2 = saved_inst2;
+            _t138_cwild_val = saved_cw;
+        } else {
+            OK(0, "setup sum($1) scalar prefix test");
+        }
+        if (or_s2)
+            expObject_removeEntry(or_s2);
+        if (or_s1)
+            expObject_removeEntry(or_s1);
+        if (er_s)
+            expExpression_removeEntry(er_s);
+        if (cli_s)
+            snmp_close(cli_s);
+        if (srv_s)
+            snmp_close(srv_s);
     }
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
