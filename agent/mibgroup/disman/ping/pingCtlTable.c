@@ -5029,14 +5029,17 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 recv_timep = &recv_time;
 
                 not_ours =
-                    parse_reply(&item->fail_series, item, &msg, cc, &addrbuf,
-                                recv_timep, timep, uid, whereto,
-                                &rtt_addend, options, interval, datalen,
-                                timing, working_recverr, outpack, &rtt,
-                                ident, &acked, &nreceived, &nrepeats,
-                                &ntransmitted, &nchecksum, &nerrors, &tmin,
-                                &tmax, &tsum, &tsum2, &confirm_flag,
-                                &confirm, &pipesize);
+                    _ping_parse_v6_reply(&item->fail_series, item, &msg, cc,
+                                         &addrbuf, recv_timep, timep, uid,
+                                         whereto, &rtt_addend, options,
+                                         interval, datalen, timing,
+                                         working_recverr, outpack, &rtt, ident,
+                                         &acked, &nreceived, &nrepeats,
+                                         &ntransmitted, &nchecksum, &nerrors,
+                                         &tmin, &tmax, &tsum, &tsum2,
+                                         &confirm_flag, &confirm, &pipesize,
+                                         probe_timed_out,
+                                         sizeof(probe_timed_out));
             }
 
             /*
@@ -5636,15 +5639,17 @@ _ping_valid_v6_seq(uint16_t seq, const long *ntransmitted)
  * program to be run without having intermingled output (or statistics!).
  */
 int
-parse_reply(int *series, struct pingCtlTable_data *item,
-            struct msghdr *msg, int cc, void *addr, struct timeval *tv,
-            time_t timep, int uid, struct sockaddr_in6 *whereto,
-            int *rtt_addend, int options, int interval, int datalen,
-            int timing, int working_recverr, char *outpack, int *rtt,
-            int *ident, uint16_t * acked, long *nreceived, long *nrepeats,
-            long *ntransmitted, long *nchecksum, long *nerrors, long *tmin,
-            long *tmax, long long *tsum, long long *tsum2,
-            int *confirm_flag, int *confirm, int *pipesize)
+_ping_parse_v6_reply(int *series, struct pingCtlTable_data *item,
+                     struct msghdr *msg, int cc, void *addr,
+                     struct timeval *tv, time_t timep, int uid,
+                     struct sockaddr_in6 *whereto, int *rtt_addend,
+                     int options, int interval, int datalen, int timing,
+                     int working_recverr, char *outpack, int *rtt, int *ident,
+                     uint16_t * acked, long *nreceived, long *nrepeats,
+                     long *ntransmitted, long *nchecksum, long *nerrors,
+                     long *tmin, long *tmax, long long *tsum, long long *tsum2,
+                     int *confirm_flag, int *confirm, int *pipesize,
+                     const unsigned char *probe_timed_out, size_t n_timed_out)
 {
     struct sockaddr_in6 from_addr;
     uint8_t        *buf;
@@ -5699,6 +5704,10 @@ parse_reply(int *series, struct pingCtlTable_data *item,
         if (icmph->icmp6_id != *ident ||
             !_ping_valid_v6_seq(icmph->icmp6_seq, ntransmitted))
             return 1;
+        if (probe_timed_out != NULL && icmph->icmp6_seq >= 1 &&
+            (size_t) (icmph->icmp6_seq - 1) < n_timed_out &&
+            probe_timed_out[icmph->icmp6_seq - 1])
+            return 0;
         if (gather_statistics(series, item, buf + sizeof(struct icmp6_hdr), cc,
                               icmph->icmp6_seq,
                               hops, 0, tv, timep, rtt_addend, uid, options,
@@ -5745,6 +5754,10 @@ parse_reply(int *series, struct pingCtlTable_data *item,
                 icmph1.icmp6_id != *ident ||
                 !_ping_valid_v6_seq(icmph1.icmp6_seq, ntransmitted))
                 return 1;
+            if (probe_timed_out != NULL && icmph1.icmp6_seq >= 1 &&
+                (size_t) (icmph1.icmp6_seq - 1) < n_timed_out &&
+                probe_timed_out[icmph1.icmp6_seq - 1])
+                return 0;
             acknowledge(icmph1.icmp6_seq, acked, ntransmitted,
                         pipesize);
             if (working_recverr)
@@ -5770,6 +5783,25 @@ parse_reply(int *series, struct pingCtlTable_data *item,
     }
 
     return 0;
+}
+
+int
+parse_reply(int *series, struct pingCtlTable_data *item,
+            struct msghdr *msg, int cc, void *addr, struct timeval *tv,
+            time_t timep, int uid, struct sockaddr_in6 *whereto,
+            int *rtt_addend, int options, int interval, int datalen,
+            int timing, int working_recverr, char *outpack, int *rtt,
+            int *ident, uint16_t * acked, long *nreceived, long *nrepeats,
+            long *ntransmitted, long *nchecksum, long *nerrors, long *tmin,
+            long *tmax, long long *tsum, long long *tsum2,
+            int *confirm_flag, int *confirm, int *pipesize)
+{
+    return _ping_parse_v6_reply(series, item, msg, cc, addr, tv, timep, uid,
+                                whereto, rtt_addend, options, interval, datalen,
+                                timing, working_recverr, outpack, rtt, ident,
+                                acked, nreceived, nrepeats, ntransmitted,
+                                nchecksum, nerrors, tmin, tmax, tsum, tsum2,
+                                confirm_flag, confirm, pipesize, NULL, 0);
 }
 
 

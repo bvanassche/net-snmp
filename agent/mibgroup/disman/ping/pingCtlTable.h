@@ -452,6 +452,15 @@ int             parse_reply(int *, struct pingCtlTable_data *,
                             uint16_t *, long *, long *, long *, long *,
                             long *, long *, long *, long long *,
                             long long *, int *, int *, int *);
+int             _ping_parse_v6_reply(int *, struct pingCtlTable_data *,
+                                     struct msghdr *, int, void *,
+                                     struct timeval *, time_t, int,
+                                     struct sockaddr_in6 *, int *, int, int,
+                                     int, int, int, char *, int *, int *,
+                                     uint16_t *, long *, long *, long *,
+                                     long *, long *, long *, long *,
+                                     long long *, long long *, int *, int *,
+                                     int *, const unsigned char *, size_t);
 void            install_filter(int, int *);
 #endif /* NETSNMP_ENABLE_IPV6 */
 

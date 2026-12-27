@@ -2545,6 +2545,48 @@ test_main(void)
             OK(rc_pr1 == 1 && rc_pr2 == 0,
                "parse_reply rejects truncated nexthdr==44 error packet and accepts echo reply");
 
+            /* Late replies for already timed-out probes must be ignored */
+            {
+                unsigned char timed_out[16];
+                unsigned long prev_resp = res6 ? res6->pingResultsProbeResponses : 0;
+                unsigned long prev_sent = res6 ? res6->pingResultsSendProbes : 0;
+                long saved_tx = ntransmitted;
+                int rc_late;
+
+                memset(timed_out, 0, sizeof(timed_out));
+                timed_out[5] = 1; /* seq 6 timed out */
+                ntransmitted = 7;
+                series = 1;
+                ctl6->probe_failed = 1;
+                memset(pktbuf, 0, sizeof(pktbuf));
+                ic6->icmp6_type = ICMP6_ECHO_REPLY;
+                ic6->icmp6_id = ident;
+                ic6->icmp6_seq = 6;
+                tvsend = tvrecv;
+                tvsend.tv_sec -= 1;
+                memcpy(ic6 + 1, &tvsend, sizeof(tvsend));
+                rc_late = _ping_parse_v6_reply(&series, ctl6, &msg,
+                                               8 + (int)sizeof(tvsend),
+                                               &from6, &tvrecv, (time_t)2004, 1,
+                                               &whereto6, &rtt_addend, F_QUIET,
+                                               1, (int)sizeof(tvsend), 1, 1,
+                                               outpack, &rtt, &ident, &acked,
+                                               &nreceived, &nrepeats,
+                                               &ntransmitted, &nchecksum,
+                                               &nerrors, &tmin, &tmax, &tsum,
+                                               &tsum2, &confirm_flag, &confirm,
+                                               &pipesize, timed_out,
+                                               sizeof(timed_out));
+                OK(rc_late == 0 && res6 != NULL &&
+                   res6->pingResultsProbeResponses == prev_resp &&
+                   res6->pingResultsSendProbes == prev_sent &&
+                   series == 1 && ctl6->probe_failed == 1,
+                   "_ping_parse_v6_reply ignores late echo reply for timed-out seq");
+                series = 0;
+                ctl6->probe_failed = 0;
+                ntransmitted = saved_tx;
+            }
+
             {
                 struct sockaddr_storage short_ss;
                 int rc_short, rc_null, rc_ss;
