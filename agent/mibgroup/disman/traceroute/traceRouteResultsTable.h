@@ -26,6 +26,7 @@ extern struct header_complex_index *traceRouteHopsTableStorage;
  * function declarations 
  */
 void            init_traceRouteResultsTable(void);
+void            shutdown_traceRouteResultsTable(void);
 FindVarMethod   var_traceRouteResultsTable;
 void            parse_traceRouteResultsTable(const char *, char *);
 SNMPCallback    store_traceRouteResultsTable;

@@ -21,6 +21,7 @@ config_require(header_complex);
  * function declarations 
  */
 void            init_traceRouteHopsTable(void);
+void            shutdown_traceRouteHopsTable(void);
 FindVarMethod   var_traceRouteHopsTable;
 void            parse_traceRouteHopsTable(const char *, char *);
 SNMPCallback    store_traceRouteHopsTable;

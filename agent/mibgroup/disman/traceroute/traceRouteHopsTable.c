@@ -12,6 +12,7 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -34,6 +35,8 @@
 #include "traceRouteHopsTable.h"
 
 #include "header_complex.h"
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 
 oid             traceRouteHopsTable_variables_oid[] =
@@ -94,9 +97,14 @@ traceRouteHopsTable_cleaner(struct header_complex_index *thestuff)
     }
 }
 
+static int traceRouteHops_initialized = 0;
+
 void
 init_traceRouteHopsTable(void)
 {
+    if (traceRouteHops_initialized)
+        return;
+    traceRouteHops_initialized = 1;
 
     DEBUGMSGTL(("traceRouteHopsTable", "initializing...  "));
 
@@ -121,6 +129,40 @@ init_traceRouteHopsTable(void)
                            store_traceRouteHopsTable, NULL);
 
     DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
+}
+
+void
+shutdown_traceRouteHopsTable(void)
+{
+    size_t          i;
+    size_t          base_len = OID_LENGTH(traceRouteHopsTable_variables_oid);
+
+    if (traceRouteHops_initialized) {
+        traceRouteHops_initialized = 0;
+
+        for (i = 0;
+             i < sizeof(traceRouteHopsTable_variables) /
+                 sizeof(traceRouteHopsTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len = traceRouteHopsTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, traceRouteHopsTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len,
+                       traceRouteHopsTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        snmpd_unregister_config_handler("traceRouteHopsTable");
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_traceRouteHopsTable, NULL, 1);
+    }
+    traceRouteHopsTable_cleaner(traceRouteHopsTableStorage);
+    traceRouteHopsTableStorage = NULL;
 }
 
 /*

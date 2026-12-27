@@ -42,7 +42,7 @@
 #include "traceRouteHopsTable.h"
 #include "header_complex.h"
 
-netsnmp_feature_require(table_dataset);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 /*
  *traceRouteResultsTable_variables_oid:
@@ -105,9 +105,14 @@ traceRouteResultsTable_cleaner(struct header_complex_index *thestuff)
     }
 }
 
+static int traceRouteResults_initialized = 0;
+
 void
 init_traceRouteResultsTable(void)
 {
+    if (traceRouteResults_initialized)
+        return;
+    traceRouteResults_initialized = 1;
 
     DEBUGMSGTL(("traceRouteResultsTable", "initializing...  "));
 
@@ -134,6 +139,42 @@ init_traceRouteResultsTable(void)
                            store_traceRouteResultsTable, NULL);
 
     DEBUGMSGTL(("traceRouteResultsTable", "done.\n"));
+}
+
+void
+shutdown_traceRouteResultsTable(void)
+{
+    size_t          i;
+    size_t          base_len =
+        OID_LENGTH(traceRouteResultsTable_variables_oid);
+
+    if (traceRouteResults_initialized) {
+        traceRouteResults_initialized = 0;
+
+        for (i = 0;
+             i < sizeof(traceRouteResultsTable_variables) /
+                 sizeof(traceRouteResultsTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len =
+                traceRouteResultsTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, traceRouteResultsTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len,
+                       traceRouteResultsTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        snmpd_unregister_config_handler("traceRouteResultsTable");
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_traceRouteResultsTable, NULL, 1);
+    }
+    traceRouteResultsTable_cleaner(traceRouteResultsTableStorage);
+    traceRouteResultsTableStorage = NULL;
 }
 
 /*

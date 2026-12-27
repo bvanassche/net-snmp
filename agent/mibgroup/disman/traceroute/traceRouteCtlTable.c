@@ -25,6 +25,7 @@
 #include <stddef.h>
 
 netsnmp_feature_require(header_complex_find_entry);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 #include "traceRouteCtlTable.h"
 #include "traceRouteResultsTable.h"
@@ -109,14 +110,28 @@ struct header_complex_index *traceRouteHopsTableStorage = NULL;
 
 static char *
 findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from);
+static void
+free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel);
 int
 traceRouteResultsTable_add(struct traceRouteCtlTable_data *thedata);
 int
 traceRouteResultsTable_del(struct traceRouteCtlTable_data *thedata);
+int
+traceRouteProbeHistoryTable_del(struct traceRouteCtlTable_data *thedata);
+int
+traceRouteHopsTable_del(struct traceRouteCtlTable_data *thedata);
+
+static int      traceRouteCtl_initialized = 0;
+static volatile int exiting = 0;
 
 void
 init_traceRouteCtlTable(void)
 {
+    if (traceRouteCtl_initialized)
+        return;
+    traceRouteCtl_initialized = 1;
+    exiting = 0;
+
     DEBUGMSGTL(("traceRouteCtlTable", "initializing...  "));
     /*
      * register ourselves with the agent to handle our mib tree 
@@ -786,18 +801,53 @@ traceRouteCtlTable_cleaner(struct header_complex_index *thestuff)
             header_complex_extract_entry(&traceRouteCtlTableStorage,
                                          hciptr);
         if (StorageDel != NULL) {
-            free(StorageDel->traceRouteCtlOwnerIndex);
-            free(StorageDel->traceRouteCtlTestName);
-            free(StorageDel->traceRouteCtlTargetAddress);
-            free(StorageDel->traceRouteCtlSourceAddress);
-            free(StorageDel->traceRouteCtlMiscOptions);
-            free(StorageDel->traceRouteCtlDescr);
-            free(StorageDel->traceRouteCtlTrapGeneration);
-            free(StorageDel->traceRouteCtlType);
-            free(StorageDel);
+            if (StorageDel->timer_id) {
+                snmp_alarm_unregister(StorageDel->timer_id);
+                StorageDel->timer_id = 0;
+            }
+            traceRouteResultsTable_del(StorageDel);
+            traceRouteProbeHistoryTable_del(StorageDel);
+            traceRouteHopsTable_del(StorageDel);
+            free_traceRouteCtlTable_data(StorageDel);
         }
         DEBUGMSGTL(("traceRouteCtlTable", "cleaner  "));
     }
+}
+
+void
+shutdown_traceRouteCtlTable(void)
+{
+    size_t          i;
+    size_t          base_len = OID_LENGTH(traceRouteCtlTable_variables_oid);
+
+    if (traceRouteCtl_initialized) {
+        traceRouteCtl_initialized = 0;
+        exiting = 1;
+
+        for (i = 0;
+             i < sizeof(traceRouteCtlTable_variables) /
+                 sizeof(traceRouteCtlTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len = traceRouteCtlTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, traceRouteCtlTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len,
+                       traceRouteCtlTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        snmpd_unregister_config_handler("traceRouteCtlTable");
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_traceRouteCtlTable, NULL, 1);
+    }
+
+    traceRouteCtlTable_cleaner(traceRouteCtlTableStorage);
+    traceRouteCtlTableStorage = NULL;
 }
 
 

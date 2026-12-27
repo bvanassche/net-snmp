@@ -20,6 +20,7 @@ config_require(header_complex);
  * function declarations 
  */
 void            init_traceRouteProbeHistoryTable(void);
+void            shutdown_traceRouteProbeHistoryTable(void);
 FindVarMethod   var_traceRouteProbeHistoryTable;
 void            parse_traceRouteProbeHistoryTable(const char *, char *);
 SNMPCallback    store_traceRouteProbeHistoryTable;

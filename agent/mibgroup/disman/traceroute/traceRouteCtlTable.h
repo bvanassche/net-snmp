@@ -177,6 +177,7 @@ struct traceRouteHopsTable_data {
  * function declarations 
  */
 void            init_traceRouteCtlTable(void);
+void            shutdown_traceRouteCtlTable(void);
 FindVarMethod   var_traceRouteCtlTable;
 void            parse_traceRouteCtlTable(const char *, char *);
 SNMPCallback    store_traceRouteCtlTable;

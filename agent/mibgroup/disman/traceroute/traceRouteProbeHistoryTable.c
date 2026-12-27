@@ -11,6 +11,7 @@
  *Date:2004.8.20
  */
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -33,6 +34,8 @@
 #include "traceRouteHopsTable.h"
 
 #include "header_complex.h"
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 
 oid             traceRouteProbeHistoryTable_variables_oid[] =
@@ -88,9 +91,14 @@ traceRouteProbeHistoryTable_cleaner(struct header_complex_index *thestuff)
     }
 }
 
+static int traceRouteProbeHistory_initialized = 0;
+
 void
 init_traceRouteProbeHistoryTable(void)
 {
+    if (traceRouteProbeHistory_initialized)
+        return;
+    traceRouteProbeHistory_initialized = 1;
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "initializing...  "));
 
@@ -117,6 +125,42 @@ init_traceRouteProbeHistoryTable(void)
                            store_traceRouteProbeHistoryTable, NULL);
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
+}
+
+void
+shutdown_traceRouteProbeHistoryTable(void)
+{
+    size_t          i;
+    size_t          base_len =
+        OID_LENGTH(traceRouteProbeHistoryTable_variables_oid);
+
+    if (traceRouteProbeHistory_initialized) {
+        traceRouteProbeHistory_initialized = 0;
+
+        for (i = 0;
+             i < sizeof(traceRouteProbeHistoryTable_variables) /
+                 sizeof(traceRouteProbeHistoryTable_variables[0]);
+             i++) {
+            oid             var_oid[MAX_OID_LEN];
+            size_t          var_len =
+                traceRouteProbeHistoryTable_variables[i].namelen;
+
+            if (base_len + var_len <= MAX_OID_LEN) {
+                memcpy(var_oid, traceRouteProbeHistoryTable_variables_oid,
+                       base_len * sizeof(oid));
+                memcpy(var_oid + base_len,
+                       traceRouteProbeHistoryTable_variables[i].name,
+                       var_len * sizeof(oid));
+                unregister_mib(var_oid, base_len + var_len);
+            }
+        }
+        snmpd_unregister_config_handler("traceRouteProbeHistoryTable");
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_traceRouteProbeHistoryTable, NULL, 1);
+    }
+    traceRouteProbeHistoryTable_cleaner(traceRouteProbeHistoryTableStorage);
+    traceRouteProbeHistoryTableStorage = NULL;
 }
 
 /*
