@@ -2177,12 +2177,14 @@ test_main(void)
     {
         char line_obj_empty[] = "\"o137\" \"\" 1";
         char line_obj_zero[] = "\"o137\" \"objz\" 0";
+        char line_obj_idx[] = "\"o137\" \"objidx\" 1";
         size_t before_cnt = CONTAINER_SIZE(objects_table_data->container);
 
         parse_mteOTable("mteObjectsTable", line_obj_empty);
         parse_mteOTable("mteObjectsTable", line_obj_zero);
+        parse_mteOTable("_mteOTable", line_obj_idx);
         OK(CONTAINER_SIZE(objects_table_data->container) == before_cnt,
-           "parse_mteOTable rejects empty object name and index 0");
+           "parse_mteOTable rejects empty name, index 0, and index-only lines");
     }
 #endif
 

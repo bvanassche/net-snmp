@@ -2255,7 +2255,8 @@ run_t126(void)
     {
         char            obuf1[] = "\"o126\" \"ob1\" 1 .1.3.6.1.2.1 3";
         char            obuf2[] = "\"o126\" \"ob1\" 1 .1.3.6.1.9.9 3";
-        char            otrunc[] = "\"o126\" \"obtrunc\" 2";
+        char            oidxonly[] = "\"o126\" \"obidx\" 2";
+        char            otrunc[] = "\"o126\" \"obtrunc\" 2 .1.3.6.1";
         char            ostrunc[] = "\"o126\" \"objtrunc\" 1 .1.3.6.1 1";
         netsnmp_variable_list ovar, nvar, ivar;
         netsnmp_tdata_row *crow;
@@ -2276,12 +2277,17 @@ run_t126(void)
         if (crow && crow->data)
             ((struct mteObject *)crow->data)->flags |= MTE_OBJECT_FLAG_FIXED;
         parse_mteOTable("_mteOTable", obuf2);
+        parse_mteOTable("_mteOTable", oidxonly);
         parse_mteOTable("_mteOTable", otrunc);
         parse_mteOTable("mteObjectsTable", ostrunc);
 
         idx = 2;
-        snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obtrunc", 7);
+        snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obidx", 5);
         snmp_set_var_typed_value(&ivar, ASN_UNSIGNED, &idx, sizeof(idx));
+        OK(netsnmp_tdata_row_get_byidx(objects_table_data, &ovar) == NULL,
+           "parse_mteOTable rejects index-only line");
+
+        snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obtrunc", 7);
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
         OK(crow && crow->data &&
            ((struct mteObject *)crow->data)->mteObjectID_len != MAX_OID_LEN,

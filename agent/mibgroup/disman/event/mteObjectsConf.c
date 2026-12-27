@@ -92,7 +92,7 @@ parse_mteOTable(const char *token, char *line)
     len   = sizeof(oname); vp = oname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,    &len);
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &index);
-    if (oname[0] == '\0' || index == 0) {
+    if (!line || oname[0] == '\0' || index == 0) {
         config_perror("invalid mteObjectsTable index");
         return;
     }
