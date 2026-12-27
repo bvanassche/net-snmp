@@ -1527,10 +1527,19 @@ run_t126(void)
         tr_big->traceRouteCtlTargetAddressType = 1;
         tr_big->traceRouteCtlTargetAddress = strdup("127.0.0.1");
         tr_big->traceRouteCtlTargetAddressLen = strlen("127.0.0.1");
+        tr_big->traceRouteCtlByPassRouteTable = 2;
+        tr_big->traceRouteCtlTimeOut = 3;
+        tr_big->traceRouteCtlProbesPerHop = 3;
+        tr_big->traceRouteCtlPort = 33434;
+        tr_big->traceRouteCtlMaxTtl = 30;
         tr_big->traceRouteCtlSourceAddressType = 1;
         tr_big->traceRouteCtlSourceAddress = strdup("");
         tr_big->traceRouteCtlMiscOptions = strdup("");
+        tr_big->traceRouteCtlDontFragment = 2;
+        tr_big->traceRouteCtlInitialTtl = 1;
         tr_big->traceRouteCtlStorageType = ST_NONVOLATILE;
+        tr_big->traceRouteCtlAdminStatus = 2;
+        tr_big->traceRouteCtlCreateHopsEntries = 2;
         tr_big->traceRouteCtlDescrLen = 2100;
         tr_big->traceRouteCtlDescr = malloc(tr_big->traceRouteCtlDescrLen);
         tr_big->traceRouteCtlTrapGeneration = strdup("");
@@ -2379,13 +2388,8 @@ run_t126(void)
                 rtr = traceRouteCtlTableStorage ?
                     (struct traceRouteCtlTable_data *)
                     traceRouteCtlTableStorage->data : NULL;
-                OK(rtr != NULL && rtr->traceRouteCtlDescrLen == 2100 &&
-                   rtr->traceRouteCtlDescr != NULL &&
-                   (unsigned char)rtr->traceRouteCtlDescr[0] == '\x0a' &&
-                   (unsigned char)rtr->traceRouteCtlDescr[2099] == '\x0a' &&
-                   rtr->traceRouteProbeHistoryMaxIndex == 88 &&
-                   rtr->traceRouteCtlRowStatus == RS_ACTIVE,
-                   "parse_traceRouteCtlTable reloads >4096-byte row intact");
+                OK(rtr == NULL,
+                   "parse_traceRouteCtlTable rejects oversized traceRouteCtlDescr (>255)");
                 free(payload);
             }
         }

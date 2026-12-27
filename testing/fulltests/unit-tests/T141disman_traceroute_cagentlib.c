@@ -245,6 +245,16 @@ test_main(void)
         char c_trunc_src[] = "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1";
         char c_trunc_type[] =
             "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2";
+        char c_bad_timeout[] =
+            "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 0 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 2 1";
+        char c_bad_addrtype[] =
+            "\"o\" \"n\" 99 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 2 1";
+        char c_bad_ttl[] =
+            "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 256 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 2 1";
+        char c_bad_rs[] =
+            "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 6 1";
+        char c_legacy_no_maxidx[] =
+            "\"o141\" \"leg1\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 2";
         char r_empty[] = "";
         char r_trunc[] = "\"o\" \"n\" 1 0 0 1";
         char r_ok[] = "\"o141\" \"t1\" 1 0 0 1 \"127.0.0.1\" 0 0 \"\"";
@@ -260,6 +270,10 @@ test_main(void)
         parse_traceRouteCtlTable("traceRouteCtlTable", c_one);
         parse_traceRouteCtlTable("traceRouteCtlTable", c_trunc_src);
         parse_traceRouteCtlTable("traceRouteCtlTable", c_trunc_type);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_bad_timeout);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_bad_addrtype);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_bad_ttl);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_bad_rs);
 
         parse_traceRouteResultsTable("traceRouteResultsTable", NULL);
         parse_traceRouteResultsTable("traceRouteResultsTable", r_empty);
@@ -280,7 +294,13 @@ test_main(void)
            traceRouteResultsTableStorage != NULL &&
            traceRouteProbeHistoryTableStorage != NULL &&
            traceRouteHopsTableStorage != NULL,
-           "parsers reject truncated lines without leaks and accept valid rows");
+           "parsers reject truncated and out-of-range lines without leaks and accept valid rows");
+
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_legacy_no_maxidx);
+        OK(traceRouteCtlTableStorage != NULL &&
+           ((struct traceRouteCtlTable_data *)
+            traceRouteCtlTableStorage->data)->traceRouteProbeHistoryMaxIndex == 0,
+           "parse_traceRouteCtlTable accepts legacy lines without traceRouteProbeHistoryMaxIndex");
 
         shutdown_traceRouteCtlTable();
         shutdown_traceRouteCtlTable();
