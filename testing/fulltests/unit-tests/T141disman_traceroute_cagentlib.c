@@ -2783,14 +2783,31 @@ test_main(void)
             ctl_t->traceRouteCtlTargetAddress = strdup("invalid..host..name");
             ctl_t->traceRouteCtlTargetAddressLen =
                 strlen(ctl_t->traceRouteCtlTargetAddress);
+            free(ctl_t->traceRouteCtlTrapGeneration);
+            ctl_t->traceRouteCtlTrapGeneration = malloc(1);
+            if (ctl_t->traceRouteCtlTrapGeneration) {
+                ctl_t->traceRouteCtlTrapGeneration[0] =
+                    TRACEROUTETRAPGENERATION_TESTFAILED;
+                ctl_t->traceRouteCtlTrapGenerationLen = 1;
+            }
             ctl_t->timer_id = 99;
             init_trResultsTable(ctl_t);
+            _t141_trap_seen = 0;
+            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                   SNMPD_CALLBACK_SEND_TRAP2,
+                                   _t141_trap_cb, NULL);
             run_traceRoute(0, ctl_t);
+            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                     SNMPD_CALLBACK_SEND_TRAP2,
+                                     _t141_trap_cb, NULL, 1);
             OK(ctl_t->traceRouteResults != NULL &&
                ctl_t->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsTestAttempts == 1 &&
+               ctl_t->traceRouteResults->traceRouteResultsTestSuccesses == 0 &&
+               _t141_trap_seen == 1 &&
                ctl_t->timer_id == 0 &&
                ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
-               "run_traceRoute handles invalid IPv4 target, clears timer_id, and sets completed(3)");
+               "run_traceRoute records failure outcome on invalid IPv4 target and sets completed(3)");
 
             ctl_t->traceRouteCtlInitialTtl = 10;
             ctl_t->traceRouteCtlMaxTtl = 5;
@@ -2798,6 +2815,7 @@ test_main(void)
             modify_trResultsOper(ctl_t, 1);
             run_traceRoute(0, ctl_t);
             OK(ctl_t->timer_id == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsTestAttempts == 2 &&
                ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
                "run_traceRoute handles InitialTtl > MaxTtl and sets completed(3)");
 
@@ -2810,8 +2828,21 @@ test_main(void)
                 modify_trResultsOper(ctl_t, 1);
                 run_traceRoute(102, ctl_t);
                 OK(ctl_t->timer_id == 0 &&
+                   ctl_t->traceRouteResults->traceRouteResultsTestAttempts == 3 &&
                    ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
                    "run_traceRoute marks OperStatus completed(3) on InitialTtl > MaxTtl even when Frequency != 0");
+
+                ctl_t->traceRouteCtlInitialTtl = 1;
+                ctl_t->traceRouteCtlMaxTtl = 5;
+                ctl_t->traceRouteCtlTargetAddressType = 3;
+                ctl_t->timer_id = 103;
+                modify_trResultsOper(ctl_t, 1);
+                run_traceRoute(103, ctl_t);
+                OK(ctl_t->timer_id == 0 &&
+                   ctl_t->traceRouteResults->traceRouteResultsTestAttempts == 4 &&
+                   ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
+                   "run_traceRoute stops re-arming Frequency timer on unsupported TargetAddressType");
+
                 ctl_t->traceRouteCtlFrequency = 0;
                 ctl_t->traceRouteCtlAdminStatus = saved_adm;
             }
@@ -2823,8 +2854,11 @@ test_main(void)
             modify_trResultsOper(ctl_t, 1);
             run_traceRoute(0, ctl_t);
             OK(ctl_t->timer_id == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsTestAttempts == 5 &&
                ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
-               "run_traceRoute_ipv6 handles invalid target and sets completed(3)");
+               "run_traceRoute handles invalid IPv6 target and sets completed(3)");
+            if (ctl_t->traceRouteCtlTrapGeneration)
+                ctl_t->traceRouteCtlTrapGenerationLen = 0;
         }
 
         /* _traceRoute_extract_old_hops extracts only target row's prior hops */

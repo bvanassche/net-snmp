@@ -3695,17 +3695,20 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     u_char          packet[512];
     int             pmtu = 0;
     struct outdata *outdata;
+    int             completed = 0;
 
-    if (!item || !item->traceRouteCtlTargetAddress ||
-        item->traceRouteCtlTargetAddressLen == 0)
+    if (!item)
         return;
+    if (!item->traceRouteCtlTargetAddress ||
+        item->traceRouteCtlTargetAddressLen == 0)
+        goto out;
 
     port = (u_short) (item->traceRouteCtlPort ? item->traceRouteCtlPort : 33434);
     waittime = (int) (item->traceRouteCtlTimeOut ?
                       item->traceRouteCtlTimeOut : 3);
     nprobes = (int) item->traceRouteCtlProbesPerHop;
     if (nprobes <= 0)
-        return;
+        goto out;
 
     tos = (int) item->traceRouteCtlDSField;
     settos = (tos != 0);
@@ -4122,9 +4125,11 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                 max_failures_hit || ttl == item->traceRouteCtlMaxTtl) {
                 if (current != NULL && count != 0 && (int) index < count)
                     flag = 1;
-                if (!exiting)
+                if (!exiting) {
+                    completed = 1;
                     _traceRoute_record_outcome(item, StorageResults, got_there,
                                                timep);
+                }
                 break;
             }
         }
@@ -4139,6 +4144,9 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     }
 
 out:
+    if (!completed && !exiting)
+        _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                   time(NULL));
     if (hi)
         freehostinfo(hi);
     free(err);
@@ -4186,10 +4194,13 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
     struct sockaddr_in6 from, *to = &whereto;
     int             i = 0, k, on = 1, probe = 0, seq = 0;
     unsigned long   ttl = 0;
+    int             completed = 0;
 
-    if (!item || !item->traceRouteCtlTargetAddress ||
-        item->traceRouteCtlTargetAddressLen == 0)
+    if (!item)
         return;
+    if (!item->traceRouteCtlTargetAddress ||
+        item->traceRouteCtlTargetAddressLen == 0)
+        goto out;
 
     port = (u_short) (item->traceRouteCtlPort ? item->traceRouteCtlPort :
                       (32768 + 666));
@@ -4197,7 +4208,7 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                       item->traceRouteCtlTimeOut : 5);
     nprobes = (int) item->traceRouteCtlProbesPerHop;
     if (nprobes <= 0)
-        return;
+        goto out;
     if (item->traceRouteCtlByPassRouteTable == 1)
         options |= SO_DONTROUTE;
 
@@ -4542,9 +4553,11 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 max_failures_hit || ttl == item->traceRouteCtlMaxTtl) {
                 if (current != NULL && count != 0 && (int) index < count)
                     flag = 1;
-                if (!exiting)
+                if (!exiting) {
+                    completed = 1;
                     _traceRoute_record_outcome(item, StorageResults, got_there,
                                                timep);
+                }
                 break;
             }
         }
@@ -4559,6 +4572,9 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
     }
 
 out:
+    if (!completed && !exiting)
+        _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                   time(NULL));
     free(source);
     for (k = 0; k < count; k++)
         free(old_HopsAddress[k]);
@@ -4575,6 +4591,7 @@ void
 run_traceRoute(unsigned int clientreg, void *clientarg)
 {
     struct traceRouteCtlTable_data *item = clientarg;
+    int             stop_rearm = 0;
 
     if (!item || exiting || item->in_progress)
         return;
@@ -4597,6 +4614,8 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
                     "first ttl (%lu) may not be greater than max ttl (%lu)\n",
                     item->traceRouteCtlInitialTtl,
                     item->traceRouteCtlMaxTtl));
+        _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                   time(NULL));
         modify_trResultsOper(item, 3);
         _traceroute_active--;
         item->in_progress = 0;
@@ -4636,6 +4655,8 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
             DEBUGMSGTL(("traceRouteCtlTable", "unknown host %s\n",
                         item->traceRouteCtlTargetAddress ?
                         item->traceRouteCtlTargetAddress : ""));
+            _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                       time(NULL));
         }
         break;
     }
@@ -4645,6 +4666,10 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
         break;
 #endif
     default:
+        _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                   time(NULL));
+        modify_trResultsOper(item, 3);
+        stop_rearm = 1;
         break;
     }
 
@@ -4652,7 +4677,8 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
         modify_trResultsOper(item, 3);
     _traceroute_active--;
     item->in_progress = 0;
-    if (clientreg != 0 && !exiting && item->traceRouteCtlFrequency != 0 &&
+    if (!stop_rearm && clientreg != 0 && !exiting &&
+        item->traceRouteCtlFrequency != 0 &&
         item->traceRouteCtlRowStatus == RS_ACTIVE &&
         item->traceRouteCtlAdminStatus == 1 && item->timer_id == 0) {
         item->timer_id =
