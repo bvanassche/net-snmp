@@ -454,26 +454,135 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
 
 
     /*
-     * Utility routine to parse (and skip over) an integer constant
+     * Utility routine to parse (and skip over) an unsigned 32-bit integer
      */
-int
-_expParse_integer( char *start, char **end ) {
-    int n = 0, d;
-    char *cp;
+static int
+_expParse_u32(const char *start, char **end, uint32_t *val_out, int *saturated)
+{
+    uint64_t acc = 0;
+    const char *cp = start;
+    int sat = 0;
 
-    /*
-     * Saturate at INT_MAX instead of using atoi(), since atoi()
-     * triggers undefined behavior if the value does not fit in an int.
-     */
-    for (cp=start; isdigit(*cp & 0xFF); cp++) {
-        d = *cp - '0';
-        if (n > (INT_MAX - d) / 10)
-            n = INT_MAX;
-        else
-            n = n * 10 + d;
+    for (; isdigit((unsigned char)*cp); cp++) {
+        int d = *cp - '0';
+        if (!sat) {
+            if (acc > ((uint64_t)UINT32_MAX - (uint64_t)d) / 10) {
+                acc = UINT32_MAX;
+                sat = 1;
+            } else {
+                acc = acc * 10 + (uint64_t)d;
+            }
+        }
     }
-    *end = cp;
-    return n;
+    *end = (char *)(uintptr_t)cp;
+    if (val_out)
+        *val_out = (uint32_t)acc;
+    if (saturated)
+        *saturated = sat;
+    return cp != start;
+}
+
+/* Parses an unsigned decimal number. Returns 0 if it does not fit in 64 bits. */
+static int
+_expParse_u64(const char *cp, uint64_t *val)
+{
+    uint64_t acc = 0;
+
+    for (; isdigit((unsigned char)*cp); cp++) {
+        unsigned d = *cp - '0';
+
+        if (acc > (UINT64_MAX - d) / 10)
+            return 0;
+        acc = acc * 10 + d;
+    }
+    *val = acc;
+    return 1;
+}
+
+/* Appends an integer constant, using the smallest type that can hold it */
+static netsnmp_variable_list *
+_expValue_addConstant(netsnmp_variable_list **list, int neg, uint64_t val)
+{
+    if (neg || val <= (uint64_t)INT32_MAX) {
+        long s = neg ? (long)-(int64_t)val : (long)val;
+
+        return snmp_varlist_add_variable(list, NULL, 0, ASN_INTEGER,
+                                         (u_char *)&s, sizeof(s));
+    } else if (val <= (uint64_t)UINT32_MAX) {
+        u_long u = (u_long)val;
+
+        return snmp_varlist_add_variable(list, NULL, 0, ASN_UNSIGNED,
+                                         (u_char *)&u, sizeof(u));
+    } else {
+        struct counter64 c64;
+
+        c64.high = (u_long)(val >> 32);
+        c64.low  = (u_long)(val & 0xffffffffUL);
+        return snmp_varlist_add_variable(list, NULL, 0, ASN_COUNTER64,
+                                         (u_char *)&c64, sizeof(c64));
+    }
+}
+
+static int
+_expParse_escape(const char *start, const char **end, u_char *ch_out)
+{
+    unsigned int val;
+    const char *p = start;
+
+    if (!p || !*p)
+        return 0;
+
+    switch (*p) {
+    case 'a':  val = '\a'; p++; break;
+    case 'b':  val = '\b'; p++; break;
+    case 'f':  val = '\f'; p++; break;
+    case 'n':  val = '\n'; p++; break;
+    case 'r':  val = '\r'; p++; break;
+    case 't':  val = '\t'; p++; break;
+    case 'v':  val = '\v'; p++; break;
+    case '\\': val = '\\'; p++; break;
+    case '"':  val = '"';  p++; break;
+    case '\'': val = '\''; p++; break;
+    case '?':  val = '?';  p++; break;
+    case 'x':
+    case 'X':
+        p++;
+        if (!isxdigit((unsigned char)*p))
+            return 0;
+        val = 0;
+        while (isxdigit((unsigned char)*p)) {
+            unsigned int d;
+            if (*p >= '0' && *p <= '9')
+                d = (unsigned int)(*p - '0');
+            else if (*p >= 'a' && *p <= 'f')
+                d = (unsigned int)(*p - 'a' + 10);
+            else
+                d = (unsigned int)(*p - 'A' + 10);
+            val = (val << 4) | d;
+            p++;
+        }
+        val &= 0xffU;
+        break;
+    default:
+        if (*p >= '0' && *p <= '7') {
+            int n = 0;
+
+            val = 0;
+            while (n < 3 && *p >= '0' && *p <= '7') {
+                val = (val << 3) | (unsigned int)(*p - '0');
+                p++;
+                n++;
+            }
+            val &= 0xffU;
+        } else {
+            val = (unsigned char)*p++;
+        }
+        break;
+    }
+
+    *end = p;
+    *ch_out = (u_char)val;
+    return 1;
 }
 
 static int
@@ -637,6 +746,16 @@ _expValue_evalFunction(netsnmp_variable_list *func) {
 
 netsnmp_variable_list *_expValue_evalExpr2(netsnmp_variable_list *exprAlDente);
 
+static u_char
+_expValue_hexVal(char c)
+{
+    if (c >= '0' && c <= '9')
+        return (u_char)(c - '0');
+    if (c >= 'a' && c <= 'f')
+        return (u_char)(c - 'a' + 10);
+    return (u_char)(c - 'A' + 10);
+}
+
 static netsnmp_variable_list *
 _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                         char *exprRaw, char **exprEnd,
@@ -674,17 +793,34 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
              */
             {
                 char *param_pos = cp1;
+                uint32_t param_idx = 0;
+                int sat = 0;
 
-                n   = _expParse_integer( cp1+1, &cp1 );
-                var = _expValue_evalParam( expIdx, (u_long)n,
-                                           suffix, suffix_len );
+                if (!isdigit((unsigned char)cp1[1])) {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, param_pos));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                _expParse_u32(cp1 + 1, &cp1, &param_idx, &sat);
+                if (sat || param_idx == 0) {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_INDEX,
+                                             EXP_ERR_POS(exprRaw, param_pos));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                var = _expValue_evalParam(expIdx, (u_long)param_idx,
+                                          suffix, suffix_len);
                 if ( !var ) {
                     _expValue_freeVarbind(exprAlDente);
                     *exprEnd = cp1;
                     return NULL;
                 } else if ( var->type == ASN_NULL ) {
                     DEBUGMSGTL(("disman:expr:eval",
-                                "Invalid parameter '%d'\n", n));
+                                "Invalid parameter '%lu'\n",
+                                (unsigned long)param_idx));
                     /* Note position of failure in expression */
                     var->data = EXP_ERR_POS(exprRaw, param_pos);
                     _expValue_freeVarbind(exprAlDente);
@@ -759,23 +895,34 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
         case '.':   /* OID */
             i = 0;
             memset( oid_buf, 0, sizeof(oid_buf));
-            while ( cp1 && *cp1 == '.' ) {
-                n = _expParse_integer( cp1+1, &cp2 );
-OID:
-                if ( i >= MAX_OID_LEN ) {
-                    /*
-                     * The expression contains an OID with more
-                     * sub-identifiers than a varbind can hold.
-                     */
+            if (!isdigit((unsigned char)cp1[1])) {
+                _expValue_freeVarbind(exprAlDente);
+                var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                         EXP_ERR_POS(exprRaw, cp1));
+                *exprEnd = cp1;
+                return var;
+            }
+            while (cp1 && *cp1 == '.') {
+                uint32_t sub = 0;
+                int sub_sat = 0;
+
+                if (!isdigit((unsigned char)cp1[1]) ||
+                    !_expParse_u32(cp1 + 1, &cp2, &sub, &sub_sat) ||
+                    sub_sat ||
+#ifdef EIGHTBIT_SUBIDS
+                    sub > MAX_SUBID ||
+#endif
+                    i >= MAX_OID_LEN) {
                     _expValue_freeVarbind(exprAlDente);
-                    var = _expValue_errorVar( NULL, EXPERRCODE_SYNTAX,
-                                              EXP_ERR_POS(exprRaw, cp1) );
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
                     *exprEnd = cp1;
                     return var;
                 }
-                oid_buf[i++] = n;
+                oid_buf[i++] = (oid)sub;
                 cp1 = cp2;
             }
+OID_DONE:
             var = snmp_varlist_add_variable( &exprAlDente, NULL, 0,
                                              ASN_OBJECT_ID,
                                              (u_char*)oid_buf, i*sizeof(oid));
@@ -798,17 +945,144 @@ DIGIT:
         case '7':
         case '8':
         case '9':
-            n = _expParse_integer( cp1, &cp2 );
-            if ( !neg && cp2 && *cp2 == '.' ) {
-                i = 0;
-                memset( oid_buf, 0, sizeof(oid_buf));
-                goto OID;
+            if (cp1[0] == '0' && (cp1[1] == 'x' || cp1[1] == 'X')) {
+                const char *hex_start = cp1 + 2;
+                const char *hp = hex_start;
+                size_t hex_len;
+
+                if (!isxdigit((unsigned char)*hp)) {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                while (isxdigit((unsigned char)*hp))
+                    hp++;
+                hex_len = (size_t)(hp - hex_start);
+                if (hex_len > 16) {
+                    size_t byte_len = (hex_len + 1) / 2;
+                    u_char *obuf = (u_char *)calloc(byte_len, 1);
+                    size_t hi = 0, bi = 0;
+
+                    if (!obuf) {
+                        _expValue_freeVarbind(exprAlDente);
+                        *exprEnd = cp1;
+                        return NULL;
+                    }
+                    if (hex_len & 1)
+                        obuf[bi++] = _expValue_hexVal(hex_start[hi++]);
+                    while (hi + 1 < hex_len) {
+                        obuf[bi++] = (u_char)(
+                            (_expValue_hexVal(hex_start[hi]) << 4) |
+                            _expValue_hexVal(hex_start[hi + 1]));
+                        hi += 2;
+                    }
+                    var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                                    ASN_OCTET_STR,
+                                                    obuf, byte_len);
+                    free(obuf);
+                } else {
+                    uint64_t hval = 0;
+                    const char *p;
+
+                    for (p = hex_start; p < hp; p++)
+                        hval = (hval << 4) | _expValue_hexVal(*p);
+                    var = _expValue_addConstant(&exprAlDente, neg, hval);
+                }
+                if (!var) {
+                    _expValue_freeVarbind(exprAlDente);
+                    *exprEnd = cp1;
+                    return NULL;
+                }
+                vtail = var;
+                var   = NULL;
+                neg   = 0;
+                cp1   = (char *)(uintptr_t)hp;
+                break;
             }
-            if ( neg )
-                n = -(unsigned int)n;
-            var = snmp_varlist_add_variable( &exprAlDente, NULL, 0,
-                                             ASN_INTEGER,
-                                             (u_char*)&n, sizeof(n));
+            {
+                uint32_t uval = 0;
+                uint64_t u64 = 0;
+                int sat = 0;
+
+                _expParse_u32(cp1, &cp2, &uval, &sat);
+                if (!neg && cp2 && *cp2 == '.') {
+                    if (sat
+#ifdef EIGHTBIT_SUBIDS
+                        || uval > MAX_SUBID
+#endif
+                        ) {
+                        _expValue_freeVarbind(exprAlDente);
+                        var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                                 EXP_ERR_POS(exprRaw, cp1));
+                        *exprEnd = cp1;
+                        return var;
+                    }
+                    i = 0;
+                    memset(oid_buf, 0, sizeof(oid_buf));
+                    oid_buf[i++] = (oid)uval;
+                    cp1 = cp2 + 1;
+                    if (*cp1 == '.') {
+                        _expValue_freeVarbind(exprAlDente);
+                        var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                                 EXP_ERR_POS(exprRaw, cp2));
+                        *exprEnd = cp2;
+                        return var;
+                    }
+                    if (isdigit((unsigned char)*cp1)) {
+                        while (1) {
+                            uint32_t sub = 0;
+                            int sub_sat = 0;
+
+                            if (!_expParse_u32(cp1, &cp2, &sub, &sub_sat) ||
+                                sub_sat ||
+#ifdef EIGHTBIT_SUBIDS
+                                sub > MAX_SUBID ||
+#endif
+                                i >= MAX_OID_LEN) {
+                                _expValue_freeVarbind(exprAlDente);
+                                var = _expValue_errorVar(
+                                    NULL, EXPERRCODE_SYNTAX,
+                                    EXP_ERR_POS(exprRaw, cp1));
+                                *exprEnd = cp1;
+                                return var;
+                            }
+                            oid_buf[i++] = (oid)sub;
+                            cp1 = cp2;
+                            if (*cp1 != '.')
+                                break;
+                            cp1++;
+                            if (!isdigit((unsigned char)*cp1)) {
+                                _expValue_freeVarbind(exprAlDente);
+                                var = _expValue_errorVar(
+                                    NULL, EXPERRCODE_SYNTAX,
+                                    EXP_ERR_POS(exprRaw, cp1 - 1));
+                                *exprEnd = cp1 - 1;
+                                return var;
+                            }
+                        }
+                    } else if (uval != 0) {
+                        _expValue_freeVarbind(exprAlDente);
+                        var = _expValue_errorVar(
+                            NULL, EXPERRCODE_SYNTAX,
+                            EXP_ERR_POS(exprRaw, cp1 - 1));
+                        *exprEnd = cp1 - 1;
+                        return var;
+                    }
+                    goto OID_DONE;
+                }
+                if (!_expParse_u64(cp1, &u64) ||
+                    (neg && u64 > (uint64_t)INT32_MAX + 1)) {
+                    /* Too large for any of the supported data types */
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                var = _expValue_addConstant(&exprAlDente, neg, u64);
+            }
             if ( !var ) {
                 _expValue_freeVarbind(exprAlDente);
                 *exprEnd = cp1;
@@ -820,36 +1094,98 @@ DIGIT:
             cp1   = cp2;
             break;
 
+        case '\'':  /* Character Constant */
+            {
+                u_char ch = 0;
+                const char *ep = cp1 + 1;
+                long cval;
+
+                if (!*ep || *ep == '\'') {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                if (*ep == '\\') {
+                    if (!_expParse_escape(ep + 1, &ep, &ch)) {
+                        _expValue_freeVarbind(exprAlDente);
+                        var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                                 EXP_ERR_POS(exprRaw, cp1));
+                        *exprEnd = cp1;
+                        return var;
+                    }
+                } else {
+                    ch = (u_char)*ep++;
+                }
+                if (*ep != '\'') {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                cval = (long)ch;
+                var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                                ASN_INTEGER,
+                                                (u_char *)&cval, sizeof(cval));
+                if (!var) {
+                    _expValue_freeVarbind(exprAlDente);
+                    *exprEnd = cp1;
+                    return NULL;
+                }
+                vtail = var;
+                var   = NULL;
+                cp1   = (char *)(uintptr_t)(ep + 1);
+            }
+            break;
+
         case '"':   /* String Constant */
-            for ( cp2 = cp1+1; *cp2; cp2++ ) {
-                if ( *cp2 == '"' )
-                    break;
-                if ( *cp2 == '\\' && *(cp2+1) == '"' )
-                    cp2++;
+            {
+                u_char strbuf[EXP_STR3_LEN + 1];
+                size_t slen = 0;
+                const char *sp = cp1 + 1;
+
+                while (*sp && *sp != '"') {
+                    if (*sp == '\\') {
+                        u_char ch = 0;
+                        if (!_expParse_escape(sp + 1, &sp, &ch)) {
+                            _expValue_freeVarbind(exprAlDente);
+                            var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                                     EXP_ERR_POS(exprRaw, cp1));
+                            *exprEnd = cp1;
+                            return var;
+                        }
+                        if (slen < sizeof(strbuf))
+                            strbuf[slen++] = ch;
+                    } else {
+                        if (slen < sizeof(strbuf))
+                            strbuf[slen++] = (u_char)*sp;
+                        sp++;
+                    }
+                }
+                if (*sp != '"') {
+                    /*
+                     * Unterminated string
+                     */
+                    DEBUGMSGTL(("disman:expr:eval", "Unterminated string\n"));
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(var, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                                ASN_OCTET_STR, strbuf, slen);
+                if (!var) {
+                    _expValue_freeVarbind(exprAlDente);
+                    *exprEnd = cp1;
+                    return NULL;
+                }
+                vtail = var;
+                var   = NULL;
+                cp1   = (char *)(uintptr_t)(sp + 1);
             }
-            if ( *cp2 != '"' ) {
-                /*
-                 * Unterminated string
-                 */
-                DEBUGMSGTL(("disman:expr:eval", "Unterminated string\n"));
-                _expValue_freeVarbind(exprAlDente);
-                var = _expValue_errorVar( var, EXPERRCODE_SYNTAX,
-                                          EXP_ERR_POS(exprRaw, cp1) );
-                *exprEnd = cp1;
-                return var;
-            }
-            n = cp2 - (cp1 + 1);
-            var = snmp_varlist_add_variable( &exprAlDente, NULL, 0,
-                                             ASN_OCTET_STR,
-                                             (u_char*)cp1+1, n);
-            if ( !var ) {
-                _expValue_freeVarbind(exprAlDente);
-                *exprEnd = cp1;
-                return NULL;
-            }
-            vtail = var;
-            var   = NULL;
-            cp1   = cp2 + 1;
             break;
 
 

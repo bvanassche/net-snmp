@@ -1188,6 +1188,89 @@ test_main(void)
         if (cli) snmp_close(cli);
         if (srv) snmp_close(srv);
     }
+    {
+        netsnmp_variable_list *res;
+        {
+            struct expExpression *ep = expExpression_createEntry("o138", "edge", 0);
+            struct expObject *om = expObject_createEntry("o138", "edge", 1, 0);
+
+            if (ep && om) {
+                ep->expValueType = EXPVALTYPE_INTEGER;
+                ep->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+                strlcpy(ep->expExpression, "0. == .0", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue parses RFC 2982 OID 0. as equal to .0");
+                snmp_free_varbind(res);
+
+                ep->expValueType = EXPVALTYPE_OID;
+                strlcpy(ep->expExpression, "0.", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OBJECT_ID &&
+                   res->val_len == sizeof(oid) && res->val.objid[0] == 0,
+                   "expValue parses 0. as 1-subidentifier OID {0}");
+                snmp_free_varbind(res);
+
+#ifdef EIGHTBIT_SUBIDS
+                strlcpy(ep->expExpression, "1.300", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX,
+                   "expValue rejects > MAX_SUBID OID subidentifiers");
+                strlcpy(ep->expExpression, ".1.300", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX,
+                   "expValue rejects > MAX_SUBID leading-dot OID subidentifiers");
+                strlcpy(ep->expExpression, "300.1", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX,
+                   "expValue rejects > MAX_SUBID initial OID subidentifier");
+#else
+                strlcpy(ep->expExpression, "1.4294967295", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OBJECT_ID &&
+                   res->val_len == 2 * sizeof(oid) &&
+                   res->val.objid[1] == 4294967295U,
+                   "expValue parses 32-bit unsigned OID subidentifiers");
+                snmp_free_varbind(res);
+#endif
+
+                ep->expValueType = EXPVALTYPE_INTEGER;
+                {
+                    const char *bad_oids[] = { ".", "..2", "1..2", "1.2.", "$", NULL };
+                    int bi, all_bad = 1;
+
+                    for (bi = 0; bad_oids[bi]; bi++) {
+                        strlcpy(ep->expExpression, bad_oids[bi],
+                                sizeof(ep->expExpression));
+                        res = expValue_evaluateExpression(ep, NULL, 0);
+                        if (res != NULL || ep->expErrorCode != EXPERRCODE_SYNTAX)
+                            all_bad = 0;
+                        snmp_free_varbind(res);
+                    }
+                    OK(all_bad, "expValue rejects malformed OIDs and bare $ as EXPERRCODE_SYNTAX");
+                }
+
+                strlcpy(ep->expExpression,
+                        "(\"abc\\\\\" == \"abc\\\\\") && "
+                        "(0xff == 255) && ('a' == 97) && ('\\n' == 10)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue supports backslash escapes, hex 0xff, and char constants");
+                snmp_free_varbind(res);
+
+                strlcpy(ep->expExpression, "-2147483648 < -2147483647",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue parses INT32_MIN -2147483648 accurately");
+                snmp_free_varbind(res);
+
+
+            }
+        }
+    }
 
     /* store_expETable / store_expOTable skip unvalidated rows */
     {
@@ -1463,6 +1546,28 @@ test_main(void)
        expObject_getFirst("o", "n") == NULL &&
        expObject_getNext(NULL) == NULL,
        "expr helpers and store callbacks tolerate NULL containers and args");
+
+    /* Trailing dot after nonzero integer is a syntax error; 0. is valid. */
+    {
+        netsnmp_tdata_row *er_dot;
+        struct expExpression *ee_dot;
+        netsnmp_variable_list *res;
+
+        init_expr_table_data();
+        er_dot = expExpression_createRow("o138", "bad_dot", 0);
+        ee_dot = er_dot ? (struct expExpression *)er_dot->data : NULL;
+        if (ee_dot) {
+            strlcpy(ee_dot->expExpression, "1.", sizeof(ee_dot->expExpression));
+            ee_dot->expValueType = EXPVALTYPE_INTEGER;
+            ee_dot->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID | EXP_FLAG_FIXED;
+            res = expValue_evaluateExpression(ee_dot, NULL, 0);
+            OK(res == NULL && ee_dot->expErrorCode == EXPERRCODE_SYNTAX,
+               "expValue rejects trailing dot on nonzero subid (\"1.\")");
+            snmp_free_varbind(res);
+            expExpression_removeEntry(er_dot);
+        }
+        expExpression_cleanup_table();
+    }
 
     snmp_shutdown("T138expr");
     shutdown_agent();

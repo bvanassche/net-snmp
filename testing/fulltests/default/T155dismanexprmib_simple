@@ -117,12 +117,17 @@ CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
 capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
 CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 7"
 
-# Integer constants that do not fit in an int saturate at INT_MAX
+# Integer constants may be up to 64 bits wide
+capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" \
+    s "3000000000-2999999953"
+CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
+CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 47"
 capture_snmpset DISMAN-EXPRESSION-MIB::expExpression."${on}" \
     s "99999999999999999999-2147483600"
 CHECK "^DISMAN-EXPRESSION-MIB::expExpression.${on} = STRING: "
 capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val."${on}".0.0.0
-CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 47"
+CHECK "No Such Instance currently exists at this OID"
 
 # Malformed expressions (GitHub issue #1156 and related edge cases)
 dots32="................................"
