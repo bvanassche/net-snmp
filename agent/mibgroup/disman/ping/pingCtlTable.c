@@ -4852,6 +4852,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             long long       wait_ms = next;
             struct timeval  poll_end, poll_now;
             int             poll_rc = 0;
+            int             ready_err = 0;
 
             if (rem_oldest_ms >= 0 && (wait_ms <= 0 || rem_oldest_ms < wait_ms))
                 wait_ms = rem_oldest_ms;
@@ -4883,7 +4884,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                     poll_rc = _ping_wait_fd(icmp_sock, 1,
                                             rem_poll_ms > INT_MAX ?
                                             INT_MAX : (int) rem_poll_ms,
-                                            NULL);
+                                            &ready_err);
                     if (poll_rc < 0 && errno == EINTR && !exiting)
                         continue;
                     break;
@@ -4894,7 +4895,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             if (poll_rc == 0)
                 continue;
             polling = PING_MSG_DONTWAIT;
-        }
 
         for (;;) {
             struct timeval *recv_timep = NULL;
@@ -4921,20 +4921,32 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 if (errno == EINTR)
                     break;
 #if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
-                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                else if (errno == EAGAIN || errno == EWOULDBLOCK) {
 #else
-                if (errno == EAGAIN) {
+                else if (errno == EAGAIN) {
 #endif
-                    if (!was_blocking)
-                        break;
+                    if (ready_err) {
+                        ready_err = 0;
+                        if (receive_error_msg(icmp_sock, whereto, options,
+                                              ident, &nerrors)) {
+                            if (in_flight(&acked, &nreceived, &ntransmitted,
+                                          &nerrors) == 0)
+                                break;
+                            continue;
+                        }
+                        if (errno != 0)
+                            break;
+                        not_ours = 1;
+                    } else {
+                        if (!was_blocking)
+                            break;
 
-                    if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                        if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                            break;
                         break;
-                    break;
-                }
-                /* timeout finish                                 */
-                if (!receive_error_msg
-                    (icmp_sock, whereto, options, ident, &nerrors)) {
+                    }
+                } else if (!receive_error_msg
+                           (icmp_sock, whereto, options, ident, &nerrors)) {
                     if (errno) {
                         snmp_log_perror("ping: recvmsg");
                         break;
@@ -4981,6 +4993,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
              * * if nothing is queued, it will receive EAGAIN
              * * and return to pinger. 
              */
+        }
         }
     }
 

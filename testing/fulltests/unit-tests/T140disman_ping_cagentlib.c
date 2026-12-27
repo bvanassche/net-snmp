@@ -2316,6 +2316,40 @@ test_main(void)
                            res6->pingResultsProbeResponses == 0 &&
                            pingProbeHistoryTable_count(ctl6) == before_hist + 1,
                            "IPv6 main_loop normal mode records timeout once pingCtlTimeOut elapses");
+
+#if defined(IPV6_RECVERR) && defined(MSG_ERRQUEUE) && defined(SOL_IPV6) && defined(MSG_DONTWAIT) && defined(SO_EE_ORIGIN_ICMP6)
+                        {
+                            int on = 1;
+                            char eq_buf[64];
+
+                            t140_closesocket(sink_sock);
+                            sink_sock = -1;
+                            if (setsockopt(fd_sock, SOL_IPV6, IPV6_RECVERR,
+                                           &on, sizeof(on)) == 0) {
+                                ctl6->pingCtlProbeCount = 1;
+                                ctl6->pingCtlTimeOut = 1;
+                                ctl6->probe_failed = 0;
+                                ctl6->test_failed = 0;
+                                ctl6->fail_series = 0;
+                                netsnmp_get_monotonic_clock(&tv_start);
+                                main_loop(ctl6, fd_sock, 1, ml_pkt,
+                                          sizeof(ml_pkt), 0, NULL, &sink_addr,
+                                          F_QUIET, 0, (char *)"loopback",
+                                          1000, 16, 0, 1, outpack, &ident,
+                                          &tv_start, &sw, &dl);
+                                OK(recv(fd_sock, eq_buf, sizeof(eq_buf),
+                                        MSG_ERRQUEUE | MSG_DONTWAIT) < 0 &&
+                                   (errno == EAGAIN
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+                                    || errno == EWOULDBLOCK
+#endif
+                                   ),
+                                   "IPv6 main_loop drains POLLERR/MSG_ERRQUEUE instead of spinning");
+                            } else {
+                                OK(1, "skip IPV6_RECVERR test when setsockopt unsupported");
+                            }
+                        }
+#endif
                     } else {
                         OK(1, "skip main_loop IPv6 test when loopback bind fails");
                     }
