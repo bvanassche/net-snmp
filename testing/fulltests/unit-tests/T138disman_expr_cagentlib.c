@@ -57,6 +57,8 @@ static int _t138_fail_discont = 0;
 static int _t138_cwild_val = 1;
 static int _t138_v1_eom = 0;
 
+static int _t138_walk_calls = 0;
+
 static int
 _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
              void *magic)
@@ -90,6 +92,7 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     resp->errindex = 0;
 
     if (pdu->command == SNMP_MSG_GETNEXT) {
+        _t138_walk_calls++;
         for (vp = resp->variables; vp; vp = vp->next_variable) {
             if (vp->name_length >= OID_LENGTH(pfx_oid) &&
                 snmp_oid_compare(vp->name, vp->name_length,
@@ -3336,6 +3339,36 @@ test_main(void)
                "sum($1) applies CWILD condition per walked suffix without expPrefix");
             snmp_free_varbind(res);
             os1->flags &= ~EXP_OBJ_FLAG_CWILD;
+
+            /* Empty wildcard expObjectID without expPrefix must not walk "." */
+            {
+                netsnmp_tdata_row *ewr = expExpression_createRow("o138", "sum0", 0);
+                netsnmp_tdata_row *owr = expObject_createRow("o138", "sum0", 1, 0);
+                struct expExpression *ew =
+                    ewr ? (struct expExpression *)ewr->data : NULL;
+                struct expObject *ow =
+                    owr ? (struct expObject *)owr->data : NULL;
+
+                if (ew && ow) {
+                    strlcpy(ew->expExpression, "sum($1)",
+                            sizeof(ew->expExpression));
+                    ew->expValueType = EXPVALTYPE_UNSIGNED;
+                    ew->session = cli_s;
+                    ew->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                    ow->expObjectID_len = 0;
+                    ow->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                EXP_OBJ_FLAG_OWILD;
+                    expExpression_updatePrefix("o138", "sum0");
+                    _t138_walk_calls = 0;
+                    expExpression_getData(0, ew);
+                    OK(_t138_walk_calls == 0 && ow->vars == NULL,
+                       "expObject_getData skips wildcard walk on empty expObjectID");
+                }
+                if (owr)
+                    expObject_removeEntry(owr);
+                if (ewr)
+                    expExpression_removeEntry(ewr);
+            }
 
             /* Mixed sum($1)+$2 chooses $2 as expExpressionPrefix, not $1 */
             strlcpy(es->expExpression, "sum($1)+$2", sizeof(es->expExpression));

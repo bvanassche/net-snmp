@@ -393,7 +393,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
          *   once the results are no longer needed.
          */
         new_vars = expr->pvars ? snmp_clone_varbind(expr->pvars) : NULL;
-    } else {
+    } else if (obj->expObjectID_len > 0) {
         if ((obj->flags & EXP_OBJ_FLAG_OWILD) && !expr->expPrefix_len) {
             /*
              * Scalar expressions such as sum($1) have no expExpressionPrefix,
