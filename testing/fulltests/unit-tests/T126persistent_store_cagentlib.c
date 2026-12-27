@@ -1054,7 +1054,7 @@ run_t126(void)
         strlcpy(s->schedDescr, "sch\nd", sizeof(s->schedDescr));
         s->schedInterval = 0x80000001UL;
         s->schedHour[0] = 0x5a;
-        s->schedMinute[7] = 0xa5;
+        s->schedMinute[7] = 0xa0;
         memcpy(s->schedVariable, sc_oid, sizeof(sc_oid));
         s->schedVariable_len = OID_LENGTH(sc_oid);
         s->schedValue = -99;
@@ -1758,7 +1758,7 @@ run_t126(void)
         }
 #endif
 #if defined(USING_DISMAN_SCHEDULE_SCHEDCORE_MODULE) && defined(USING_DISMAN_SCHEDULE_SCHEDCONF_MODULE)
-        OK(strstr(content, "_schedTable  \"o126\" \"schok\" 0x7363680a64 2147483649 0x00000000000000000000005a000000000000000000a5 0x .1.3.6.1 -99 1 3") != NULL,
+        OK(strstr(content, "_schedTable  \"o126\" \"schok\" 0x7363680a64 2147483649 0x00000000000000000000005a000000000000000000a0 0x .1.3.6.1 -99 1 3") != NULL,
            "store_schedTable persists valid _schedTable row");
         {
             char           *scpy = t126_find_line_payload(content,
@@ -1794,7 +1794,7 @@ run_t126(void)
             OK(rs != NULL &&
                rs->schedInterval == 0x80000001UL &&
                rs->schedHour[0] == 0x5a &&
-               rs->schedMinute[7] == 0xa5 &&
+               rs->schedMinute[7] == 0xa0 &&
                rs->schedValue == -99 &&
                rs->schedType == SCHED_TYPE_PERIODIC &&
                (rs->flags & SCHEDULE_FLAG_NO_OWNER) == SCHEDULE_FLAG_NO_OWNER &&
@@ -2503,7 +2503,7 @@ run_t126(void)
     {
         char            sbuf[] =
             "\"o126\" \"schbits\" \"desc\" 5 "
-            "0x0102030405060708090a0b0c0d0e0f10111213141516 "
+            "0x0202000405060708090a080c0d0e0f10111213141510 "
             "\"ctx\" .1.3.6.1 7 1 3";
         char            tbuf[] = "\"o126\" \"schtrunc\" \"desc\" 5";
         netsnmp_variable_list ovar, nvar;
@@ -2523,12 +2523,12 @@ run_t126(void)
             struct schedTable_entry *se =
                 (struct schedTable_entry *)crow->data;
 
-            OK(se->schedWeekDay[0] == 0x01 &&
-               se->schedMonth[1] == 0x03 &&
+            OK(se->schedWeekDay[0] == 0x02 &&
+               se->schedMonth[1] == 0x00 &&
                se->schedDay[0] == 0x04 &&
                se->schedHour[0] == 0x0c &&
                se->schedMinute[0] == 0x0f &&
-               se->schedMinute[7] == 0x16 &&
+               se->schedMinute[7] == 0x10 &&
                se->schedVariable_len == 4,
                "parse_schedTable reloads 22-byte time_bits and schedVariable");
         } else {

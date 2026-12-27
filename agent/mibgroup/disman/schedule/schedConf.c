@@ -412,6 +412,82 @@ parse_sched_timed( const char *token, char *line )
  *
  * ======================================== */
  
+static int
+_sched_read_str(char **linep, char *buf, size_t buf_size, size_t *out_len,
+                int allow_nul)
+{
+    const char *tok = (linep && *linep) ? skip_white_const(*linep) : NULL;
+    char       *next;
+    u_char     *tmp = NULL;
+    size_t      len = 0;
+
+    if (!tok || !*tok)
+        return 0;
+    next = read_config_read_data(ASN_OCTET_STR,
+                                 NETSNMP_REMOVE_CONST(char *, tok),
+                                 &tmp, &len);
+    if (!tmp)
+        return -1;
+    if (buf_size == 0 || len >= buf_size ||
+        (!allow_nul && len > 0 && memchr(tmp, '\0', len) != NULL)) {
+        free(tmp);
+        return -1;
+    }
+    memcpy(buf, tmp, len);
+    buf[len] = '\0';
+    free(tmp);
+    *linep = next;
+    if (out_len)
+        *out_len = len;
+    return 1;
+}
+
+static int
+_sched_read_long(char **linep, long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    long            parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok)
+        return 0;
+    errno = 0;
+    parsed = strtol(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed < INT_MIN || parsed > INT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+static int
+_sched_read_ulong(char **linep, u_long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    unsigned long   parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok || *tok == '-')
+        return 0;
+    errno = 0;
+    parsed = strtoul(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed > UINT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
 void
 parse_schedTable( const char *token, char *line )
 {
@@ -420,9 +496,10 @@ parse_schedTable( const char *token, char *line )
     char   time_bits[23] = {0};  /* schedWeekDay..schedMinute + NUL */
     void  *vp;
     size_t len = 0;
-    unsigned int tmp = 0;
+    u_long utmp = 0;
     netsnmp_tdata_row       *row;
     struct schedTable_entry *entry;
+    int    rc;
 
     DEBUGMSGTL(("disman:schedule:conf", "Parsing schedTable config...  "));
 
@@ -432,15 +509,17 @@ parse_schedTable( const char *token, char *line )
      */
     memset( owner, 0, sizeof(owner));
     memset( name,  0, sizeof(name));
-    len  = sizeof(owner); vp = owner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    rc = _sched_read_str(&line, owner, sizeof(owner), &len, 0);
+    if (rc < 0) {
+        config_perror("invalid specification for schedOwner");
+        return;
+    }
     if (!line) {
         config_perror("missing schedule name");
         return;
     }
-    len  = sizeof(name); vp = name;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (name[0] == '\0') {
+    rc = _sched_read_str(&line, name, sizeof(name), &len, 0);
+    if (rc < 0 || name[0] == '\0') {
         config_perror("missing schedule name");
         return;
     }
@@ -469,15 +548,33 @@ parse_schedTable( const char *token, char *line )
     /*
      * Read in the column values.
      */
-    len  = sizeof(entry->schedDescr); vp = entry->schedDescr;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    line = read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                       &entry->schedInterval);
+    if (_sched_read_str(&line, entry->schedDescr, sizeof(entry->schedDescr),
+                        &len, 0) < 0) {
+        config_perror("invalid specification for schedDescr");
+        schedTable_removeEntry(row);
+        return;
+    }
+    line = skip_white(line);
+    if (line && !_sched_read_ulong(&line, &entry->schedInterval)) {
+        config_perror("invalid specification for schedInterval");
+        schedTable_removeEntry(row);
+        return;
+    }
         /* Unpick the various timed bits */
-    len  = sizeof(time_bits); vp = time_bits;
     if (line) {
-        line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+        rc = _sched_read_str(&line, time_bits, sizeof(time_bits), &len, 1);
+        if (rc < 0 || (len > 0 && len != 22)) {
+            config_perror("invalid specification for schedule time bits");
+            schedTable_removeEntry(row);
+            return;
+        }
         if (len == 22) {
+            if ((time_bits[0] & 0x01) || (time_bits[2] & 0x0f) ||
+                (time_bits[10] & 0x03) || (time_bits[21] & 0x0f)) {
+                config_perror("invalid unused bits in schedule time bits");
+                schedTable_removeEntry(row);
+                return;
+            }
             entry->schedWeekDay[0] = time_bits[0];
             entry->schedMonth[0] = time_bits[1];
             entry->schedMonth[1] = time_bits[2];
@@ -489,26 +586,52 @@ parse_schedTable( const char *token, char *line )
         }
     }
 
-    len  = sizeof(entry->schedContextName); vp = entry->schedContextName;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (line && _sched_read_str(&line, entry->schedContextName,
+                                sizeof(entry->schedContextName),
+                                &len, 0) < 0) {
+        config_perror("invalid specification for schedContextName");
+        schedTable_removeEntry(row);
+        return;
+    }
     if (line) {
         len  = MAX_OID_LEN;    vp = entry->schedVariable;
         line = read_config_read_data(ASN_OBJECT_ID, line, &vp,  &len);
+        if (len == 0 || len > MAX_OID_LEN) {
+            config_perror("invalid specification for schedVariable");
+            schedTable_removeEntry(row);
+            return;
+        }
         entry->schedVariable_len = len;
     }
-    line = read_config_read_data_long(line, &entry->schedValue);
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->schedType = tmp;
+    line = skip_white(line);
+    if (line && !_sched_read_long(&line, &entry->schedValue)) {
+        config_perror("invalid specification for schedValue");
+        schedTable_removeEntry(row);
+        return;
     }
+    line = skip_white(line);
     if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp & (SCHEDULE_FLAG_ENABLED |
-                                SCHEDULE_FLAG_ACTIVE  |
-                                ((entry->schedType == SCHED_TYPE_ONESHOT) ?
-                                 SCHEDULE_FLAG_DONE : 0)));
+        utmp = 0;
+        if (!_sched_read_ulong(&line, &utmp) ||
+            utmp < SCHED_TYPE_PERIODIC || utmp > SCHED_TYPE_ONESHOT) {
+            config_perror("invalid specification for schedType");
+            schedTable_removeEntry(row);
+            return;
+        }
+        entry->schedType = (long) utmp;
+    }
+    line = skip_white(line);
+    if (line) {
+        utmp = 0;
+        if (!_sched_read_ulong(&line, &utmp)) {
+            config_perror("invalid specification for schedFlags");
+            schedTable_removeEntry(row);
+            return;
+        }
+        entry->flags |= (utmp & (SCHEDULE_FLAG_ENABLED |
+                                 SCHEDULE_FLAG_ACTIVE  |
+                                 ((entry->schedType == SCHED_TYPE_ONESHOT) ?
+                                  SCHEDULE_FLAG_DONE : 0)));
     }
     entry->schedStorageType = ST_NONVOLATILE;
     netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,

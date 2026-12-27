@@ -576,6 +576,87 @@ init_schedTable();
         OK(netsnmp_tdata_row_first(schedule_table) == NULL,
            "parse_schedTable rejects empty line and empty name without creating bogus row");
 
+        /* Reject 0x hex overflows and invalid schedType/time_bits without stub rows */
+        {
+            char hex_own_ov[128];
+            char hex_descr_ov[600];
+            char bad_type[] = "\"o1\" \"badtype\" \"d\" 10 0x \"\" .1.3.6.1 0 99 3";
+            char bad_bits[] = "\"o1\" \"badbits\" \"d\" 10 0x0102 \"\" .1.3.6.1 0 1 3";
+
+            memset(hex_own_ov, '4', 2 + 2 * (SCHED_STR1_LEN + 1));
+            hex_own_ov[0] = '0';
+            hex_own_ov[1] = 'x';
+            snprintf(hex_own_ov + 2 + 2 * (SCHED_STR1_LEN + 1),
+                     sizeof(hex_own_ov) - (2 + 2 * (SCHED_STR1_LEN + 1)),
+                     " \"n\" \"d\" 10 0x \"\" .1.3.6.1 0 1 3");
+
+            memcpy(hex_descr_ov, "\"o1\" \"baddesc\" ", 15);
+            memset(hex_descr_ov + 15, '4', 2 + 2 * (SCHED_STR2_LEN + 1));
+            hex_descr_ov[15] = '0';
+            hex_descr_ov[16] = 'x';
+            snprintf(hex_descr_ov + 15 + 2 + 2 * (SCHED_STR2_LEN + 1),
+                     sizeof(hex_descr_ov) - (15 + 2 + 2 * (SCHED_STR2_LEN + 1)),
+                     " 10 0x \"\" .1.3.6.1 0 1 3");
+
+            parse_schedTable("_schedTable", hex_own_ov);
+            parse_schedTable("_schedTable", hex_descr_ov);
+            parse_schedTable("_schedTable", bad_type);
+            parse_schedTable("_schedTable", bad_bits);
+            OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+               "parse_schedTable rejects hex overflows, bad time_bits, and invalid schedType cleanly");
+
+            {
+                char str33[SCHED_STR1_LEN + 2];
+                char str256[SCHED_STR2_LEN + 2];
+                char asc_own_ov[128];
+                char asc_nam_ov[128];
+                char asc_dsc_ov[384];
+                char asc_ctx_ov[128];
+                char nul_own[] = "0x610062 \"n\" \"d\" 10 0x \"\" .1.3.6.1 0 1 3";
+                char nul_nam[] = "\"o1\" 0x610062 \"d\" 10 0x \"\" .1.3.6.1 0 1 3";
+                char nul_dsc[] = "\"o1\" \"n\" 0x610062 10 0x \"\" .1.3.6.1 0 1 3";
+                char nul_ctx[] = "\"o1\" \"n\" \"d\" 10 0x 0x610062 .1.3.6.1 0 1 3";
+                char bad_iv_str[] = "\"o1\" \"biv\" \"d\" foo 0x \"\" .1.3.6.1 0 1 3";
+                char bad_iv_neg[] = "\"o1\" \"bivn\" \"d\" -5 0x \"\" .1.3.6.1 0 1 3";
+                char bad_val_str[] = "\"o1\" \"bval\" \"d\" 10 0x \"\" .1.3.6.1 badval 1 3";
+                char bad_val_ov[] = "\"o1\" \"bvalo\" \"d\" 10 0x \"\" .1.3.6.1 2147483648 1 3";
+                char bad_type_sfx[] = "\"o1\" \"btp\" \"d\" 10 0x \"\" .1.3.6.1 0 1abc 3";
+                char bad_flg_neg[] = "\"o1\" \"bfln\" \"d\" 10 0x \"\" .1.3.6.1 0 1 -1";
+                char bad_flg_str[] = "\"o1\" \"bfls\" \"d\" 10 0x \"\" .1.3.6.1 0 1 badflg";
+
+                memset(str33, 'a', sizeof(str33) - 1);
+                str33[sizeof(str33) - 1] = '\0';
+                memset(str256, 'b', sizeof(str256) - 1);
+                str256[sizeof(str256) - 1] = '\0';
+                snprintf(asc_own_ov, sizeof(asc_own_ov),
+                         "\"%s\" \"n\" \"d\" 10 0x \"\" .1.3.6.1 0 1 3", str33);
+                snprintf(asc_nam_ov, sizeof(asc_nam_ov),
+                         "\"o1\" \"%s\" \"d\" 10 0x \"\" .1.3.6.1 0 1 3", str33);
+                snprintf(asc_dsc_ov, sizeof(asc_dsc_ov),
+                         "\"o1\" \"n\" \"%s\" 10 0x \"\" .1.3.6.1 0 1 3", str256);
+                snprintf(asc_ctx_ov, sizeof(asc_ctx_ov),
+                         "\"o1\" \"n\" \"d\" 10 0x \"%s\" .1.3.6.1 0 1 3", str33);
+
+                parse_schedTable("_schedTable", asc_own_ov);
+                parse_schedTable("_schedTable", asc_nam_ov);
+                parse_schedTable("_schedTable", asc_dsc_ov);
+                parse_schedTable("_schedTable", asc_ctx_ov);
+                parse_schedTable("_schedTable", nul_own);
+                parse_schedTable("_schedTable", nul_nam);
+                parse_schedTable("_schedTable", nul_dsc);
+                parse_schedTable("_schedTable", nul_ctx);
+                parse_schedTable("_schedTable", bad_iv_str);
+                parse_schedTable("_schedTable", bad_iv_neg);
+                parse_schedTable("_schedTable", bad_val_str);
+                parse_schedTable("_schedTable", bad_val_ov);
+                parse_schedTable("_schedTable", bad_type_sfx);
+                parse_schedTable("_schedTable", bad_flg_neg);
+                parse_schedTable("_schedTable", bad_flg_str);
+                OK(netsnmp_tdata_row_first(schedule_table) == NULL,
+                   "parse_schedTable rejects non-hex overflows, NUL bytes, and malformed integers");
+            }
+        }
+
         memset(owner32, 'a', SCHED_STR1_LEN);
         owner32[SCHED_STR1_LEN] = '\0';
         memset(descr255, 'b', SCHED_STR2_LEN);
