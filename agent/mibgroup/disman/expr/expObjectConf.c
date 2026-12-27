@@ -73,7 +73,10 @@ _parse_expOCols( char *line, struct expObject *entry )
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->expObjectSampleType = tmp;
+        if (tmp >= EXPSAMPLETYPE_ABSOLUTE && tmp <= EXPSAMPLETYPE_CHANGED)
+            entry->expObjectSampleType = tmp;
+        else
+            entry->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
     }
 
     if (line) {
@@ -86,7 +89,10 @@ _parse_expOCols( char *line, struct expObject *entry )
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->expObjDiscontinuityType = tmp;
+        if (tmp >= EXPDISCID_TIMETICKS && tmp <= EXPDISCID_DATETIME)
+            entry->expObjDiscontinuityType = tmp;
+        else
+            entry->expObjDiscontinuityType = EXPDISCID_TIMETICKS;
     }
 
     if (line) {
@@ -124,11 +130,13 @@ parse_expOTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( oname, 0, sizeof(oname));
-    len   = EXP_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = EXP_STR1_LEN; vp = oname;
+    len   = sizeof(oname); vp = oname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &idx);
+    if (!line || oname[0] == '\0')
+        return;
     entry = expObject_createEntry( owner, oname, (long)idx, 0 );
     if (!entry)
         return;

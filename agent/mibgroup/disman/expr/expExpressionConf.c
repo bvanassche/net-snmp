@@ -155,21 +155,30 @@ _parse_expECols( char *line, struct expExpression *entry )
     unsigned int tmp = 0;
     size_t len;
 
-    len  = EXP_STR3_LEN; vp = entry->expExpression;
-    line = read_config_read_data(ASN_OCTET_STR, line,  &vp, &len);
-
     if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->expValueType = tmp;
+        len  = sizeof(entry->expExpression); vp = entry->expExpression;
+        line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
     }
 
-    len  = EXP_STR2_LEN; vp = entry->expComment;
-    line = read_config_read_data(ASN_OCTET_STR, line,  &vp, &len);
+    if (line) {
+        tmp = 0;
+        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
+        if (tmp >= EXPVALTYPE_COUNTER && tmp <= EXPVALTYPE_COUNTER64)
+            entry->expValueType = tmp;
+        else
+            entry->expValueType = EXPVALTYPE_COUNTER;
+    }
+
+    if (line) {
+        len  = sizeof(entry->expComment); vp = entry->expComment;
+        line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    }
 
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
+        if (tmp > 86400)
+            tmp = 86400;
         entry->expDeltaInterval = tmp;
     }
 
@@ -407,10 +416,12 @@ parse_expETable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( ename, 0, sizeof(ename));
-    len   = EXP_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = EXP_STR1_LEN; vp = ename;
+    len   = sizeof(ename); vp = ename;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || ename[0] == '\0')
+        return;
     entry = expExpression_createEntry( owner, ename, 0 );
     if (!entry)
         return;

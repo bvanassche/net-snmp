@@ -97,6 +97,47 @@ test_main(void)
     OK(erow != NULL && expr_table_data != NULL && expObject_table_data != NULL,
        "DisMan Expression tables re-initialize after shutdown");
 
+    {
+        char line_e[2048];
+        char owner32[EXP_STR1_LEN + 1];
+        char name32[EXP_STR1_LEN + 1];
+        char comment255[EXP_STR2_LEN + 1];
+        char expr1024[EXP_STR3_LEN + 1];
+        char line_o[512];
+        struct expExpression *exp;
+        struct expObject *obj;
+
+        memset(owner32, 'a', EXP_STR1_LEN);
+        owner32[EXP_STR1_LEN] = '\0';
+        memset(name32, 'b', EXP_STR1_LEN);
+        name32[EXP_STR1_LEN] = '\0';
+        memset(comment255, 'c', EXP_STR2_LEN);
+        comment255[EXP_STR2_LEN] = '\0';
+        memset(expr1024, '1', EXP_STR3_LEN);
+        expr1024[EXP_STR3_LEN] = '\0';
+
+        snprintf(line_e, sizeof(line_e),
+                 "\"%s\" \"%s\" \"%s\" 1 \"%s\" 0 .0.0 0",
+                 owner32, name32, expr1024, comment255);
+        parse_expETable("_expETable", line_e);
+        exp = expExpression_getEntry(owner32, name32);
+        OK(exp != NULL &&
+           strlen(exp->expExpression) == EXP_STR3_LEN &&
+           strlen(exp->expComment) == EXP_STR2_LEN,
+           "parse_expETable preserves max-length owner, name, expr, and comment");
+
+        snprintf(line_o, sizeof(line_o),
+                 "\"%s\" \"%s\" 1 .1.3.6.1.2.1.1.3.0 1 .0.0 1 .0.0 0",
+                 owner32, name32);
+        parse_expOTable("_expOTable", line_o);
+        orow = expObject_getFirst(owner32, name32);
+        obj = orow ? (struct expObject *)orow->data : NULL;
+        OK(obj != NULL && obj->expObjectIndex == 1 &&
+           strcmp(obj->expOwner, owner32) == 0 &&
+           strcmp(obj->expName, name32) == 0,
+           "parse_expOTable preserves max-length owner and name");
+    }
+
     /* store_expETable / store_expOTable skip unvalidated rows */
     {
         netsnmp_tdata_row *unval_e = expExpression_createRow("o138", "inv_st", 0);

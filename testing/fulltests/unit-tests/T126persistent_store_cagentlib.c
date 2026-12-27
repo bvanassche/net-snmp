@@ -2572,11 +2572,15 @@ run_t126(void)
      * 13. parse_expETable() guards OID length and reused tmp on truncated lines.
      */
     {
+        char            eidx[] = "\"o126\" \"eidx\"";
         char            etrunc[] = "\"o126\" \"etrunc\" \"1+1\"";
         char            estale[] = "\"o126\" \"exptr\" \"1\" 3";
         struct expExpression *ee;
 
         init_expr_table_data();
+        parse_expETable("_expETable", eidx);
+        OK(expExpression_getEntry("o126", "eidx") == NULL,
+           "parse_expETable rejects index-only line");
         parse_expETable("_expETable", etrunc);
         parse_expETable("_expETable", estale);
         ee = expExpression_getEntry("o126", "etrunc");
@@ -2592,8 +2596,10 @@ run_t126(void)
         while (expr_table_data &&
                netsnmp_tdata_row_first(expr_table_data) != NULL)
             expExpression_removeEntry(netsnmp_tdata_row_first(expr_table_data));
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(expr_table_data);
         expr_table_data = NULL;
+#endif
     }
 
     /*
@@ -3049,11 +3055,15 @@ run_t126(void)
      * 14. parse_expOTable() guards OID lengths and reused tmp on truncated lines.
      */
     {
-        char            otrunc[] = "\"o126\" \"otrunc\" 1";
+        char            oidx[] = "\"o126\" \"oidx\" 1";
+        char            otrunc[] = "\"o126\" \"otrunc\" 1 .1.3.6.1";
         char            ostale[] = "\"o126\" \"objtr\" 1 .1.3.6.1 3";
         netsnmp_tdata_row *crow;
 
         init_expObject_table_data();
+        parse_expOTable("_expOTable", oidx);
+        OK(netsnmp_tdata_row_first(expObject_table_data) == NULL,
+           "parse_expOTable rejects index-only line");
         parse_expOTable("_expOTable", otrunc);
         crow = netsnmp_tdata_row_first(expObject_table_data);
         if (crow && crow->data) {
@@ -3094,8 +3104,10 @@ run_t126(void)
                expObject_createEntry("ok", long_name, 1, 0) == NULL,
                "expObject_createEntry rejects owner/name longer than EXP_STR1_LEN");
         }
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(expObject_table_data);
         expObject_table_data = NULL;
+#endif
     }
 #endif
 
