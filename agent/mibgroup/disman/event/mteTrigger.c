@@ -451,6 +451,49 @@ _mteTrigger_sample_val(const netsnmp_variable_list *vp1,
     return 0;
 }
 
+static int
+_mteTrigger_discont_changed(const struct mteTrigger *entry,
+                            const netsnmp_variable_list *dv1,
+                            const netsnmp_variable_list *dv2)
+{
+    if (!dv1 || !dv2)
+        return 1;
+    switch (dv1->type) {
+    case 0:
+    case ASN_NULL:
+    case SNMP_NOSUCHINSTANCE:
+    case SNMP_NOSUCHOBJECT:
+    case SNMP_ENDOFMIBVIEW:
+        return 1;
+    }
+    if (dv1->type != dv2->type)
+        return 1;
+
+    if (entry->mteDeltaDiscontIDType == MTE_DELTAD_DATETIME) {
+        if (dv1->type != ASN_OCTET_STR || dv1->val_len != dv2->val_len ||
+            (dv1->val_len != 8 && dv1->val_len != 11))
+            return 1;
+        if (!dv1->val.string || !dv2->val.string)
+            return 1;
+        return memcmp(dv1->val.string, dv2->val.string, dv1->val_len) != 0;
+    }
+
+    if (dv1->type == ASN_OCTET_STR) {
+        if (dv1->val_len != dv2->val_len)
+            return 1;
+        if (dv1->val_len == 0)
+            return 0;
+        if (!dv1->val.string || !dv2->val.string)
+            return 1;
+        return memcmp(dv1->val.string, dv2->val.string, dv1->val_len) != 0;
+    }
+
+    if (!dv1->val.integer || !dv2->val.integer ||
+        dv1->val_len < sizeof(long) || dv2->val_len < sizeof(long))
+        return 1;
+    return *dv1->val.integer != *dv2->val.integer;
+}
+
 static void
 _mteTrigger_run_entry(struct mteTrigger *entry)
 {
@@ -545,6 +588,57 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             break;
         }
         entry->count++;
+    }
+
+    /*
+     * Retrieve sysUpTime.0 and any delta discontinuity markers before
+     * reconciling old_results/old_deltaDs or firing existence triggers, so
+     * a failed query preserves previous trigger history intact.
+     */
+    if (entry->flags & MTE_TRIGGER_FLAG_DELTA) {
+        DEBUGMSGTL(("disman:event:delta", "retrieve sysUpTime.0\n"));
+        snmp_set_var_objid(&sysUT_var, _sysUpTime_instance,
+                           _sysUpTime_inst_len);
+        n = netsnmp_query_get(&sysUT_var, entry->session);
+        if (entry->deleted)
+            goto out;
+        if (n != SNMP_ERR_NOERROR || !sysUT_var.val.integer) {
+            _mteTrigger_failure("failed to retrieve mteTrigger sysUpTime");
+            goto out;
+        }
+
+        if (((entry->mteTriggerTest & MTE_TRIGGER_BOOLEAN) ||
+             (entry->mteTriggerTest & MTE_TRIGGER_THRESHOLD)) &&
+            !(entry->flags & MTE_TRIGGER_FLAG_SYSUPT)) {
+            DEBUGMSGTL(("disman:event:delta",
+                        "retrieve discontinuity marker(s): "));
+            DEBUGMSGOID(("disman:event:delta", entry->mteDeltaDiscontID,
+                         entry->mteDeltaDiscontID_len));
+            DEBUGMSG(("disman:event:delta", " %s\n",
+                      (entry->flags & MTE_TRIGGER_FLAG_DWILD ?
+                       " (wild)" : "")));
+
+            dvar = (netsnmp_variable_list *)
+                SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+            if (!dvar) {
+                _mteTrigger_failure(
+                    "failed to create mteTrigger delta query varbind");
+                goto out;
+            }
+            snmp_set_var_objid(dvar, entry->mteDeltaDiscontID,
+                               entry->mteDeltaDiscontID_len);
+            if (entry->flags & MTE_TRIGGER_FLAG_DWILD) {
+                n = netsnmp_query_walk(dvar, entry->session);
+            } else {
+                n = netsnmp_query_get(dvar, entry->session);
+            }
+            if (entry->deleted)
+                goto out;
+            if (n != SNMP_ERR_NOERROR) {
+                _mteTrigger_failure("failed to run mteTrigger delta query");
+                goto out;
+            }
+        }
     }
 
     /*
@@ -913,20 +1007,6 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
         } /* !old_results - end of else block */
     } /* MTE_TRIGGER_EXISTENCE */
 
-    /*
-     * We'll need sysUpTime.0 regardless...
-     */
-    DEBUGMSGTL(("disman:event:delta", "retrieve sysUpTime.0\n"));
-    snmp_set_var_objid( &sysUT_var, _sysUpTime_instance, _sysUpTime_inst_len );
-    n = netsnmp_query_get(&sysUT_var, entry->session);
-    if (entry->deleted)
-        goto out;
-    if ((entry->flags & MTE_TRIGGER_FLAG_DELTA) &&
-        (n != SNMP_ERR_NOERROR || !sysUT_var.val.integer)) {
-        _mteTrigger_failure("failed to retrieve mteTrigger sysUpTime");
-        goto out;
-    }
-
     if (( entry->mteTriggerTest & MTE_TRIGGER_BOOLEAN   ) ||
         ( entry->mteTriggerTest & MTE_TRIGGER_THRESHOLD )) {
         /*
@@ -982,40 +1062,6 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
          */
         if ( entry->flags & MTE_TRIGGER_FLAG_DELTA ) {
 
-            if (!(entry->flags & MTE_TRIGGER_FLAG_SYSUPT)) {
-                /*
-                 * ... but only retrieve the configured discontinuity
-                 *      marker(s) if they refer to something different.
-                 */
-                DEBUGMSGTL(( "disman:event:delta",
-                             "retrieve discontinuity marker(s): "));
-                DEBUGMSGOID(("disman:event:delta", entry->mteDeltaDiscontID,
-                                               entry->mteDeltaDiscontID_len ));
-                DEBUGMSG((   "disman:event:delta", " %s\n", 
-                     (entry->flags & MTE_TRIGGER_FLAG_DWILD ? " (wild)" : "")));
-
-                dvar = (netsnmp_variable_list *)
-                                SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
-                if (!dvar) {
-                    _mteTrigger_failure(
-                            "failed to create mteTrigger delta query varbind");
-                    goto out;
-                }
-                snmp_set_var_objid( dvar, entry->mteDeltaDiscontID,
-                                          entry->mteDeltaDiscontID_len );
-                if ( entry->flags & MTE_TRIGGER_FLAG_DWILD ) {
-                    n = netsnmp_query_walk( dvar, entry->session );
-                } else {
-                    n = netsnmp_query_get(  dvar, entry->session );
-                }
-                if (entry->deleted)
-                    goto out;
-                if ( n != SNMP_ERR_NOERROR ) {
-                    _mteTrigger_failure( "failed to run mteTrigger delta query" );
-                    goto out;
-                }
-            }
-
             /*
              * Reconcile wildcarded discontinuity markers before storing or
              * comparing against entry->old_deltaDs so Run 1 and resets save
@@ -1048,7 +1094,8 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              *  there's no point in trying the remaining tests.
              */
 
-            if (*sysUT_var.val.integer < entry->sysUpTime) {
+            if ((uint32_t)(unsigned long)*sysUT_var.val.integer <
+                (uint32_t)(unsigned long)entry->sysUpTime) {
                 DEBUGMSGTL(( "disman:event:delta",
                              "single discontinuity: (sysUT)\n"));
                 snmp_free_varbind( entry->old_results );
@@ -1067,9 +1114,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              */
             if (!(entry->flags & MTE_TRIGGER_FLAG_DWILD)  &&
                 !(entry->flags & MTE_TRIGGER_FLAG_SYSUPT) &&
-                  (!entry->old_deltaDs || !dvar ||
-                   !entry->old_deltaDs->val.integer || !dvar->val.integer ||
-                   (*entry->old_deltaDs->val.integer != *dvar->val.integer))) {
+                _mteTrigger_discont_changed(entry, dvar, entry->old_deltaDs)) {
                 DEBUGMSGTL((  "disman:event:delta", "single discontinuity: ("));
                 DEBUGMSGOID(( "disman:event:delta", entry->mteDeltaDiscontID,
                                            entry->mteDeltaDiscontID_len));
@@ -1122,11 +1167,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                      * Validate this particular sample against
                      *   the relevant wildcarded marker...
                      */
-                    if (!dv1 || !dv2 ||
-                        !dv1->val.integer || !dv2->val.integer ||
-                        (dv1->type == ASN_NULL)  ||
-                        (dv1->type != dv2->type) ||
-                        (*dv1->val.integer != *dv2->val.integer)) {
+                    if (_mteTrigger_discont_changed(entry, dv1, dv2)) {
                         /*
                          * Bogus or changed discontinuity marker.
                          * Need to skip this sample.
@@ -1275,11 +1316,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                      * Validate this particular sample against
                      *   the relevant wildcarded marker...
                      */
-                    if (!dv1 || !dv2 ||
-                        !dv1->val.integer || !dv2->val.integer ||
-                        (dv1->type == ASN_NULL)  ||
-                        (dv1->type != dv2->type) ||
-                        (*dv1->val.integer != *dv2->val.integer)) {
+                    if (_mteTrigger_discont_changed(entry, dv1, dv2)) {
                         /*
                          * Bogus or changed discontinuity marker.
                          * Need to skip this sample.

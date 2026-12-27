@@ -80,11 +80,13 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
             if (req_len == OID_LENGTH(base_oid) &&
                 snmp_oid_compare(req_oid, req_len, base_oid,
                                  OID_LENGTH(base_oid)) == 0) {
-                if (_t137_phase == 0 || _t137_phase == 1 || _t137_phase == 3) {
+                if (_t137_phase == 0 || _t137_phase == 1 || _t137_phase == 3 ||
+                    _t137_phase == 95 || _t137_phase == 96) {
                     oid next_oid[MAX_OID_LEN];
 
                     memcpy(next_oid, base_oid, sizeof(base_oid));
-                    if (_t137_phase == 3) {
+                    if (_t137_phase == 3 ||
+                        _t137_phase == 95 || _t137_phase == 96) {
                         next_oid[OID_LENGTH(base_oid)] = 2;
                         val = 42;
                     } else {
@@ -152,10 +154,28 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
 
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_COUNTER,
                                       &c32, sizeof(c32));
+            } else if (req_len == 10 && req_oid[8] == 22) {
+                static const u_char dt_a[11] = {
+                    0x07, 0xEA, 12, 26, 10, 0, 0, 0, '+', 0, 0
+                };
+                static const u_char dt_b[11] = {
+                    0x07, 0xEA, 12, 26, 10, 0, 0, 0, '+', 1, 0
+                };
+
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_OCTET_STR,
+                                      _t137_phase == 31 ? dt_b : dt_a, 11);
+            } else if (req_len == 10 && req_oid[8] == 23) {
+                val = (_t137_phase == 30) ? 10 : 30;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
             } else if (req_len == 10 && req_oid[8] == 29) {
                 val = (_t137_phase == 90) ? 100 : 90;
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                       &val, sizeof(val));
+            } else if (_t137_phase == 95 && req_len == 9 && req_oid[7] == 3) {
+                resp->errstat = SNMP_ERR_GENERR;
+            } else if (_t137_phase == 96 && req_len == 10 && req_oid[8] == 24) {
+                resp->errstat = SNMP_ERR_GENERR;
             } else {
                 val = 100;
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
@@ -854,24 +874,143 @@ test_main(void)
             mteEvent_removeEntry(erow);
     }
 
+    /*
+     * 9. DateAndTime discontinuity markers compare full 11 bytes cleanly.
+     */
+    {
+        static const oid val_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 23, 0 };
+        static const oid dt_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 22, 0 };
+        netsnmp_tdata_row *trow, *erow = NULL;
+        struct mteTrigger *trig;
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        erow = mteEvent_createEntry("o137", "dt_ev", 1);
+        if (erow && erow->data) {
+            struct mteEvent *ev = (struct mteEvent *)erow->data;
+            static const oid set_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 99, 0 };
+
+            ev->mteEventActions = MTE_EVENT_SET;
+            ev->mteSetOID_len = OID_LENGTH(set_oid);
+            memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+            ev->mteSetValue = 1;
+            ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                         MTE_EVENT_FLAG_VALID;
+        }
+#endif
+        trow = mteTrigger_createEntry("o137", "dt_disc", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(val_oid);
+            memcpy(trig->mteTriggerValueID, val_oid, sizeof(val_oid));
+            trig->mteDeltaDiscontID_len = OID_LENGTH(dt_oid);
+            memcpy(trig->mteDeltaDiscontID, dt_oid, sizeof(dt_oid));
+            trig->mteDeltaDiscontIDType = MTE_DELTAD_DATETIME;
+            trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_FIXED |
+                          MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                          MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 20;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "dt_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            /* Phase 30: dt_a, val=10 */
+            _t137_phase = 30;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            /* Phase 31: dt_b (differs at byte 9 only), val=30 -> delta 20 suppressed */
+            _t137_phase = 31;
+            mteTrigger_run(0, trig);
+            OK(_t137_set_calls == 0,
+               "MTE_DELTAD_DATETIME change at trailing byte suppresses delta sample");
+
+            /* Phase 30 -> 32 with unchanged dt_b -> delta fires */
+            _t137_phase = 31; /* val stays 30 -> let's test delta=0 match on phase 31 */
+            trig->mteTBoolValue = 0;
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "unchanged MTE_DELTAD_DATETIME allows delta evaluation");
+#else
+            OK(1, "DateAndTime check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup DateAndTime discontinuity trigger");
+        }
+        if (erow)
+            mteEvent_removeEntry(erow);
+    }
+
     if (cli) {
-        netsnmp_tdata_row *trow = mteTrigger_createEntry("o137", "ops_oob", 0);
+        static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
+        static const oid dis_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 24, 0 };
+        netsnmp_tdata_row *trow = mteTrigger_createEntry("o137", "en_dis", 0);
         struct mteTrigger *te = trow ? (struct mteTrigger *)trow->data : NULL;
 
         if (te) {
+            u_long fails_before;
+            oid first_oid[MAX_OID_LEN];
+            size_t first_len;
+
             te->session = cli;
+            te->mteTriggerFrequency = 10;
             te->flags = MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
-                        MTE_TRIGGER_FLAG_VALID;
-            te->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+                        MTE_TRIGGER_FLAG_VALID | MTE_TRIGGER_FLAG_VWILD |
+                        MTE_TRIGGER_FLAG_DELTA;
+            te->flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
+            memcpy(te->mteTriggerValueID, base_oid, sizeof(base_oid));
+            te->mteTriggerValueID_len = OID_LENGTH(base_oid);
+            memcpy(te->mteDeltaDiscontID, dis_oid, sizeof(dis_oid));
+            te->mteDeltaDiscontID_len = OID_LENGTH(dis_oid);
+            te->mteTriggerTest = MTE_TRIGGER_BOOLEAN | MTE_TRIGGER_EXISTENCE;
             te->mteTBoolComparison = 99;
             te->mteTBoolValue = 1;
             strlcpy(te->mteTBoolEvent, "missing", sizeof(te->mteTBoolEvent));
+
+            _t137_phase = 1;
+            mteTrigger_run(0, te);
+            OK(te->old_results != NULL && te->old_results->next_variable == NULL,
+               "delta boolean/existence Run 1 populates old_results");
+            first_len = te->old_results ? te->old_results->name_length : 0;
+            if (first_len > 0 && first_len <= MAX_OID_LEN)
+                memcpy(first_oid, te->old_results->name, first_len * sizeof(oid));
+
+            fails_before = mteTriggerFailures;
+            _t137_phase = 95;
+            mteTrigger_run(0, te);
+            OK(mteTriggerFailures == fails_before + 1 &&
+               te->old_results != NULL &&
+               te->old_results->next_variable == NULL &&
+               te->old_results->name_length == first_len &&
+               snmp_oid_compare(te->old_results->name,
+                                te->old_results->name_length,
+                                first_oid, first_len) == 0,
+               "sysUpTime failure preserves existing old_results without mutation");
+
+            fails_before = mteTriggerFailures;
+            _t137_phase = 96;
+            mteTrigger_run(0, te);
+            OK(mteTriggerFailures == fails_before + 1 &&
+               te->old_results != NULL &&
+               te->old_results->next_variable == NULL &&
+               te->old_results->name_length == first_len &&
+               snmp_oid_compare(te->old_results->name,
+                                te->old_results->name_length,
+                                first_oid, first_len) == 0,
+               "delta discont query failure preserves existing old_results without mutation");
+
             _t137_phase = 0;
+            te->flags &= ~MTE_TRIGGER_FLAG_DELTA;
             mteTrigger_run(0, te);
             OK(1, "mteTrigger_run bounds-checks invalid mteTBoolComparison on _ops");
+
             mteTrigger_removeEntry(trow);
         } else {
-            OK(0, "setup mteTBoolComparison _ops bounds test");
+            OK(0, "setup mteTrigger enable/disable test row");
         }
     }
 
