@@ -588,6 +588,9 @@ schedTable_handler(netsnmp_mib_handler *handler,
             if (entry->schedStorageType != ST_READONLY &&
                 (tinfo->colnum != COLUMN_SCHEDROWSTATUS ||
                  *request->requestvb->val.integer != RS_DESTROY)) {
+                int was_no_owner = (entry->flags & SCHEDULE_FLAG_NO_OWNER) != 0;
+                int had_session = (entry->session != NULL);
+
                 netsnmp_iquery_update_pdu_session(request,
                                                   &entry->session,
                                                   reqinfo->asp ?
@@ -595,6 +598,10 @@ schedTable_handler(netsnmp_mib_handler *handler,
                                                   &entry->flags,
                                                   SCHEDULE_FLAG_OWN_SESSION,
                                                   SCHEDULE_FLAG_NO_OWNER);
+                if (((entry->flags & SCHEDULE_FLAG_NO_OWNER) != 0) !=
+                    was_no_owner ||
+                    (entry->session != NULL) != had_session)
+                    recalculate = 1;
             }
 
             switch (tinfo->colnum) {

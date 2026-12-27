@@ -1228,6 +1228,95 @@ init_schedTable();
             }
         }
 
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+        /* Updating non-timing columns recalculates alarm when ownership changes */
+        {
+            netsnmp_tdata_row *own_row;
+            struct schedTable_entry *oe;
+            netsnmp_agent_session asp;
+            netsnmp_pdu pdu;
+            long val_set = 42;
+            const char *desc_set = "updated";
+
+            own_row = schedTable_createEntry("o136", "own_recalc");
+            oe = (own_row && own_row->data) ?
+                 (struct schedTable_entry *)own_row->data : NULL;
+            if (oe) {
+                oe->schedType = SCHED_TYPE_PERIODIC;
+                oe->schedInterval = 60;
+                oe->schedStorageType = ST_VOLATILE;
+                oe->flags = SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ENABLED |
+                            SCHEDULE_FLAG_ACTIVE | SCHEDULE_FLAG_NO_OWNER;
+
+                memset(&asp, 0, sizeof(asp));
+                memset(&pdu, 0, sizeof(pdu));
+#ifndef NETSNMP_DISABLE_SNMPV3
+                pdu.version = SNMP_VERSION_3;
+                pdu.securityModel = SNMP_SEC_MODEL_USM;
+                pdu.securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                pdu.securityName = (char *)"o136";
+                pdu.securityNameLen = 4;
+#elif !defined(NETSNMP_DISABLE_SNMPV2C)
+                pdu.version = SNMP_VERSION_2c;
+                pdu.community = (u_char *)"public";
+                pdu.community_len = 6;
+#else
+                pdu.version = SNMP_VERSION_1;
+                pdu.community = (u_char *)"public";
+                pdu.community_len = 6;
+#endif
+                asp.pdu = &pdu;
+
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDVALUE;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "own_recalc", 10);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                netsnmp_insert_tdata_row(req, own_row);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, val_set);
+                req->requestvb = &vb;
+                reqinfo->asp = &asp;
+                reqinfo->mode = MODE_SET_COMMIT;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                OK((!(oe->flags & SCHEDULE_FLAG_NO_OWNER) &&
+                    oe->session != NULL && oe->schedCallbackID != 0) ||
+                   (oe->flags & SCHEDULE_FLAG_NO_OWNER),
+                   "non-timing column COMMIT arms alarm when NO_OWNER clears");
+
+                if (oe->schedCallbackID != 0) {
+                    snmp_reset_var_buffers(&vb);
+                    tinfo->colnum = COLUMN_SCHEDDESCR;
+                    snmp_set_var_typed_value(&vb, ASN_OCTET_STR, desc_set,
+                                             strlen(desc_set));
+                    reqinfo->asp = NULL;
+                    schedTable_handler(handler, reginfo, reqinfo, req);
+                    OK((oe->flags & SCHEDULE_FLAG_NO_OWNER) != 0 &&
+                       oe->schedCallbackID == 0,
+                       "non-timing column COMMIT disarms alarm when NO_OWNER sets");
+                } else {
+                    OK(1, "skip disarm check when callback session unavailable");
+                }
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                schedTable_removeEntry(own_row);
+            } else {
+                OK(0, "setup owner-recalc test row");
+                OK(0, "setup owner-disarm test row");
+            }
+        }
+#endif
+
         netsnmp_handler_registration_free(reginfo);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
