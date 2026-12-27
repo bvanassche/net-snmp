@@ -467,6 +467,25 @@ test_main(void)
                                             NULL, r1_at, 3) == SNMP_ERR_NOSUCHNAME,
            "write_lookupCtl* handlers enforce bounds, enums, NULs, and short OIDs");
 
+#ifndef EIGHTBIT_SUBIDS
+        {
+            oid trunc_idx[] = {
+                1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 1, 367, 1, 't'
+            };
+
+            OK(write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                        sizeof(val_cw), NULL, trunc_idx,
+                                        OID_LENGTH(trunc_idx)) ==
+               SNMP_ERR_NOCREATION &&
+               write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_ipv6,
+                                                ASN_INTEGER, sizeof(val_ipv6),
+                                                NULL, trunc_idx,
+                                                OID_LENGTH(trunc_idx)) ==
+               SNMP_ERR_NOCREATION,
+               "write_lookupCtl* handlers reject OID index sub-identifiers > 255");
+        }
+#endif
+
         /* Empty TargetAddress on createAndGo rejects INCONSISTENTVALUE in ACTION */
         rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cg, ASN_INTEGER,
                                       sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
