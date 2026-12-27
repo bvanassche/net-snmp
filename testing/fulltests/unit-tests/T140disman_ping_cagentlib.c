@@ -2878,11 +2878,54 @@ test_main(void)
                             }
                         }
 #endif
+                        {
+                            int nr_sink = socket(AF_INET6, SOCK_DGRAM, 0);
+                            struct sockaddr_in6 nr_addr;
+                            socklen_t nr_len = sizeof(nr_addr);
+
+                            memset(&nr_addr, 0, sizeof(nr_addr));
+                            nr_addr.sin6_family = AF_INET6;
+                            nr_addr.sin6_addr = in6addr_loopback;
+                            if (nr_sink >= 0 &&
+                                bind(nr_sink, (struct sockaddr *)&nr_addr,
+                                     sizeof(nr_addr)) == 0 &&
+                                getsockname(nr_sink, (struct sockaddr *)&nr_addr,
+                                            &nr_len) == 0) {
+                                struct timeval nr0, nr1;
+                                long long nr_ms;
+
+                                pingResultsTable_del(ctl6);
+                                pingProbeHistoryTable_del(ctl6);
+                                ctl6->pingCtlProbeCount = 1;
+                                ctl6->pingCtlTimeOut = 1;
+                                dl = 0;
+                                netsnmp_get_monotonic_clock(&nr0);
+                                tv_start = nr0;
+                                main_loop(ctl6, fd_sock, 1, ml_pkt,
+                                          sizeof(ml_pkt), 0, NULL, &nr_addr,
+                                          F_QUIET, 0, (char *)"loopback", 100,
+                                          16, 0, 0, outpack, &ident, &tv_start,
+                                          &sw, &dl);
+                                netsnmp_get_monotonic_clock(&nr1);
+                                nr_ms = ((long long)nr1.tv_sec -
+                                         (long long)nr0.tv_sec) * 1000LL +
+                                    ((long long)nr1.tv_usec -
+                                     (long long)nr0.tv_usec) / 1000LL;
+                                OK(ctl6->pingResults == NULL && nr_ms < 3000,
+                                   "IPv6 main_loop exits cleanly when pingResults row is missing");
+                            } else {
+                                OK(1, "skip missing pingResults main_loop test when sink bind fails");
+                            }
+                            if (nr_sink >= 0)
+                                t140_closesocket(nr_sink);
+                        }
                     } else {
                         OK(1, "skip main_loop IPv6 test when loopback bind fails");
+                        OK(1, "skip missing pingResults main_loop test when loopback bind fails");
                     }
                 } else {
                     OK(1, "skip main_loop IPv6 test when AF_INET6 unavailable");
+                    OK(1, "skip missing pingResults main_loop test when AF_INET6 unavailable");
                 }
                 if (fd_sock >= 0)
                     t140_closesocket(fd_sock);

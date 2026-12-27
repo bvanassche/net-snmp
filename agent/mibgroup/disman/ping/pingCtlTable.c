@@ -4844,6 +4844,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
     int             hard_err = 0;
     int             last_send_err = 0;
     int             early_abort = 0;
+    int             no_results = 0;
     unsigned char   trap_bits = 0;
 
     cur_time.tv_sec = 0;
@@ -4896,8 +4897,10 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 time_t timep = time(NULL);
 
                 probe_timed_out[k] = 1;
-                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0) {
+                    no_results = 1;
                     break;
+                }
             } else {
                 pending++;
                 rem_ms = timeout_ms - elapsed_ms;
@@ -4905,11 +4908,16 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                     rem_oldest_ms = rem_ms;
             }
         }
+        if (no_results)
+            break;
         StorageNew = _ping_get_results(item);
+        if (!StorageNew) {
+            no_results = 1;
+            break;
+        }
         if (ntransmitted >= npackets && pending == 0 &&
             (in_flight(&acked, &nreceived, &ntransmitted, &nerrors) == 0 ||
-             (StorageNew &&
-              StorageNew->pingResultsSendProbes >= (unsigned long) npackets))) {
+             StorageNew->pingResultsSendProbes >= (unsigned long) npackets)) {
             DEBUGMSGTL(("pingCtlTable", "all IPv6 probes finished or timed out\n"));
             break;
         }
@@ -4975,8 +4983,10 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 probe_timed_out[ntransmitted - 1] = 1;
             if (_ping_record_failed_probe(item, trap_bits, 0,
                                           _ping_send_fail_status(err), err,
-                                          time(NULL)) < 0)
+                                          time(NULL)) < 0) {
+                no_results = 1;
                 break;
+            }
             continue;
         }
 
@@ -5000,8 +5010,10 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 time_t timep = time(NULL);
 
                 probe_timed_out[k] = 1;
-                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
+                if (_ping_record_v6_timeout(item, trap_bits, timep) < 0) {
+                    no_results = 1;
                     break;
+                }
             } else {
                 pending++;
                 rem_ms = timeout_ms - elapsed_ms;
@@ -5009,11 +5021,16 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                     rem_oldest_ms = rem_ms;
             }
         }
+        if (no_results)
+            break;
         StorageNew = _ping_get_results(item);
+        if (!StorageNew) {
+            no_results = 1;
+            break;
+        }
         if (ntransmitted >= npackets && pending == 0 &&
             (in_flight(&acked, &nreceived, &ntransmitted, &nerrors) == 0 ||
-             (StorageNew &&
-              StorageNew->pingResultsSendProbes >= (unsigned long) npackets))) {
+             StorageNew->pingResultsSendProbes >= (unsigned long) npackets)) {
             DEBUGMSGTL(("pingCtlTable", "all IPv6 probes finished or timed out\n"));
             break;
         }
@@ -5069,9 +5086,13 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                        StorageNew->pingResultsSendProbes <
                        (unsigned long) npackets) {
                     if (_ping_record_v6_timeout(item, trap_bits,
-                                                time(NULL)) < 0)
+                                                time(NULL)) < 0) {
+                        no_results = 1;
                         break;
+                    }
                 }
+                if (StorageNew == NULL)
+                    no_results = 1;
                 ntransmitted = npackets;
                 break;
             }
@@ -5175,7 +5196,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
         }
     }
 
-    if (item->pingCtlProbeCount > 0 && !exiting &&
+    if (item->pingCtlProbeCount > 0 && !exiting && !no_results &&
         ((unsigned long) ntransmitted == item->pingCtlProbeCount ||
          (early_abort && ntransmitted > 0))) {
         if (item->pingCtlFrequency == 0)
