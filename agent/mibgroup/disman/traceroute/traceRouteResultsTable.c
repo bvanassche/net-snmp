@@ -246,6 +246,8 @@ parse_traceRouteResultsTable(const char *token, char *line)
         config_perror("invalid specification for traceRouteResultsOperStatus");
         goto fail;
     }
+    if (StorageTmp->traceRouteResultsOperStatus == 1)
+        StorageTmp->traceRouteResultsOperStatus = 2;
     if (!line) {
         config_perror("missing traceRouteResultsCurHopCount");
         goto fail;
@@ -407,6 +409,9 @@ store_traceRouteResultsTable(int majorID, int minorID, void *serverarg,
                                         traceRouteCtlTestNameLen);
             cptr =
                 read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                             (StorageTmp->
+                                              traceRouteResultsOperStatus ==
+                                              1) ? 2L :
                                              StorageTmp->
                                              traceRouteResultsOperStatus);
             cptr =

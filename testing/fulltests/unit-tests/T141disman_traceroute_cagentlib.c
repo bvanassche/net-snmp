@@ -623,8 +623,10 @@ test_main(void)
                 store_traceRouteProbeHistoryTable(0, 0, NULL, NULL);
                 store_traceRouteHopsTable(0, 0, NULL, NULL);
 
-                OK(st_perm->traceRouteCtlRowStatus == RS_ACTIVE,
-                   "store_traceRouteCtlTable keeps live RS_ACTIVE unchanged");
+                OK(st_perm->traceRouteCtlRowStatus == RS_ACTIVE &&
+                   st_perm->traceRouteResults != NULL &&
+                   st_perm->traceRouteResults->traceRouteResultsOperStatus == 1,
+                   "store_traceRouteCtlTable keeps live RS_ACTIVE and OperStatus unchanged");
 
                 traceRouteHopsTable_cleaner(traceRouteHopsTableStorage);
                 traceRouteHopsTableStorage = NULL;
@@ -723,8 +725,9 @@ test_main(void)
                         OK(rc_p && rc_p->storageType == ST_PERMANENT &&
                            rc_p->traceRouteCtlRowStatus == RS_ACTIVE,
                            "traceRouteCtlTable reloads ST_PERMANENT and RS_ACTIVE");
-                        OK(rr_p && rr_p->storageType == ST_PERMANENT,
-                           "traceRouteResultsTable reloads ST_PERMANENT");
+                        OK(rr_p && rr_p->storageType == ST_PERMANENT &&
+                           rr_p->traceRouteResultsOperStatus == 2,
+                           "traceRouteResultsTable reloads ST_PERMANENT and resets enabled(1) to disabled(2)");
                         OK(rh_p && rh_p->storageType == ST_PERMANENT,
                            "traceRouteProbeHistoryTable reloads ST_PERMANENT");
                         OK(rhp_p && rhp_p->storageType == ST_PERMANENT,
@@ -797,6 +800,34 @@ test_main(void)
             }
             OK(!found_bad,
                "secondary table config parsers reject out-of-range MIB fields");
+        }
+
+        /* parse_traceRouteResultsTable resets enabled(1) from stale config to disabled(2) */
+        {
+            char rst_row[] = "\"o141rst\" \"r1\" 1 1 1 1 \"127.0.0.1\" 0 0 \"\"";
+            struct header_complex_index *hci;
+            struct traceRouteResultsTable_data *rr_rst = NULL;
+
+            parse_traceRouteResultsTable("traceRouteResultsTable", rst_row);
+            for (hci = traceRouteResultsTableStorage; hci; hci = hci->next) {
+                struct traceRouteResultsTable_data *r =
+                    (struct traceRouteResultsTable_data *)hci->data;
+                if (r && strcmp(r->traceRouteCtlOwnerIndex, "o141rst") == 0) {
+                    rr_rst = r;
+                    break;
+                }
+            }
+            OK(rr_rst != NULL && rr_rst->traceRouteResultsOperStatus == 2,
+               "parse_traceRouteResultsTable normalizes enabled(1) to disabled(2)");
+            if (rr_rst) {
+                hci = header_complex_find_entry(traceRouteResultsTableStorage,
+                                                rr_rst);
+                if (hci) {
+                    header_complex_extract_entry(&traceRouteResultsTableStorage,
+                                                 hci);
+                    free_traceRouteResultsTable_data(rr_rst);
+                }
+            }
         }
 
 
