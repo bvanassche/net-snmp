@@ -55,6 +55,19 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #define PING_MSG_DONTWAIT 0
 #endif
 
+#if PING_MSG_DONTWAIT == 0 && defined(HAVE_FCNTL_H) && defined(O_NONBLOCK)
+static void
+_ping_set_nonblock_recv(int fd)
+{
+    int             flags = fcntl(fd, F_GETFL, 0);
+
+    if (flags >= 0 && !(flags & O_NONBLOCK))
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+#else
+#define _ping_set_nonblock_recv(fd) ((void) (fd))
+#endif
+
 #ifdef NETSNMP_ENABLE_IPV6
 #ifndef SOL_IPV6
 #define SOL_IPV6 IPPROTO_IPV6
@@ -2269,6 +2282,7 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
         free(recvbuf);
         return;
     }
+    _ping_set_nonblock_recv(sockfd);
 
     memset(rcvd_tbl, 0, sizeof(rcvd_tbl));
     tv.tv_sec = 5;
@@ -2319,10 +2333,14 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
                     break;
 
                 len = sizeof(recvaddr);
-                n = recvfrom(sockfd, recvbuf, recv_sz, 0,
+                n = recvfrom(sockfd, recvbuf, recv_sz, PING_MSG_DONTWAIT,
                              (struct sockaddr *) &recvaddr, &len);
                 if (n < 0) {
-                    if (errno == EINTR || errno == EAGAIN)
+                    if (errno == EINTR || errno == EAGAIN
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+                        || errno == EWOULDBLOCK
+#endif
+                        )
                         continue;
                     break;
                 }
@@ -2649,6 +2667,7 @@ _ping_run_v6(struct pingCtlTable_data *item,
         snmp_log_perror("pingCtlTable: icmpv6 open socket");
         goto out_v6;
     }
+    _ping_set_nonblock_recv(icmp_sock);
 
     if (whereto.sin6_addr.s6_addr[0] == 0xff) {
         if (uid) {
@@ -4745,7 +4764,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
     struct msghdr   msg;
     int             cc = 0;
     int             next = 0;
-    int             polling = 0;
     int             rtt = 0;
     int             rtt_addend = 0;
 
@@ -4964,7 +4982,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 break;
             if (poll_rc == 0)
                 continue;
-            polling = PING_MSG_DONTWAIT;
 
         for (;;) {
             struct timeval *recv_timep = NULL;
@@ -4972,7 +4989,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             int             not_ours = 0;       /* Raw socket can receive messages
                                                  * destined to other running pings. */
             time_t          timep;
-            int             was_blocking = (polling == 0);
 
             iov.iov_len = packlen;
             msg.msg_name = &addrbuf;
@@ -4983,9 +4999,8 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             msg.msg_controllen = sizeof(ans_data);
             msg.msg_flags = 0;
 
-            cc = recvmsg(icmp_sock, &msg, polling);
+            cc = recvmsg(icmp_sock, &msg, PING_MSG_DONTWAIT);
             time(&timep);
-            polling = PING_MSG_DONTWAIT;
 
             if (cc < 0) {
                 if (errno == EINTR)
@@ -5008,11 +5023,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                             break;
                         not_ours = 1;
                     } else {
-                        if (!was_blocking)
-                            break;
-
-                        if (_ping_record_v6_timeout(item, trap_bits, timep) < 0)
-                            break;
                         break;
                     }
                 } else if (!receive_error_msg
