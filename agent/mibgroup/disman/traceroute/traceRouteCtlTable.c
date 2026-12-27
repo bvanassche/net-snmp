@@ -4775,8 +4775,8 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
 
 #ifdef __hpux
     cc = sendto(sndsock, (char *) outudp,
-                packlen - (sizeof(*outip) + optlen), 0, whereto,
-                sizeof(*whereto));
+                packlen - (sizeof(*outip) + optlen), 0,
+                (struct sockaddr *) whereto, sizeof(*whereto));
     if (cc > 0)
         cc += sizeof(*outip) + optlen;
 #else
