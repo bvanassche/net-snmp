@@ -366,6 +366,9 @@ test_main(void)
     {
         struct pingCtlTable_data *ctl1, *ctl2;
         struct pingProbeHistoryTable_data *h_other, *h_head, *h_mid, *h_tail;
+        struct timeval tv;
+        unsigned long minr = 0, maxr = 0, sumr = 0, avgr = 0;
+        char pkt[64];
 
         init_pingCtlTable();
         init_pingResultsTable();
@@ -395,6 +398,62 @@ test_main(void)
            ctl2->pingProbeHis == h_head &&
            h_head->next == h_tail,
            "delLast handles post-2038 timestamps and unlinks middle pingProbeHis node");
+
+        if (ctl2) {
+            free(ctl2->pingCtlTargetAddress);
+            ctl2->pingCtlTargetAddress = strdup("127.0.0.1");
+            ctl2->pingCtlTargetAddressLen =
+                ctl2->pingCtlTargetAddress ? 9 : 0;
+            init_resultsTable(ctl2);
+            memset(pkt, 0, sizeof(pkt));
+            netsnmp_get_monotonic_clock(&tv);
+
+            pingProbeHistoryTable_del(ctl2);
+            ctl2->pingCtlMaxRows = 0;
+            proc_v4(pkt, 0, &tv, (time_t)1000, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 1, 0, 1, 1, 1234);
+            OK(pingProbeHistoryTable_count(ctl2) == 0,
+               "proc_v4 creates zero history rows when pingCtlMaxRows == 0");
+
+            ctl2->pingCtlMaxRows = 2;
+            ctl2->pingProbeHis = NULL;
+            ctl2->pingProbeHistoryMaxIndex = 0;
+            proc_v4(pkt, 0, &tv, (time_t)1001, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 1, 0, 1, 1, 1234);
+            ctl2->pingProbeHistoryMaxIndex = 0xffffffffUL - 1;
+            proc_v4(pkt, 0, &tv, (time_t)1002, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 2, 0, 2, 1, 1234);
+            proc_v4(pkt, 0, &tv, (time_t)1003, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 3, 0, 3, 1, 1234);
+            OK(pingProbeHistoryTable_count(ctl2) == 2 &&
+               ctl2->pingProbeHistoryMaxIndex == 1,
+               "pingProbeHistory enforces MaxRows with NULL pingProbeHis and wraps at 0xffffffff");
+
+            /* Colliding wrapped index in _ping_next_history_index unlinks pingProbeHis */
+            pingProbeHistoryTable_del(ctl2);
+            {
+                struct pingProbeHistoryTable_data *d1, *d2, *d3;
+
+                d1 = _t140_make_hist("o140", "target", 1, (time_t)1010);
+                d2 = _t140_make_hist("o140", "target", 2, (time_t)1011);
+                d3 = _t140_make_hist("o140", "target", 3, (time_t)1012);
+                if (d1 && d2 && d3) {
+                    d1->next = d2;
+                    d2->next = d3;
+                    d3->next = NULL;
+                    ctl2->pingProbeHis = d1;
+                    ctl2->pingCtlMaxRows = 10;
+                    ctl2->pingProbeHistoryMaxIndex = 1;
+                    proc_v4(pkt, 0, &tv, (time_t)1013, ctl2, NULL, 56,
+                            &minr, &maxr, &sumr, &avgr, 1, 0, 1, 1, 1234);
+                    OK(ctl2->pingProbeHis == d1 && d1->next == d3 &&
+                       pingProbeHistoryTable_count(ctl2) == 3,
+                       "_ping_next_history_index unlinks colliding dup from pingProbeHis");
+                } else {
+                    OK(0, "setup _ping_next_history_index collision test");
+                }
+            }
+        }
 
         shutdown_pingProbeHistoryTable();
         shutdown_pingResultsTable();

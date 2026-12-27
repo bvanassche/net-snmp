@@ -71,8 +71,7 @@ static struct proto {
                               struct addrinfo *, int, unsigned long *,
                               unsigned long *, unsigned long *,
                               unsigned long *, unsigned long, int, int,
-                              int, struct pingProbeHistoryTable_data **,
-                              pid_t);
+                              int, pid_t);
     void            (*fsend) (int, pid_t, int, int, char *);
     struct sockaddr *sasend;    /* sockaddr{} for send, from getaddrinfo */
     struct sockaddr *sarecv;    /* sockaddr{} for receiving */
@@ -1110,6 +1109,32 @@ pingProbeHistoryTable_count(struct pingCtlTable_data *thedata)
 }
 
 
+static void
+_ping_unlink_and_free_history(struct pingProbeHistoryTable_data *StorageDel)
+{
+    struct header_complex_index *hciptr;
+
+    if (!StorageDel)
+        return;
+    for (hciptr = pingCtlTableStorage; hciptr; hciptr = hciptr->next) {
+        struct pingCtlTable_data *tmp = hciptr->data;
+        struct pingProbeHistoryTable_data **pp;
+
+        if (!tmp)
+            continue;
+        for (pp = &tmp->pingProbeHis; *pp != NULL; pp = &(*pp)->next) {
+            if (*pp == StorageDel) {
+                *pp = StorageDel->next;
+                break;
+            }
+        }
+    }
+    free(StorageDel->pingProbeHistoryTime);
+    free(StorageDel->pingCtlTestName);
+    free(StorageDel->pingCtlOwnerIndex);
+    free(StorageDel);
+}
+
 static int
 _ping_del_last_history(struct pingCtlTable_data *thedata)
 {
@@ -1162,25 +1187,7 @@ _ping_del_last_history(struct pingCtlTable_data *thedata)
 
     StorageDel =
         header_complex_extract_entry(&pingProbeHistoryTableStorage, hcilast);
-    if (StorageDel) {
-        for (hciptr2 = pingCtlTableStorage; hciptr2; hciptr2 = hciptr2->next) {
-            struct pingCtlTable_data *tmp = hciptr2->data;
-            struct pingProbeHistoryTable_data **pp;
-
-            if (!tmp)
-                continue;
-            for (pp = &tmp->pingProbeHis; *pp != NULL; pp = &(*pp)->next) {
-                if (*pp == StorageDel) {
-                    *pp = StorageDel->next;
-                    break;
-                }
-            }
-        }
-        free(StorageDel->pingProbeHistoryTime);
-        free(StorageDel->pingCtlTestName);
-        free(StorageDel->pingCtlOwnerIndex);
-        free(StorageDel);
-    }
+    _ping_unlink_and_free_history(StorageDel);
     DEBUGMSGTL(("pingProbeHistoryTable",
                 "delete the last one success!\n"));
     return StorageDel != NULL;
@@ -1220,12 +1227,7 @@ _ping_next_history_index(struct pingCtlTable_data *item)
             if (hci) {
                 dup = header_complex_extract_entry(
                     &pingProbeHistoryTableStorage, hci);
-                if (dup) {
-                    free(dup->pingProbeHistoryTime);
-                    free(dup->pingCtlTestName);
-                    free(dup->pingCtlOwnerIndex);
-                    free(dup);
-                }
+                _ping_unlink_and_free_history(dup);
             }
         }
     }
@@ -1269,11 +1271,17 @@ _ping_record_history_row(struct pingCtlTable_data *item,
     temp->pingProbeHistoryStatus = status;
     temp->pingProbeHistoryLastRC = last_rc;
     temp->pingProbeHistoryTime_time = timep;
+    temp->storageType =
+        (item->storageType >= ST_OTHER && item->storageType <= ST_READONLY) ?
+        item->storageType : ST_NONVOLATILE;
 
     dt = date_n_time(&timep, &temp->pingProbeHistoryTimeLen);
+    if (!dt || temp->pingProbeHistoryTimeLen == 0) {
+        temp->pingProbeHistoryTimeLen = 0;
+        goto fail;
+    }
     temp->pingProbeHistoryTime =
-        dt ? netsnmp_memdup(dt, temp->pingProbeHistoryTimeLen ?
-                            temp->pingProbeHistoryTimeLen : 11) : NULL;
+        netsnmp_memdup(dt, temp->pingProbeHistoryTimeLen);
     if (!temp->pingProbeHistoryTime) {
         temp->pingProbeHistoryTimeLen = 0;
         goto fail;
@@ -1608,7 +1616,6 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
     struct timeval  tval;
     /* static int                    loop_num; */
     /* struct pingProbeHistoryTable_data * current=NULL; */
-    struct pingProbeHistoryTable_data *current_temp = NULL;
     int             sockfd;
     int             select_result;
     int             current_probe_temp;
@@ -1659,7 +1666,7 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
 
             (*pr->fproc) (recvbuf, n, &tval, timep, item, ai, datalen, minrtt,
                           maxrtt, &sumrtt, averagertt, current_probe_temp,
-                          success_probe, fail_probe, flag, &current_temp, pid);
+                          success_probe, fail_probe, flag, pid);
             select_result = readable_timeo(sockfd, 0);
         } while (select_result > 0);
     }
@@ -1683,8 +1690,7 @@ proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
         unsigned long *minrtt, unsigned long *maxrtt,
         unsigned long *sumrtt, unsigned long *averagertt,
         unsigned long current_probe, int success_probe, int fail_probe,
-        int flag, struct pingProbeHistoryTable_data **current_temp,
-        pid_t pid)
+        int flag, pid_t pid)
 {
     int             hlen1 = 0, icmplen = 0;
     unsigned long   rtt = 0;
@@ -1692,7 +1698,6 @@ proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
     struct ip      *ip = NULL;
     struct icmp    *icmp = NULL;
     struct timeval *tvsend = NULL;
-    struct pingProbeHistoryTable_data *temp = NULL;
     static int      probeFailed = 0;
     static int      testFailed = 0;
     static int      series = 0;
@@ -1783,67 +1788,7 @@ proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
                                       &StorageNew->pingResultsLastGoodProbeLen),
                                11);
 
-            temp = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
-
-            temp->pingCtlOwnerIndex =
-                (char *) malloc(item->pingCtlOwnerIndexLen + 1);
-            memcpy(temp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
-                   item->pingCtlOwnerIndexLen + 1);
-            temp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
-            temp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
-
-            temp->pingCtlTestName =
-                (char *) malloc(item->pingCtlTestNameLen + 1);
-            memcpy(temp->pingCtlTestName, item->pingCtlTestName,
-                   item->pingCtlTestNameLen + 1);
-            temp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
-            temp->pingCtlTestNameLen = item->pingCtlTestNameLen;
-
-            {
-            /* add lock to protect */
-            pthread_mutex_t counter_mutex = PTHREAD_MUTEX_INITIALIZER;
-            pthread_mutex_lock(&counter_mutex);
-            if (item->pingProbeHistoryMaxIndex >=
-                (unsigned long) (2147483647))
-                item->pingProbeHistoryMaxIndex = 0;
-            temp->pingProbeHistoryIndex =
-                ++(item->pingProbeHistoryMaxIndex);
-            pthread_mutex_unlock(&counter_mutex);
-            }
-
-            temp->pingProbeHistoryResponse = rtt;
-            temp->pingProbeHistoryStatus = 1;
-            temp->pingProbeHistoryLastRC = 0;
-
-	    temp->pingProbeHistoryTime_time = timep;
-            temp->pingProbeHistoryTime = 
-                netsnmp_memdup(date_n_time(&timep,
-                                           &temp->pingProbeHistoryTimeLen),
-                               11);
-
-            if (item->pingProbeHis != NULL) {
-                if (pingProbeHistoryTable_count(item) >= item->pingCtlMaxRows)
-                    pingProbeHistoryTable_delLast(item);
-            }
-
-            if (pingProbeHistoryTable_add(temp) != SNMPERR_SUCCESS) {
-                DEBUGMSGTL(("pingProbeHistoryTable", "failed to add a row\n"));
-                free(temp->pingCtlOwnerIndex);
-                free(temp->pingCtlTestName);
-                free(temp->pingProbeHistoryTime);
-                free(temp);
-            } else {
-                if (item->pingProbeHis == NULL)
-                    item->pingProbeHis = temp;
-                else if (current_temp && *current_temp)
-                    (*current_temp)->next = temp;
-
-                if (current_temp)
-                    *current_temp = temp;
-
-                if (StorageNew->pingResultsSendProbes >= item->pingCtlProbeCount)
-                    temp->next = NULL;
-            }
+            _ping_record_history_row(item, rtt, 1, 0, timep);
         }
     } else if (flag == 1) {
         if (series == 0)
@@ -1873,67 +1818,8 @@ proc_v4(char *ptr, ssize_t len, struct timeval *tvrecv, time_t timep,
         StorageNew->pingResultsSendProbes =
             StorageNew->pingResultsSendProbes + 1;
 
-
-
-        temp = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
-
-        temp->pingCtlOwnerIndex =
-            (char *) malloc(item->pingCtlOwnerIndexLen + 1);
-        memcpy(temp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
-               item->pingCtlOwnerIndexLen + 1);
-        temp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
-        temp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
-
-        temp->pingCtlTestName =
-            (char *) malloc(item->pingCtlTestNameLen + 1);
-        memcpy(temp->pingCtlTestName, item->pingCtlTestName,
-               item->pingCtlTestNameLen + 1);
-        temp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
-        temp->pingCtlTestNameLen = item->pingCtlTestNameLen;
-
-        {
-        /* add lock to protect */
-        pthread_mutex_t counter_mutex = PTHREAD_MUTEX_INITIALIZER;
-        pthread_mutex_lock(&counter_mutex);
-        temp->pingProbeHistoryIndex = ++(item->pingProbeHistoryMaxIndex);
-        pthread_mutex_unlock(&counter_mutex);
-        /* end */
-        }
-
-        temp->pingProbeHistoryResponse = item->pingCtlTimeOut * 1000;
-        temp->pingProbeHistoryStatus = 4;
-        temp->pingProbeHistoryLastRC = 1;
-
-	temp->pingProbeHistoryTime_time = timep;
-	temp->pingProbeHistoryTime =
-            netsnmp_memdup(date_n_time(&timep, &temp->pingProbeHistoryTimeLen),
-                           11);
-
-        if (item->pingProbeHis != NULL) {
-            if (pingProbeHistoryTable_count(item) >= item->pingCtlMaxRows) {
-                pingProbeHistoryTable_delLast(item);
-            }
-        }
-
-        if (pingProbeHistoryTable_add(temp) != SNMPERR_SUCCESS) {
-            DEBUGMSGTL(("pingProbeHistoryTable", "failed to add a row\n"));
-            free(temp->pingCtlOwnerIndex);
-            free(temp->pingCtlTestName);
-            free(temp->pingProbeHistoryTime);
-            free(temp);
-        } else {
-            if (item->pingProbeHis == NULL)
-                item->pingProbeHis = temp;
-            else if (current_temp && *current_temp)
-                (*current_temp)->next = temp;
-
-            if (current_temp)
-                *current_temp = temp;
-
-            if (StorageNew->pingResultsSendProbes >= item->pingCtlProbeCount) {
-                temp->next = NULL;
-            }
-        }
+        _ping_record_history_row(item, item->pingCtlTimeOut * 1000, 4, 1,
+                                 timep);
 
         if ((item->
              pingCtlTrapGeneration[0] & PINGTRAPGENERATION_PROBEFAILED) !=
@@ -5317,71 +5203,6 @@ setup(int icmp_sock, int options, int uid, int timeout, int preload,
     }
 }
 
-static struct pingProbeHistoryTable_data *
-add_history_row(struct pingCtlTable_data *item, time_t timep)
-{
-    struct pingProbeHistoryTable_data *temp;
-
-    temp = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
-    if (!temp)
-        return NULL;
-
-    temp->pingCtlOwnerIndex = malloc(item->pingCtlOwnerIndexLen + 1);
-    temp->pingCtlTestName = malloc(item->pingCtlTestNameLen + 1);
-
-    if (!temp->pingCtlOwnerIndex || !temp->pingCtlTestName)
-        goto fail;
-
-    memcpy(temp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
-           item->pingCtlOwnerIndexLen + 1);
-    temp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
-    temp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
-
-    memcpy(temp->pingCtlTestName, item->pingCtlTestName,
-           item->pingCtlTestNameLen + 1);
-    temp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
-    temp->pingCtlTestNameLen = item->pingCtlTestNameLen;
-
-    {
-        /* add lock to protect */
-        pthread_mutex_t counter_mutex =
-            PTHREAD_MUTEX_INITIALIZER;
-        pthread_mutex_lock(&counter_mutex);
-        temp->pingProbeHistoryIndex =
-            ++(item->pingProbeHistoryMaxIndex);
-        pthread_mutex_unlock(&counter_mutex);
-        /* end */
-    }
-
-    temp->pingProbeHistoryResponse = item->pingCtlTimeOut * 1000;
-    temp->pingProbeHistoryStatus = 4;
-    temp->pingProbeHistoryLastRC = 1;
-    temp->pingProbeHistoryTime_time = timep;
-    temp->pingProbeHistoryTime =
-        netsnmp_memdup(date_n_time(&timep,
-                                   &temp->pingProbeHistoryTimeLen),
-                       11);
-
-    if (item->pingProbeHis &&
-        pingProbeHistoryTable_count(item) >= item->pingCtlMaxRows) {
-        pingProbeHistoryTable_delLast(item);
-    }
-
-    if (pingProbeHistoryTable_add(temp) != SNMPERR_SUCCESS) {
-        DEBUGMSGTL(("pingProbeHistoryTable", "failed to add a row\n"));
-        goto fail;
-    }
-
-    return temp;
-
-fail:
-    free(temp->pingCtlOwnerIndex);
-    free(temp->pingCtlTestName);
-    free(temp->pingProbeHistoryTime);
-    free(temp);
-    return NULL;
-}
-
 void
 main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
           __u8 * packet, int packlen, int cmsglen, char *cmsgbuf,
@@ -5428,7 +5249,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
     cur_time.tv_usec = 0;
 
     {
-    struct pingProbeHistoryTable_data *current_temp = NULL;
     static int      probeFailed = 0;
     static int      testFailed = 0;
     static int      series = 0;
@@ -5573,7 +5393,6 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                     break;
                 if (errno == EWOULDBLOCK) {
                     struct pingResultsTable_data *StorageNew = NULL;
-                    struct pingProbeHistoryTable_data *temp = NULL;
                     netsnmp_variable_list *vars = NULL;
 
                     if (series == 0)
@@ -5599,22 +5418,9 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                     StorageNew->pingResultsSendProbes =
                         StorageNew->pingResultsSendProbes + 1;
 
-                    if (item->pingCtlMaxRows != 0) {
-                        temp = add_history_row(item, timep);
-                        if (temp) {
-                            if (item->pingProbeHis == NULL)
-                                item->pingProbeHis = temp;
-                            else if (current_temp)
-                                current_temp->next = temp;
-
-                            current_temp = temp;
-
-                            if (StorageNew->pingResultsSendProbes >=
-                                item->pingCtlProbeCount) {
-                                current_temp->next = NULL;
-                            }
-                        }
-                    }
+                    _ping_record_history_row(item,
+                                             item->pingCtlTimeOut * 1000,
+                                             4, 1, timep);
                     if ((item->
                          pingCtlTrapGeneration[0] &
                          PINGTRAPGENERATION_PROBEFAILED) != 0) {
@@ -5648,7 +5454,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                                 ident, &acked, &nreceived, &nrepeats,
                                 &ntransmitted, &nchecksum, &nerrors, &tmin,
                                 &tmax, &tsum, &tsum2, &confirm_flag,
-                                &confirm, &pipesize, &current_temp);
+                                &confirm, &pipesize);
             }
 
             /*
@@ -5718,8 +5524,7 @@ gather_statistics(int *series, struct pingCtlTable_data *item, __u8 * ptr,
                   __u16 * acked, long *nreceived, long *nrepeats,
                   long *ntransmitted, long *nchecksum, long *tmin,
                   long *tmax, long long *tsum, long long *tsum2,
-                  int *confirm_flag, int *confirm, int *pipesize,
-                  struct pingProbeHistoryTable_data **current_temp)
+                  int *confirm_flag, int *confirm, int *pipesize)
 {
     int             dupflag = 0;
     long            triptime = 0;
@@ -5727,7 +5532,6 @@ gather_statistics(int *series, struct pingCtlTable_data *item, __u8 * ptr,
 
     netsnmp_variable_list *vars = NULL;
     struct pingResultsTable_data *StorageNew = NULL;
-    struct pingProbeHistoryTable_data *temp = NULL;
     ++(*nreceived);
     *series = 0;
     if (!csfailed)
@@ -5868,70 +5672,7 @@ gather_statistics(int *series, struct pingCtlTable_data *item, __u8 * ptr,
                        11);
 
     /* ProbeHistory               */
-    if (item->pingCtlMaxRows != 0) {
-        temp = SNMP_MALLOC_STRUCT(pingProbeHistoryTable_data);
-
-        temp->pingCtlOwnerIndex =
-            (char *) malloc(item->pingCtlOwnerIndexLen + 1);
-        memcpy(temp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
-               item->pingCtlOwnerIndexLen + 1);
-        temp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
-        temp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
-
-        temp->pingCtlTestName =
-            (char *) malloc(item->pingCtlTestNameLen + 1);
-        memcpy(temp->pingCtlTestName, item->pingCtlTestName,
-               item->pingCtlTestNameLen + 1);
-        temp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
-        temp->pingCtlTestNameLen = item->pingCtlTestNameLen;
-
-        {
-        /* add lock to protect */
-        pthread_mutex_t counter_mutex = PTHREAD_MUTEX_INITIALIZER;
-        pthread_mutex_lock(&counter_mutex);
-        if (item->pingProbeHistoryMaxIndex >= (unsigned long) (2147483647))
-            item->pingProbeHistoryMaxIndex = 0;
-        temp->pingProbeHistoryIndex = ++(item->pingProbeHistoryMaxIndex);
-        pthread_mutex_unlock(&counter_mutex);
-        /* end */
-        }
-
-        temp->pingProbeHistoryResponse = triptime;
-        temp->pingProbeHistoryStatus = 1;
-        temp->pingProbeHistoryLastRC = 0;
-
-	temp->pingProbeHistoryTime_time = timep;
-	temp->pingProbeHistoryTime =
-            netsnmp_memdup(date_n_time(&timep, &temp->pingProbeHistoryTimeLen),
-                           11);
-
-        if (item->pingProbeHis != NULL) {
-            if (pingProbeHistoryTable_count(item) >= item->pingCtlMaxRows) {
-                pingProbeHistoryTable_delLast(item);
-            }
-        }
-
-        if (pingProbeHistoryTable_add(temp) != SNMPERR_SUCCESS) {
-            DEBUGMSGTL(("pingProbeHistoryTable", "failed to add a row\n"));
-            free(temp->pingCtlOwnerIndex);
-            free(temp->pingCtlTestName);
-            free(temp->pingProbeHistoryTime);
-            free(temp);
-        } else {
-            if (item->pingProbeHis == NULL)
-                item->pingProbeHis = temp;
-            else if (current_temp && *current_temp)
-                (*current_temp)->next = temp;
-
-            if (current_temp)
-                *current_temp = temp;
-
-            if (StorageNew->pingResultsSendProbes >= item->pingCtlProbeCount) {
-                temp->next = NULL;
-            }
-        }
-
-    }
+    _ping_record_history_row(item, triptime, 1, 0, timep);
     return 0;
 }
 
@@ -6202,8 +5943,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
             int *ident, __u16 * acked, long *nreceived, long *nrepeats,
             long *ntransmitted, long *nchecksum, long *nerrors, long *tmin,
             long *tmax, long long *tsum, long long *tsum2,
-            int *confirm_flag, int *confirm, int *pipesize,
-            struct pingProbeHistoryTable_data **current_temp)
+            int *confirm_flag, int *confirm, int *pipesize)
 {
     struct sockaddr_in6 *from = addr;
     __u8           *buf = msg->msg_iov->iov_base;
@@ -6241,7 +5981,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
                               datalen, timing, outpack, rtt, acked,
                               nreceived, nrepeats, ntransmitted, nchecksum,
                               tmin, tmax, tsum, tsum2, confirm_flag,
-                              confirm, pipesize, current_temp))
+                              confirm, pipesize))
             return 0;
     } else {
         int             nexthdr;
