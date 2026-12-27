@@ -93,6 +93,64 @@ test_main(void)
     init_pingResultsTable();
     init_pingProbeHistoryTable();
 
+    /* Parser error paths must free prior fields without leaking */
+    {
+        char c_empty[] = "";
+        char c_one[] = "\"o\"";
+        char c_tfill[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2";
+        char c_tgen[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3";
+        char c_ttype[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3 \"\" 1 1";
+        char c_tdescr[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3 \"\" 1 1 .0.0";
+        char c_tsrc[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3 \"\" 1 1 .0.0 \"d\" 1";
+        char c_trow[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3 \"\" 1 1 .0.0 \"d\" 1 \"\" 0 2 0";
+        char c_other[] = "\"o\" \"n\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 1 \"\" 1 1 .0.0 \"d\" 1 \"\" 0 2 0 2 0";
+        struct pingCtlTable_data *ctl_other;
+        char r_empty[] = "";
+        char r_one[] = "\"o\"";
+        char r_taddr[] = "\"o\" \"n\" 1 1";
+        char r_tlast[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" 1 2 3 4 5 6";
+        char h_empty[] = "";
+        char h_two[] = "\"o\" \"n\"";
+        char h_ttime[] = "\"o\" \"n\" 1 5 1 0";
+
+        parse_pingCtlTable("pingCtlTable", NULL);
+        parse_pingCtlTable("pingCtlTable", c_empty);
+        parse_pingCtlTable("pingCtlTable", c_one);
+        parse_pingCtlTable("pingCtlTable", c_tfill);
+        parse_pingCtlTable("pingCtlTable", c_tgen);
+        parse_pingCtlTable("pingCtlTable", c_ttype);
+        parse_pingCtlTable("pingCtlTable", c_tdescr);
+        parse_pingCtlTable("pingCtlTable", c_tsrc);
+        parse_pingCtlTable("pingCtlTable", c_trow);
+        OK(pingCtlTableStorage == NULL,
+           "parse_pingCtlTable rejects malformed/truncated lines without leaks");
+
+        parse_pingCtlTable("pingCtlTable", c_other);
+        ctl_other = pingCtlTableStorage ?
+            (struct pingCtlTable_data *)pingCtlTableStorage->data : NULL;
+        OK(ctl_other && ctl_other->storageType == ST_NONVOLATILE &&
+           ctl_other->pingCtlStorageType == ST_NONVOLATILE,
+           "parse_pingCtlTable treats storage type other(1) as nonVolatile(3)");
+        if (ctl_other)
+            pingCtlTable_cleaner(pingCtlTableStorage);
+        pingCtlTableStorage = NULL;
+
+        parse_pingResultsTable("pingResultsTable", NULL);
+        parse_pingResultsTable("pingResultsTable", r_empty);
+        parse_pingResultsTable("pingResultsTable", r_one);
+        parse_pingResultsTable("pingResultsTable", r_taddr);
+        parse_pingResultsTable("pingResultsTable", r_tlast);
+        OK(pingResultsTableStorage == NULL,
+           "parse_pingResultsTable rejects malformed/truncated lines without leaks");
+
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", NULL);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", h_empty);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", h_two);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", h_ttime);
+        OK(pingProbeHistoryTableStorage == NULL,
+           "parse_pingProbeHistoryTable rejects malformed/truncated lines without leaks");
+    }
+
     /* Prefix bounds in _del/_count and double-init/shutdown/empty store */
     {
         char r_short[] = "\"o\" \"a\" 1 1 \"127.0.0.1\" 1 2 3 4 5 6 \"\"";
@@ -197,6 +255,199 @@ test_main(void)
             }
             OK(reg_ok && unreg_ok,
                "shutdown_ping*Table unregisters all variable2 column OIDs");
+        }
+    }
+
+            /* ST_VOLATILE skip and ST_PERMANENT round-trip across all 3 ping tables */
+    {
+        char            pdir[128], pfile[256];
+        char            pr_bad_ow[96], pr_bad_st[] = "\"po\" \"pn\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102 99";
+        char            ph_bad_ow[96], ph_bad_st[] = "\"po\" \"pn\" 1 10 1 0 0x07d00102 bad";
+        char            bad_ow[40];
+        struct pingCtlTable_data *p_vol, *p_perm, *p_nv;
+        struct header_complex_index *hc;
+        FILE           *fp;
+        char            line[2048];
+        int             saw_pvol = 0, saw_pperm = 0;
+        int             saw_rvol = 0, saw_rperm = 0;
+        int             saw_hvol = 0, saw_hperm = 0;
+
+        pingProbeHistoryTable_cleaner(pingProbeHistoryTableStorage);
+        pingProbeHistoryTableStorage = NULL;
+        pingResultsTable_cleaner(pingResultsTableStorage);
+        pingResultsTableStorage = NULL;
+        pingCtlTable_cleaner(pingCtlTableStorage);
+        pingCtlTableStorage = NULL;
+
+        memset(bad_ow, 'p', 33);
+        bad_ow[33] = '\0';
+        snprintf(pr_bad_ow, sizeof(pr_bad_ow),
+                 "\"%s\" \"pn\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102", bad_ow);
+        snprintf(ph_bad_ow, sizeof(ph_bad_ow),
+                 "\"%s\" \"pn\" 1 10 1 0 0x07d00102", bad_ow);
+        parse_pingResultsTable("pingResultsTable", pr_bad_ow);
+        parse_pingResultsTable("pingResultsTable", pr_bad_st);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", ph_bad_ow);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", ph_bad_st);
+        OK(pingResultsTableStorage == NULL &&
+           pingProbeHistoryTableStorage == NULL,
+           "parse_pingResults/HistoryTable reject oversized indexes and invalid storageType");
+
+        p_vol = _t140_make_ctl("stp", "pvol");
+        p_perm = _t140_make_ctl("stp", "pperm");
+        if (p_vol) {
+            p_vol->storageType = ST_VOLATILE;
+            p_vol->pingCtlStorageType = ST_VOLATILE;
+        }
+        if (p_perm) {
+            p_perm->storageType = ST_PERMANENT;
+            p_perm->pingCtlStorageType = ST_PERMANENT;
+            p_perm->pingCtlRowStatus = RS_ACTIVE;
+        }
+        {
+            char rv[] = "\"stp\" \"rvol\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102 2";
+            char rp[] = "\"stp\" \"rperm\" 3 1 \"127.0.0.2\" 2 2 2 1 1 4 0x07d00102 4";
+            char hv[] = "\"stp\" \"hvol\" 1 10 1 0 0x07d00102 2";
+            char hp[] = "\"stp\" \"hperm\" 1 20 1 0 0x07d00102 4";
+
+            parse_pingResultsTable("pingResultsTable", rv);
+            parse_pingResultsTable("pingResultsTable", rp);
+            parse_pingProbeHistoryTable("pingProbeHistoryTable", hv);
+            parse_pingProbeHistoryTable("pingProbeHistoryTable", hp);
+        }
+
+#ifndef WIN32
+        strlcpy(pdir, "/tmp/netsnmp_t140_XXXXXX", sizeof(pdir));
+        if (mkdtemp(pdir) != NULL) {
+#else
+        snprintf(pdir, sizeof(pdir), "%s\\netsnmp_t140_%lu",
+                 getenv("TEMP") ? getenv("TEMP") : ".",
+                 (unsigned long)GetCurrentProcessId());
+        if (mkdirhier(pdir, 0700, 0) == 0) {
+#endif
+            snprintf(pfile, sizeof(pfile), "%s/T140ping.conf", pdir);
+            unlink(pfile);
+            set_persistent_directory(pdir);
+            netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                   NETSNMP_DS_LIB_DONT_PERSIST_STATE, 0);
+            store_pingCtlTable(0, 0, NULL, NULL);
+            store_pingResultsTable(0, 0, NULL, NULL);
+            store_pingProbeHistoryTable(0, 0, NULL, NULL);
+
+            OK(p_perm != NULL && p_perm->pingCtlRowStatus == RS_ACTIVE,
+               "store_pingCtlTable keeps live RS_ACTIVE unchanged on ST_PERMANENT row");
+
+            pingProbeHistoryTable_cleaner(pingProbeHistoryTableStorage);
+            pingProbeHistoryTableStorage = NULL;
+            pingResultsTable_cleaner(pingResultsTableStorage);
+            pingResultsTableStorage = NULL;
+            pingCtlTable_cleaner(pingCtlTableStorage);
+            pingCtlTableStorage = NULL;
+
+            fp = fopen(pfile, "r");
+            if (fp) {
+                while (fgets(line, sizeof(line), fp) != NULL) {
+                    char *nl = strchr(line, '\n');
+                    if (nl)
+                        *nl = '\0';
+                    if (strncmp(line, "pingCtlTable ", 13) == 0) {
+                        char *pay = skip_white(line + 13);
+                        if (pay && strstr(pay, "\"pvol\""))
+                            saw_pvol = 1;
+                        if (pay && strstr(pay, "\"pperm\""))
+                            saw_pperm = 1;
+                        if (pay)
+                            parse_pingCtlTable("pingCtlTable", pay);
+                    } else if (strncmp(line, "pingResultsTable ", 17) == 0) {
+                        char *pay = skip_white(line + 17);
+                        if (pay && strstr(pay, "\"rvol\""))
+                            saw_rvol = 1;
+                        if (pay && strstr(pay, "\"rperm\""))
+                            saw_rperm = 1;
+                        if (pay)
+                            parse_pingResultsTable("pingResultsTable", pay);
+                    } else if (strncmp(line, "pingProbeHistoryTable ", 22) == 0) {
+                        char *pay = skip_white(line + 22);
+                        if (pay && strstr(pay, "\"hvol\""))
+                            saw_hvol = 1;
+                        if (pay && strstr(pay, "\"hperm\""))
+                            saw_hperm = 1;
+                        if (pay)
+                            parse_pingProbeHistoryTable("pingProbeHistoryTable", pay);
+                    }
+                }
+                fclose(fp);
+            }
+            unlink(pfile);
+#ifdef WIN32
+            RemoveDirectory(pdir);
+#else
+            rmdir(pdir);
+#endif
+            netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                   NETSNMP_DS_LIB_DONT_PERSIST_STATE, 1);
+
+            p_nv = p_perm = NULL;
+            for (hc = pingCtlTableStorage; hc; hc = hc->next) {
+                struct pingCtlTable_data *p = (struct pingCtlTable_data *)hc->data;
+                if (p && strcmp(p->pingCtlTestName, "pperm") == 0)
+                    p_perm = p;
+                else if (p && strcmp(p->pingCtlTestName, "pvol") == 0)
+                    p_nv = p;
+            }
+            {
+                struct pingResultsTable_data *rp_res =
+                    pingResultsTableStorage ?
+                    (struct pingResultsTable_data *)pingResultsTableStorage->data :
+                    NULL;
+                struct pingProbeHistoryTable_data *hp_res =
+                    pingProbeHistoryTableStorage ?
+                    (struct pingProbeHistoryTable_data *)
+                    pingProbeHistoryTableStorage->data : NULL;
+
+                OK(!saw_pvol && saw_pperm && !saw_rvol && saw_rperm &&
+                   !saw_hvol && saw_hperm && p_nv == NULL &&
+                   p_perm && p_perm->storageType == ST_PERMANENT &&
+                   p_perm->pingCtlRowStatus == RS_NOTINSERVICE &&
+                   rp_res && rp_res->storageType == ST_PERMANENT &&
+                   hp_res && hp_res->storageType == ST_PERMANENT,
+                   "store_ping*Table skip ST_VOLATILE and round-trip ST_PERMANENT");
+            }
+        } else {
+            OK(1, "skip store_pingCtlTable without temp persistent dir");
+            OK(1, "skip store_ping*Table round-trip without temp persistent dir");
+        }
+        pingProbeHistoryTable_cleaner(pingProbeHistoryTableStorage);
+        pingProbeHistoryTableStorage = NULL;
+        pingResultsTable_cleaner(pingResultsTableStorage);
+        pingResultsTableStorage = NULL;
+        pingCtlTable_cleaner(pingCtlTableStorage);
+        pingCtlTableStorage = NULL;
+
+        /* parse_pingCtlTable rejects >32-byte owner/testName and allows empty testName */
+        {
+            char o_long[128];
+            char n_empty[] = "\"o140\" \"\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char n_long[128];
+            struct pingCtlTable_data *parsed;
+
+            snprintf(o_long, sizeof(o_long),
+                     "\"123456789012345678901234567890123\" \"t\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3");
+            parse_pingCtlTable("pingCtlTable", o_long);
+            snprintf(n_long, sizeof(n_long),
+                     "\"o140\" \"123456789012345678901234567890123\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3");
+            parse_pingCtlTable("pingCtlTable", n_long);
+            OK(pingCtlTableStorage == NULL,
+               "parse_pingCtlTable rejects >32-byte owner and >32-byte testName");
+
+            parse_pingCtlTable("pingCtlTable", n_empty);
+            parsed = pingCtlTableStorage ?
+                (struct pingCtlTable_data *)pingCtlTableStorage->data : NULL;
+            OK(parsed != NULL && parsed->pingCtlTestName != NULL &&
+               parsed->pingCtlTestNameLen == 0,
+               "parse_pingCtlTable accepts empty pingCtlTestName");
+            pingCtlTable_cleaner(pingCtlTableStorage);
+            pingCtlTableStorage = NULL;
         }
     }
 

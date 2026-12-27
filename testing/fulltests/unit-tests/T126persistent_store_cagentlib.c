@@ -1341,14 +1341,56 @@ run_t126(void)
     {
         char            ok[] =
             "\"lo\" \"prok\" 2 1 \"127.0.0.1\" 10 30 20 4 5 900 0x07d00102";
-        char           *over =
-            t126_fmt_with_hex("\"lo\" \"prover\" 1 1 ", 2100,
-                              " 10 20 15 3 3 500 0x01020304");
+        struct pingResultsTable_data *pr_big;
 
         parse_pingResultsTable("pingResultsTable", ok);
-        if (over) {
-            parse_pingResultsTable("pingResultsTable", over);
-            free(over);
+        pr_big = SNMP_MALLOC_TYPEDEF(struct pingResultsTable_data);
+        if (pr_big) {
+            netsnmp_variable_list *vars = NULL;
+
+            pr_big->pingCtlOwnerIndex = strdup("lo");
+            pr_big->pingCtlOwnerIndexLen = 2;
+            pr_big->pingCtlTestName = strdup("prover");
+            pr_big->pingCtlTestNameLen = 6;
+            pr_big->pingResultsOperStatus = 1;
+            pr_big->pingResultsIpTargetAddressType = 1;
+            pr_big->pingResultsIpTargetAddressLen = 2100;
+            pr_big->pingResultsIpTargetAddress =
+                malloc(pr_big->pingResultsIpTargetAddressLen);
+            if (pr_big->pingResultsIpTargetAddress)
+                memset(pr_big->pingResultsIpTargetAddress, '\x0a',
+                       pr_big->pingResultsIpTargetAddressLen);
+            pr_big->pingResultsMinRtt = 10;
+            pr_big->pingResultsMaxRtt = 20;
+            pr_big->pingResultsAverageRtt = 15;
+            pr_big->pingResultsProbeResponses = 3;
+            pr_big->pingResultsSendProbes = 3;
+            pr_big->pingResultsRttSumOfSquares = 500;
+            pr_big->pingResultsLastGoodProbeLen = 4;
+            pr_big->pingResultsLastGoodProbe =
+                malloc(pr_big->pingResultsLastGoodProbeLen);
+            if (pr_big->pingResultsLastGoodProbe)
+                memcpy(pr_big->pingResultsLastGoodProbe, "\x01\x02\x03\x04", 4);
+            pr_big->storageType = ST_NONVOLATILE;
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      pr_big->pingCtlOwnerIndex,
+                                      pr_big->pingCtlOwnerIndexLen);
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      pr_big->pingCtlTestName,
+                                      pr_big->pingCtlTestNameLen);
+            if (!pr_big->pingCtlOwnerIndex ||
+                !pr_big->pingCtlTestName ||
+                !pr_big->pingResultsIpTargetAddress ||
+                !pr_big->pingResultsLastGoodProbe ||
+                header_complex_add_data(&pingResultsTableStorage, vars,
+                                        pr_big) == NULL) {
+                snmp_free_varbind(vars);
+                free(pr_big->pingCtlOwnerIndex);
+                free(pr_big->pingCtlTestName);
+                free(pr_big->pingResultsIpTargetAddress);
+                free(pr_big->pingResultsLastGoodProbe);
+                free(pr_big);
+            }
         }
         store_pingResultsTable(0, 0, NULL, NULL);
         t126_clear_ping_results();
@@ -1999,8 +2041,8 @@ run_t126(void)
                                                               "\"pascii\"",
                                                               &alen);
 
-            OK(p_big != NULL && p_big->pingCtlRowStatus == RS_NOTINSERVICE,
-               "store_pingCtlTable transitions active row to notInService");
+            OK(p_big != NULL && p_big->pingCtlRowStatus == RS_ACTIVE,
+               "store_pingCtlTable preserves live active row status");
             OK(payload != NULL && llen > SNMP_MAXBUF,
                "store_pingCtlTable persists >4096-byte hex row cleanly");
             OK(apayload != NULL && alen > SNMP_MAXBUF,
@@ -2017,7 +2059,8 @@ run_t126(void)
                    rp->pingCtlDataFill != NULL &&
                    (unsigned char)rp->pingCtlDataFill[0] == '\x0a' &&
                    (unsigned char)rp->pingCtlDataFill[2099] == '\x0a' &&
-                   rp->pingProbeHistoryMaxIndex == 77,
+                   rp->pingProbeHistoryMaxIndex == 77 &&
+                   rp->pingCtlRowStatus == RS_NOTINSERVICE,
                    "parse_pingCtlTable reloads >4096-byte hex row intact");
                 free(payload);
             }

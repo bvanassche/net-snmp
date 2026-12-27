@@ -16,6 +16,13 @@
 /*
  * This should always be included first before anything else 
  */
+#include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-includes.h>
+#include <net-snmp/net-snmp-features.h>
+#include <net-snmp/agent/net-snmp-agent-includes.h>
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
+#include <errno.h>
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -27,17 +34,6 @@
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
 #endif
-
-
-
-
-#include <net-snmp/net-snmp-config.h>
-#include <net-snmp/net-snmp-includes.h>
-#include <net-snmp/net-snmp-features.h>
-#include <net-snmp/agent/net-snmp-agent-includes.h>
-
-netsnmp_feature_require(snmpd_unregister_config_handler);
-
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
 #include "pingProbeHistoryTable.h"
@@ -182,55 +178,102 @@ parse_pingProbeHistoryTable(const char *token, char *line)
         return;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingCtlOwnerIndex");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlOwnerIndex,
                               &StorageTmp->pingCtlOwnerIndexLen);
-    if (StorageTmp->pingCtlOwnerIndex == NULL) {
+    if (StorageTmp->pingCtlOwnerIndex == NULL ||
+        StorageTmp->pingCtlOwnerIndexLen > 32) {
         config_perror("invalid specification for pingCtlOwnerIndex");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingCtlTestName");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlTestName,
                               &StorageTmp->pingCtlTestNameLen);
-    if (StorageTmp->pingCtlTestName == NULL) {
+    if (StorageTmp->pingCtlTestName == NULL ||
+        StorageTmp->pingCtlTestNameLen > 32) {
         config_perror("invalid specification for pingCtlTestName");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingProbeHistoryIndex");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingProbeHistoryIndex);
+    if (line == NULL) {
+        config_perror("invalid specification for pingProbeHistoryResponse");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingProbeHistoryResponse);
+    if (line == NULL) {
+        config_perror("invalid specification for pingProbeHistoryStatus");
+        goto out;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->pingProbeHistoryStatus);
+    if (line == NULL) {
+        config_perror("invalid specification for pingProbeHistoryLastRC");
+        goto out;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->pingProbeHistoryLastRC);
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingProbeHistoryTime");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingProbeHistoryTime,
                               &StorageTmp->pingProbeHistoryTimeLen);
     if (StorageTmp->pingProbeHistoryTime == NULL) {
         config_perror("invalid specification for pingProbeHistoryTime");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    StorageTmp->storageType = ST_NONVOLATILE;
+    line = skip_white(line);
+    if (line != NULL) {
+        char *endp = NULL;
+        long st;
 
-    pingProbeHistoryTable_inadd(StorageTmp);
-
-    /* pingProbeHistoryTable_cleaner(pingProbeHistoryTableStorage); */
+        errno = 0;
+        st = strtol(line, &endp, 10);
+        if (errno != 0 || endp == line ||
+            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+            st < ST_OTHER || st > ST_READONLY) {
+            config_perror("invalid specification for pingProbeHistoryStorageType");
+            goto out;
+        }
+        StorageTmp->storageType = (int) st;
+    }
+    if (pingProbeHistoryTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+        config_perror("failed to add pingProbeHistoryTable entry");
+        goto out;
+    }
 
     DEBUGMSGTL(("pingProbeHistoryTable", "done.\n"));
+    return;
+
+out:
+    free_pingProbeHistoryTable_data(StorageTmp);
 }
 
 
@@ -262,7 +305,8 @@ store_pingProbeHistoryTable(int majorID, int minorID, void *serverarg,
          hcindex = hcindex->next) {
         StorageTmp = (struct pingProbeHistoryTable_data *) hcindex->data;
 
-        if (StorageTmp->storageType != ST_READONLY) {
+        if (StorageTmp->storageType == ST_NONVOLATILE ||
+            StorageTmp->storageType == ST_PERMANENT) {
             memset(line, 0, sizeof(line));
             strcat(line, "pingProbeHistoryTable ");
             cptr = line + strlen(line);
@@ -300,6 +344,11 @@ store_pingProbeHistoryTable(int majorID, int minorID, void *serverarg,
                                         &StorageTmp->pingProbeHistoryTime,
                                         &StorageTmp->
                                         pingProbeHistoryTimeLen);
+            if (StorageTmp->storageType != ST_NONVOLATILE)
+                cptr =
+                    read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                                 (long) StorageTmp->
+                                                 storageType);
 
             if (cptr)
                 snmpd_store_config(line);

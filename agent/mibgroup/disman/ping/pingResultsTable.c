@@ -16,6 +16,15 @@
  * This should always be included first before anything else 
  */
 
+#include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-includes.h>
+#include <net-snmp/net-snmp-features.h>
+#include <net-snmp/agent/net-snmp-agent-includes.h>
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
+
+#include <ctype.h>
+#include <errno.h>
 #ifdef HAVE_STDLIB_H
 #include <stdlib.h>
 #endif
@@ -27,17 +36,6 @@
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
 #endif
-
-
-
-
-#include <net-snmp/net-snmp-config.h>
-#include <net-snmp/net-snmp-includes.h>
-#include <net-snmp/net-snmp-features.h>
-#include <net-snmp/agent/net-snmp-agent-includes.h>
-
-netsnmp_feature_require(snmpd_unregister_config_handler);
-
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
 #include "pingProbeHistoryTable.h"
@@ -191,61 +189,111 @@ parse_pingResultsTable(const char *token, char *line)
         return;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingCtlOwnerIndex");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlOwnerIndex,
                               &StorageTmp->pingCtlOwnerIndexLen);
-    if (StorageTmp->pingCtlOwnerIndex == NULL) {
+    if (StorageTmp->pingCtlOwnerIndex == NULL ||
+        StorageTmp->pingCtlOwnerIndexLen > 32) {
         config_perror("invalid specification for pingCtlOwnerIndex");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingCtlTestName");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlTestName,
                               &StorageTmp->pingCtlTestNameLen);
-    if (StorageTmp->pingCtlTestName == NULL) {
+    if (StorageTmp->pingCtlTestName == NULL ||
+        StorageTmp->pingCtlTestNameLen > 32) {
         config_perror("invalid specification for pingCtlTestName");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsOperStatus");
+        goto out;
+    }
     line =
         read_config_read_data_long(line, &StorageTmp->pingResultsOperStatus);
+    if (line == NULL) {
+        config_perror
+            ("invalid specification for pingResultsIpTargetAddressType");
+        goto out;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->
                                    pingResultsIpTargetAddressType);
+    if (line == NULL) {
+        config_perror
+            ("invalid specification for pingResultsIpTargetAddress");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingResultsIpTargetAddress,
                               &StorageTmp->pingResultsIpTargetAddressLen);
-    if (StorageTmp->pingResultsIpTargetAddress == NULL) {
+    if (StorageTmp->pingResultsIpTargetAddress == NULL ||
+        StorageTmp->pingResultsIpTargetAddressLen > 255) {
         config_perror
             ("invalid specification for pingResultsIpTargetAddress");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsMinRtt");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsMinRtt);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsMaxRtt");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsMaxRtt);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsAverageRtt");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsAverageRtt);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsProbeResponses");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsProbeResponses);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsSendProbes");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsSendProbes);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsRttSumOfSquares");
+        goto out;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingResultsRttSumOfSquares);
+    if (line == NULL) {
+        config_perror("invalid specification for pingResultsLastGoodProbe");
+        goto out;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingResultsLastGoodProbe,
@@ -253,15 +301,35 @@ parse_pingResultsTable(const char *token, char *line)
     if (StorageTmp->pingResultsLastGoodProbe == NULL) {
         config_perror
             ("invalid specification for pingResultsLastGoodProbe!");
-        free(StorageTmp);
-        return;
+        goto out;
     }
 
-    pingResultsTable_inadd(StorageTmp);
+    StorageTmp->storageType = ST_NONVOLATILE;
+    line = skip_white(line);
+    if (line != NULL) {
+        char *endp = NULL;
+        long st;
 
-    /* pingResultsTable_cleaner(pingResultsTableStorage); */
+        errno = 0;
+        st = strtol(line, &endp, 10);
+        if (errno != 0 || endp == line ||
+            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+            st < ST_OTHER || st > ST_READONLY) {
+            config_perror("invalid specification for pingResultsStorageType");
+            goto out;
+        }
+        StorageTmp->storageType = (int) st;
+    }
+    if (pingResultsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+        config_perror("failed to add pingResultsTable entry");
+        goto out;
+    }
 
     DEBUGMSGTL(("pingResultsTable", "done.\n"));
+    return;
+
+out:
+    free_pingResultsTable_data(StorageTmp);
 }
 
 
@@ -293,7 +361,8 @@ store_pingResultsTable(int majorID, int minorID, void *serverarg,
          hcindex = hcindex->next) {
         StorageTmp = (struct pingResultsTable_data *) hcindex->data;
 
-        if (StorageTmp->storageType != ST_READONLY) {
+        if (StorageTmp->storageType == ST_NONVOLATILE ||
+            StorageTmp->storageType == ST_PERMANENT) {
             memset(line, 0, sizeof(line));
             strcat(line, "pingResultsTable ");
             cptr = line + strlen(line);
@@ -359,6 +428,11 @@ store_pingResultsTable(int majorID, int minorID, void *serverarg,
                                         pingResultsLastGoodProbe,
                                         &StorageTmp->
                                         pingResultsLastGoodProbeLen);
+            if (StorageTmp->storageType != ST_NONVOLATILE)
+                cptr =
+                    read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                                 (long) StorageTmp->
+                                                 storageType);
 
             if (cptr)
                 snmpd_store_config(line);
