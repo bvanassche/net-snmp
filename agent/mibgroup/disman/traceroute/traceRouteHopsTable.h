@@ -16,6 +16,7 @@
 #define TRACEROUTEHOPSTABLE_H
 
 config_require(header_complex);
+config_require(disman/traceroute/traceRouteCtlTable);
 
 /*
  * function declarations 

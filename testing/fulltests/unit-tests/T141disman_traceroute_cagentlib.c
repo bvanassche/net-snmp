@@ -2835,12 +2835,31 @@ test_main(void)
                        h2 != NULL && vlen_h2 == 0,
                        "empty LastGoodPath and LastGoodProbe return non-NULL empty OCTET STRING");
                 }
+                {
+                    struct traceRouteProbeHistoryTable_data *hp1, *hp2;
+
+                    other_ctl->traceRouteHops = other_hop;
+                    hp1 = _t141_make_hist("o141b", "keep", 1, 100);
+                    hp2 = _t141_make_hist("o141b", "keep", 2, 200);
+                    if (hp1 && hp2) {
+                        hp2->next = hp1;
+                        other_ctl->traceRouteProbeHis = hp2;
+                    }
+                    shutdown_traceRouteHopsTable();
+                    shutdown_traceRouteProbeHistoryTable();
+                    shutdown_traceRouteResultsTable();
+                    OK(ctl_t->traceRouteResults == NULL &&
+                       other_ctl->traceRouteHops == NULL &&
+                       other_ctl->traceRouteProbeHis == NULL,
+                       "child table cleaners clear parent pointers on live Ctl rows");
+                }
+            } else {
+                shutdown_traceRouteHopsTable();
+                shutdown_traceRouteProbeHistoryTable();
+                shutdown_traceRouteResultsTable();
             }
         }
 
-        shutdown_traceRouteHopsTable();
-        shutdown_traceRouteProbeHistoryTable();
-        shutdown_traceRouteResultsTable();
         shutdown_traceRouteCtlTable();
     }
 

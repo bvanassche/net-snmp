@@ -91,6 +91,25 @@ traceRouteHopsTable_cleaner(struct header_complex_index *thestuff)
         StorageDel = header_complex_extract_entry(&traceRouteHopsTableStorage,
                                                   hciptr);
         if (StorageDel != NULL) {
+#ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
+            struct header_complex_index *ctl_hci;
+
+            for (ctl_hci = traceRouteCtlTableStorage; ctl_hci;
+                 ctl_hci = ctl_hci->next) {
+                struct traceRouteCtlTable_data *ctl =
+                    (struct traceRouteCtlTable_data *) ctl_hci->data;
+                struct traceRouteHopsTable_data **pp;
+
+                if (!ctl)
+                    continue;
+                for (pp = &ctl->traceRouteHops; *pp != NULL; ) {
+                    if (*pp == StorageDel)
+                        *pp = StorageDel->next;
+                    else
+                        pp = &(*pp)->next;
+                }
+            }
+#endif
             free_traceRouteHopsTable_data(StorageDel);
         }
         DEBUGMSGTL(("traceRouteHopsTable", "cleaner  "));

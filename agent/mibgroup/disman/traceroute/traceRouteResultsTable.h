@@ -16,6 +16,7 @@
 
 
 config_require(header_complex);
+config_require(disman/traceroute/traceRouteCtlTable);
 
 extern struct header_complex_index *traceRouteCtlTableStorage;
 extern struct header_complex_index *traceRouteResultsTableStorage;
