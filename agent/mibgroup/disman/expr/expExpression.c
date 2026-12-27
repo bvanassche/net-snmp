@@ -4,6 +4,7 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include "agent_global_vars.h"
@@ -11,7 +12,12 @@
 #include "disman/expr/expObject.h"
 #include "utilities/iquery.h"
 
+netsnmp_feature_require(iquery);
+netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
+
 netsnmp_tdata *expr_table_data;
+static int     _expr_table_refs;
 
     /*
      * Initializes the container for the expExpression table,
@@ -23,9 +29,46 @@ init_expr_table_data(void)
     DEBUGMSGTL(("disman:expr:init", "init expression container\n"));
     if (!expr_table_data) {
          expr_table_data = netsnmp_tdata_create_table("expExpressionTable", 0);
+         if (!expr_table_data) {
+             snmp_log(LOG_ERR, "failed to create expExpressionTable\n");
+             return;
+         }
          DEBUGMSGTL(("disman:expr:init", "create expression container (%p)\n",
                                           expr_table_data));
     }
+}
+
+void
+expExpression_register_table(void)
+{
+    _expr_table_refs++;
+}
+
+void
+expExpression_cleanup_table(void)
+{
+    if (_expr_table_refs == 0 && expr_table_data) {
+        netsnmp_tdata_row *row;
+
+        while ((row = netsnmp_tdata_row_first(expr_table_data)) != NULL)
+            expExpression_removeEntry(row);
+        netsnmp_tdata_delete_table(expr_table_data);
+        expr_table_data = NULL;
+    }
+}
+
+void
+expExpression_unregister_table(void)
+{
+    if (_expr_table_refs > 0)
+        _expr_table_refs--;
+    expExpression_cleanup_table();
+}
+
+void
+shutdown_expExpression(void)
+{
+    expExpression_cleanup_table();
 }
 
 /** Initialize the expExpression module */

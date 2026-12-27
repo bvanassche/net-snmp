@@ -1,7 +1,10 @@
 #ifndef EXPSCALARS_H
 #define EXPSCALARS_H
 
+config_require(disman/expr/expExpression);
+
 void            init_expScalars(void);
+void            shutdown_expScalars(void);
 Netsnmp_Node_Handler handle_expResourceGroup;
 
 #define	EXP_RESOURCE_MIN_DELTA			1

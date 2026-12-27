@@ -5,6 +5,10 @@
 #ifndef EXPEXPRESSIONTABLE_H
 #define EXPEXPRESSIONTABLE_H
 
+config_require(utilities/iquery);
+config_require(disman/expr/expExpression);
+config_require(disman/expr/expObject);
+
 /*
  * function declarations 
  */

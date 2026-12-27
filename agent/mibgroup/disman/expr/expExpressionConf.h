@@ -1,6 +1,10 @@
 #ifndef EXPEXPRESSIONCONF_H
 #define EXPEXPRESSIONCONF_H
 
+config_require(utilities/iquery);
+config_require(disman/expr/expExpression);
+config_require(disman/expr/expObject);
+
 void    init_expExpressionConf(void);
 void    shutdown_expExpressionConf(void);
 

@@ -5,21 +5,46 @@
 #include "expScalars.h"
 #include "expExpression.h"
 
+static netsnmp_handler_registration *expScalars_reg;
+
 /** Initializes the expScalars module */
 void
 init_expScalars(void)
 {
     static oid  expResource_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 1 };
+    netsnmp_handler_registration *reg;
+    int         rc;
+
+    if (expScalars_reg)
+        return;
 
     DEBUGMSGTL(("expScalars", "Initializing\n"));
 
-    netsnmp_register_scalar_group(
-        netsnmp_create_handler_registration("expResource",
+    reg = netsnmp_create_handler_registration("expResource",
                              handle_expResourceGroup,
                              expResource_oid, OID_LENGTH(expResource_oid),
-                             HANDLER_CAN_RONLY),
-        EXP_RESOURCE_MIN_DELTA, EXP_RESOURCE_SAMPLE_LACKS);
+                             HANDLER_CAN_RONLY);
+    if (!reg)
+        return;
 
+    rc = netsnmp_register_scalar_group(
+             reg, EXP_RESOURCE_MIN_DELTA, EXP_RESOURCE_SAMPLE_LACKS);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_expScalars: netsnmp_register_scalar_group() returned %d\n",
+                 rc);
+        return;
+    }
+    expScalars_reg = reg;
+}
+
+void
+shutdown_expScalars(void)
+{
+    if (expScalars_reg) {
+        netsnmp_unregister_handler(expScalars_reg);
+        expScalars_reg = NULL;
+    }
 }
 
 int

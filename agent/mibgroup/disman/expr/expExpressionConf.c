@@ -16,7 +16,9 @@
 #include "disman/expr/expExpressionConf.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
+static int _expExpressionConf_init;
 static int _expExpression_reading_config;
 
 static int
@@ -88,6 +90,9 @@ void
 init_expExpressionConf(void)
 {
     init_expr_table_data();
+    if (_expExpressionConf_init)
+        return;
+    _expExpressionConf_init = 1;
 
     /*
      * Register config handler for user-level (fixed) expressions...
@@ -117,9 +122,12 @@ init_expExpressionConf(void)
 void
 shutdown_expExpressionConf(void)
 {
+    if (!_expExpressionConf_init)
+        return;
+    _expExpressionConf_init = 0;
     _expExpression_reading_config = 0;
-    unregister_config_handler(NULL, "expression");
-    unregister_config_handler(NULL, "_expETable");
+    snmpd_unregister_config_handler("expression");
+    snmpd_unregister_config_handler("_expETable");
     snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                              store_expETable, NULL, 1);
     snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
@@ -128,6 +136,8 @@ shutdown_expExpressionConf(void)
     snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
                              SNMP_CALLBACK_POST_READ_CONFIG,
                              _expExpression_post_read_config, NULL, 1);
+    expExpression_cleanup_table();
+    expObject_cleanup_table();
 }
 
 

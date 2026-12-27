@@ -68,6 +68,10 @@ void             init_expObject_table_data(void);
  * function declarations 
  */
 void             init_expObject(void);
+void             shutdown_expObject(void);
+void             expObject_register_table(void);
+void             expObject_unregister_table(void);
+void             expObject_cleanup_table(void);
 struct expObject  * expObject_createEntry( const char *, const char *, long, int );
 netsnmp_tdata_row * expObject_createRow(   const char *, const char *, long, int );
 void                expObject_removeEntry( netsnmp_tdata_row * );

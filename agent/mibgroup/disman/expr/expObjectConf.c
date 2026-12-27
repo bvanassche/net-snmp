@@ -12,12 +12,17 @@
 #include "disman/expr/expObjectConf.h"
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
+static int _expObjectConf_init;
 /* Initializes the expObjectConf module */
 void
 init_expObjectConf(void)
 {
     init_expObject_table_data();
+    if (_expObjectConf_init)
+        return;
+    _expObjectConf_init = 1;
 
     /*
      * Register config handler for persistent storage
@@ -30,6 +35,18 @@ init_expObjectConf(void)
      */
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_expOTable, NULL);
+}
+
+void
+shutdown_expObjectConf(void)
+{
+    if (!_expObjectConf_init)
+        return;
+    _expObjectConf_init = 0;
+    snmpd_unregister_config_handler("_expOTable");
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
+                             store_expOTable, NULL, 1);
+    expObject_cleanup_table();
 }
 
 

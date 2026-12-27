@@ -1,6 +1,9 @@
 #ifndef EXPVALUETABLE_H
 #define EXPVALUETABLE_H
 
+config_require(disman/expr/expValue);
+config_require(disman/expr/expExpression);
+
 /*
  * function declarations 
  */

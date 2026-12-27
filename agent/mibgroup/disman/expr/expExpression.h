@@ -1,6 +1,9 @@
 #ifndef EXPEXPRESSION_H
 #define EXPEXPRESSION_H
 
+config_require(utilities/iquery);
+config_require(disman/expr/expObject);
+
 #include "disman/expr/exp_enum.h"
 
     /*
@@ -13,6 +16,8 @@
 #define EXP_FLAG_DEFER       0x10 /* defer enable past read_conf */
 #define EXP_FLAG_NO_OWNER    0x20 /* missing owner session       */
 #define EXP_FLAG_OWN_SESSION 0x40 /* owns session pointer        */
+#define EXP_FLAG_EVALUATING  0x80  /* recursion guard             */
+#define EXP_FLAG_REC_HIT     0x100 /* recursion detected in eval  */
 
     /*
      * Standard lengths for various Expression-MIB OCTET STRING objects:
@@ -73,11 +78,15 @@ struct expExpression {
    */
 extern netsnmp_tdata *expr_table_data;
 extern void      init_expr_table_data(void);
+void             expExpression_register_table(void);
+void             expExpression_unregister_table(void);
+void             expExpression_cleanup_table(void);
 
 /*
  * function declarations
  */
 void             init_expExpression(void);
+void             shutdown_expExpression(void);
 
 struct expExpression *expExpression_createEntry(const char *, const char *, int);
 netsnmp_tdata_row    *expExpression_createRow(const char *, const char *, int);
@@ -93,7 +102,6 @@ void                  expExpression_disable( struct expExpression *);
 void                  expExpression_release( struct expExpression *);
 
 void                  expExpression_getData(   unsigned int, void *);
-void                  expExpression_evaluate(struct expExpression *);
 long                  expExpression_getNumEntries(int);
 
 #endif                          /* EXPEXPRESSIONTABLE_H */

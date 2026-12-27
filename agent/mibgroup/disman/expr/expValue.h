@@ -2,6 +2,9 @@
 #ifndef EXPVALUE_H
 #define EXPVALUE_H
 
+config_require(disman/expr/expExpression);
+config_require(disman/expr/expObject);
+
 #include "disman/expr/expExpression.h"
 
 void              init_expValue(void);

@@ -15,6 +15,7 @@
 #include "disman/expr/expObjectTable.h"
 
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
@@ -23,7 +24,6 @@ netsnmp_feature_require(table_tdata_insert_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 static netsnmp_handler_registration *object_table_reg;
-static netsnmp_table_registration_info *object_table_info;
 
 /* Initializes the expObjectTable module */
 void
@@ -31,23 +31,37 @@ init_expObjectTable(void)
 {
     static oid   expObjectTable_oid[]   = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 3 };
     size_t       expObjectTable_oid_len = OID_LENGTH(expObjectTable_oid);
+    netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
+    int          rc;
+
+    if (object_table_reg)
+        return;
 
     /*
      * Ensure the expObject table container is available...
      */
     init_expObject_table_data();
+    if (!expObject_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the expObjectTable
      */
-    object_table_reg = netsnmp_create_handler_registration("expObjectTable",
+    reg = netsnmp_create_handler_registration("expObjectTable",
                                             expObjectTable_handler,
                                             expObjectTable_oid,
                                             expObjectTable_oid_len,
                                             HANDLER_CAN_RWRITE);
+    if (!reg)
+        return;
 
-    object_table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
-    netsnmp_table_helper_add_indexes(object_table_info,
+    table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
+    netsnmp_table_helper_add_indexes(table_info,
                                           /* index: expExpressionOwner */
                                      ASN_OCTET_STR,
                                           /* index: expExpressionName */
@@ -56,11 +70,22 @@ init_expObjectTable(void)
                                      ASN_UNSIGNED,
                                      0);
 
-    object_table_info->min_column = COLUMN_EXPOBJECTID;
-    object_table_info->max_column = COLUMN_EXPOBJECTENTRYSTATUS;
+    table_info->min_column = COLUMN_EXPOBJECTID;
+    table_info->max_column = COLUMN_EXPOBJECTENTRYSTATUS;
 
     /* Register this using the common expObject_table_data container */
-    netsnmp_tdata_register(object_table_reg, expObject_table_data, object_table_info);
+    rc = netsnmp_tdata_register(reg, expObject_table_data, table_info);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_expObjectTable: netsnmp_tdata_register() returned %d\n",
+                 rc);
+        netsnmp_table_registration_info_free(table_info);
+        return;
+    }
+    netsnmp_handler_owns_table_info(
+        netsnmp_find_handler_by_name(reg, TABLE_HANDLER_NAME));
+    object_table_reg = reg;
+    expObject_register_table();
     DEBUGMSGTL(("disman:expr:init", "Expression Object Table container (%p)\n",
                                      expObject_table_data));
 }
@@ -68,21 +93,10 @@ init_expObjectTable(void)
 void
 shutdown_expObjectTable(void)
 {
-    netsnmp_tdata_row *row;
-
-    if (expObject_table_data) {
-        while ((row = netsnmp_tdata_row_first(expObject_table_data))) {
-            expObject_removeEntry(row);
-        }
-    }
-
-    netsnmp_tdata_unregister(object_table_reg);
-    netsnmp_table_registration_info_free(object_table_info);
-
-    if (expObject_table_data) {
-        expObject_table_data->container = NULL;
-        netsnmp_tdata_delete_table(expObject_table_data);
-        expObject_table_data = NULL;
+    if (object_table_reg) {
+        netsnmp_unregister_table(object_table_reg);
+        object_table_reg = NULL;
+        expObject_unregister_table();
     }
 }
 

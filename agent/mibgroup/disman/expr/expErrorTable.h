@@ -5,6 +5,8 @@
 #ifndef EXPEXPRESSIONERRORTABLE_H
 #define EXPEXPRESSIONERRORTABLE_H
 
+config_require(disman/expr/expExpression);
+
 /*
  * function declarations 
  */

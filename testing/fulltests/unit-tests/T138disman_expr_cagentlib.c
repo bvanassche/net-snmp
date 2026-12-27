@@ -1,0 +1,124 @@
+/* HEADER Testing DisMan Expression MIB module */
+
+#include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-includes.h>
+#include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <net-snmp/agent/mib_module_config.h>
+
+#if !defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) || \
+    !defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPERRORTABLE_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPOBJECT_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPOBJECTTABLE_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPVALUE_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPVALUETABLE_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPOBJECTCONF_MODULE) || \
+    !defined(USING_DISMAN_EXPR_EXPSCALARS_MODULE)
+printf("1..0 # skip DisMan Expression modules or callback transport disabled\n");
+__did_plan = 1;
+return 0;
+#else
+
+    int test_main(void);
+    return test_main();
+}
+
+#include <net-snmp/library/snmpCallbackDomain.h>
+#include "disman/expr/expExpression.h"
+#include "disman/expr/expExpressionTable.h"
+#include "disman/expr/expExpressionConf.h"
+#include "disman/expr/expErrorTable.h"
+#include "disman/expr/expObject.h"
+#include "disman/expr/expObjectTable.h"
+#include "disman/expr/expObjectConf.h"
+#include "disman/expr/expScalars.h"
+#include "disman/expr/expValue.h"
+#include "disman/expr/expValueTable.h"
+
+int
+test_main(void)
+{
+    netsnmp_tdata_row *erow, *orow;
+
+    SOCK_STARTUP;
+    init_agent("T138expr");
+    init_snmp("T138expr");
+
+    init_expValue();
+    init_expExpressionTable();
+    init_expExpressionTable();
+    init_expErrorTable();
+    init_expObjectTable();
+    init_expValueTable();
+    init_expExpressionConf();
+    init_expObjectConf();
+    init_expScalars();
+    init_expScalars();
+
+    erow = expExpression_createRow("o138", "e1", 0);
+    orow = expObject_createRow("o138", "e1", 1, 0);
+    OK(erow != NULL && orow != NULL &&
+       expr_table_data != NULL && expObject_table_data != NULL,
+       "DisMan Expression tables initialize cleanly");
+
+    shutdown_expExpressionTable();
+    shutdown_expExpressionTable();
+    OK(expr_table_data != NULL && netsnmp_tdata_row_first(expr_table_data) != NULL,
+       "shared expr_table_data survives until expErrorTable shuts down");
+
+    shutdown_expErrorTable();
+    shutdown_expObjectTable();
+    shutdown_expValueTable();
+    shutdown_expValueTable();
+    shutdown_expExpressionConf();
+    shutdown_expObjectConf();
+    shutdown_expScalars();
+    shutdown_expScalars();
+    OK(expr_table_data == NULL && expObject_table_data == NULL,
+       "shutdown frees DisMan Expression containers and unregister state");
+
+    init_expExpressionTable();
+    init_expErrorTable();
+    init_expObjectTable();
+    init_expValueTable();
+    init_expScalars();
+    erow = expExpression_createRow("o138", "e2", 0);
+    OK(erow != NULL && expr_table_data != NULL && expObject_table_data != NULL,
+       "DisMan Expression tables re-initialize after shutdown");
+
+    shutdown_expExpression();
+    shutdown_expObject();
+    OK(expr_table_data != NULL && expObject_table_data != NULL,
+       "core shutdown preserves expression and object containers while tables hold refs");
+
+    shutdown_expErrorTable();
+    shutdown_expExpressionTable();
+    shutdown_expObjectTable();
+    shutdown_expValueTable();
+    shutdown_expScalars();
+    OK(expr_table_data == NULL && expObject_table_data == NULL,
+       "second shutdown cleans up re-initialized DisMan Expression tables");
+
+    init_expExpressionConf();
+    init_expExpressionConf();
+    init_expObjectConf();
+    init_expObjectConf();
+    expExpression_createRow("o138_sc", "e_sc", 0);
+    expObject_createRow("o138_sc", "e_sc", 1, 0);
+    OK(expr_table_data != NULL && expObject_table_data != NULL,
+       "standalone conf init creates expression and object containers");
+    shutdown_expExpressionConf();
+    shutdown_expExpressionConf();
+    shutdown_expObjectConf();
+    shutdown_expObjectConf();
+    shutdown_expExpression();
+    shutdown_expObject();
+    OK(expr_table_data == NULL && expObject_table_data == NULL,
+       "standalone conf and core shutdown cleans up unused containers");
+
+    snmp_shutdown("T138expr");
+    shutdown_agent();
+    SOCK_CLEANUP;
+#endif

@@ -5,6 +5,10 @@
 #ifndef EXPOBJECTTABLE_H
 #define EXPOBJECTTABLE_H
 
+config_require(utilities/iquery);
+config_require(disman/expr/expObject);
+config_require(disman/expr/expExpression);
+
 /*
  * function declarations 
  */

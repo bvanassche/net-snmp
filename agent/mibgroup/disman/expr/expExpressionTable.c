@@ -16,6 +16,7 @@
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
+netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(table_tdata_insert_row);
@@ -25,7 +26,6 @@ netsnmp_feature_require(iquery_pdu_session);
 static Netsnmp_Node_Handler expExpressionTable_handler;
 
 static netsnmp_handler_registration *expr_table_reg;
-static netsnmp_table_registration_info *expr_table_info;
 
 /* Initializes the expExpressionTable module */
 void
@@ -33,34 +33,59 @@ init_expExpressionTable(void)
 {
     static oid  expExpressionTable_oid[]   = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
     size_t      expExpressionTable_oid_len = OID_LENGTH(expExpressionTable_oid);
+    netsnmp_handler_registration    *reg;
+    netsnmp_table_registration_info *table_info;
+    int         rc;
+
+    if (expr_table_reg)
+        return;
 
     /*
      * Ensure the expression table container is available...
      */
     init_expr_table_data();
+    if (!expr_table_data)
+        return;
 
     /*
      * ... then set up the MIB interface to the expExpressionTable slice
      */
-    expr_table_reg = netsnmp_create_handler_registration("expExpressionTable",
+    reg = netsnmp_create_handler_registration("expExpressionTable",
                                             expExpressionTable_handler,
                                             expExpressionTable_oid,
                                             expExpressionTable_oid_len,
                                             HANDLER_CAN_RWRITE);
+    if (!reg)
+        return;
 
-    expr_table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
-    netsnmp_table_helper_add_indexes(expr_table_info,
+    table_info = SNMP_MALLOC_TYPEDEF(netsnmp_table_registration_info);
+    if (!table_info) {
+        netsnmp_handler_registration_free(reg);
+        return;
+    }
+    netsnmp_table_helper_add_indexes(table_info,
                                           /* index: expExpressionOwner */
                                      ASN_OCTET_STR,
                                           /* index: expExpressionName */
                                      ASN_OCTET_STR,
                                      0);
 
-    expr_table_info->min_column = COLUMN_EXPEXPRESSION;
-    expr_table_info->max_column = COLUMN_EXPEXPRESSIONENTRYSTATUS;
+    table_info->min_column = COLUMN_EXPEXPRESSION;
+    table_info->max_column = COLUMN_EXPEXPRESSIONENTRYSTATUS;
 
     /* Register this using the (common) expr_table_data container */
-    netsnmp_tdata_register(expr_table_reg, expr_table_data, expr_table_info);
+    rc = netsnmp_tdata_register(reg, expr_table_data, table_info);
+    if (rc != SNMPERR_SUCCESS) {
+        snmp_log(LOG_ERR,
+                 "init_expExpressionTable: netsnmp_tdata_register() returned %d\n",
+                 rc);
+        netsnmp_table_registration_info_free(table_info);
+        return;
+    }
+    netsnmp_handler_owns_table_info(
+        netsnmp_find_handler_by_name(reg, TABLE_HANDLER_NAME));
+    expr_table_reg = reg;
+    expExpression_register_table();
     DEBUGMSGTL(("disman:expr:init", "Expression Table container (%p)\n",
                                      expr_table_data));
 }
@@ -68,21 +93,10 @@ init_expExpressionTable(void)
 void
 shutdown_expExpressionTable(void)
 {
-    netsnmp_tdata_row *row;
-
-    if (expr_table_data) {
-        while ((row = netsnmp_tdata_row_first(expr_table_data))) {
-            expExpression_removeEntry(row);
-        }
-    }
-
-    netsnmp_tdata_unregister(expr_table_reg);
-    netsnmp_table_registration_info_free(expr_table_info);
-
-    if (expr_table_data) {
-        expr_table_data->container = NULL;
-        netsnmp_tdata_delete_table(expr_table_data);
-        expr_table_data = NULL;
+    if (expr_table_reg) {
+        netsnmp_unregister_table(expr_table_reg);
+        expr_table_reg = NULL;
+        expExpression_unregister_table();
     }
 }
 
