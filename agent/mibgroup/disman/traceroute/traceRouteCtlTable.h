@@ -94,7 +94,7 @@ struct traceRouteCtlTable_data {
     struct traceRouteResultsTable_data *traceRouteResults;
     struct traceRouteProbeHistoryTable_data *traceRouteProbeHis;
     struct traceRouteHopsTable_data *traceRouteHops;
-
+    int             in_progress;
 };
 
 struct traceRouteResultsTable_data {

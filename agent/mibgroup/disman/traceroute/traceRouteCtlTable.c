@@ -1354,11 +1354,6 @@ store_traceRouteCtlTable(int majorID, int minorID, void *serverarg,
 
 
 
-/*
- * var_traceRouteCtlTable():
- *   Handle this table separately from the scalar value case.
- *   The workings of this are basically the same as for var_mteObjectsTable above.
- */
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 static WriteMethod *
 _traceroute_write_method(int magic)
@@ -1420,6 +1415,11 @@ _traceroute_write_method(int magic)
 }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
+/*
+ * var_traceRouteCtlTable():
+ *   Handle this table separately from the scalar value case.
+ *   The workings of this are basically the same as for var_mteObjectsTable above.
+ */
 unsigned char  *
 var_traceRouteCtlTable(struct variable *vp,
                        oid * name,
@@ -1430,9 +1430,6 @@ var_traceRouteCtlTable(struct variable *vp,
 
     struct traceRouteCtlTable_data *StorageTmp = NULL;
 
-    /*
-     * this assumes you have registered all your data properly
-     */
     *write_method = NULL;
 
     /*
@@ -1442,9 +1439,8 @@ var_traceRouteCtlTable(struct variable *vp,
          header_complex(traceRouteCtlTableStorage, vp, name, length, exact,
                         var_len, write_method)) == NULL) {
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-        if (vp->magic == COLUMN_TRACEROUTECTLROWSTATUS)
-    #endif /* !NETSNMP_NO_WRITE_SUPPORT */
-
+        *write_method = _traceroute_write_method(vp->magic);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
         return NULL;
     }
 
@@ -1879,6 +1875,7 @@ struct traceroute_rowstatus_op {
     size_t          name_len;
     struct traceRouteCtlTable_data *storage_new;
     int             old_value;
+    int             target_status;
     int             added_to_table;
     int             modified_existing;
     int             destroy_pending;
@@ -2109,6 +2106,98 @@ traceroute_rowstatus_remove_op(struct traceroute_rowstatus_op *target)
     }
 }
 
+static struct traceroute_rowstatus_op *
+_traceroute_rowstatus_find_row_op(const oid * name, size_t name_len)
+{
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
+    struct traceroute_rowstatus_op *op;
+
+    if (name_len <= prefix_len)
+        return NULL;
+    for (op = traceroute_rowstatus_ops; op != NULL; op = op->next) {
+        if (op->name_len <= prefix_len)
+            continue;
+        if (snmp_oid_compare(&op->name[prefix_len], op->name_len - prefix_len,
+                             &name[prefix_len], name_len - prefix_len) == 0)
+            return op;
+    }
+    return NULL;
+}
+
+static struct traceRouteCtlTable_data *
+_traceroute_rowstatus_find_storage(const oid * name, size_t name_len)
+{
+    struct traceroute_rowstatus_op *op =
+        _traceroute_rowstatus_find_row_op(name, name_len);
+
+    return op ? op->storage_new : NULL;
+}
+
+static int
+_traceroute_parse_row_indexes(const oid * name, size_t name_len,
+                              char **owner_out, size_t *owner_len_out,
+                              char **test_out, size_t *test_len_out)
+{
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
+    netsnmp_variable_list *vars = NULL, *vp;
+    char           *owner = NULL, *tname = NULL;
+
+    if (name_len <= prefix_len || name_len > MAX_OID_LEN)
+        return SNMP_ERR_NOCREATION;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_RESOURCEUNAVAILABLE;
+    }
+    if (header_complex_parse_oid(&name[prefix_len], name_len - prefix_len,
+                                 vars) != SNMPERR_SUCCESS) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_NOCREATION;
+    }
+
+    vp = vars;
+    if (!vp || !vp->next_variable ||
+        vp->val_len > 32 || vp->next_variable->val_len > 32 ||
+        (vp->val_len > 0 && (!vp->val.string ||
+                             memchr(vp->val.string, '\0', vp->val_len))) ||
+        (vp->next_variable->val.string &&
+         vp->next_variable->val_len > 0 &&
+         memchr(vp->next_variable->val.string, '\0',
+                vp->next_variable->val_len)) ||
+        (vp->next_variable->val_len > 0 && !vp->next_variable->val.string)) {
+        snmp_free_varbind(vars);
+        return SNMP_ERR_NOCREATION;
+    }
+
+    if (owner_out && test_out) {
+        owner = malloc(vp->val_len + 1);
+        tname = malloc(vp->next_variable->val_len + 1);
+        if (!owner || !tname) {
+            free(owner);
+            free(tname);
+            snmp_free_varbind(vars);
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        }
+        if (vp->val_len > 0)
+            memcpy(owner, vp->val.string, vp->val_len);
+        owner[vp->val_len] = '\0';
+        if (vp->next_variable->val_len > 0)
+            memcpy(tname, vp->next_variable->val.string,
+                   vp->next_variable->val_len);
+        tname[vp->next_variable->val_len] = '\0';
+
+        *owner_out = owner;
+        *owner_len_out = vp->val_len;
+        *test_out = tname;
+        *test_len_out = vp->next_variable->val_len;
+    }
+
+    snmp_free_varbind(vars);
+    return SNMP_ERR_NOERROR;
+}
 static int
 traceroute_rowstatus_destroy_pending(const oid * name, size_t name_len)
 {
@@ -2179,6 +2268,27 @@ _traceroute_col_op_find_unacted(const oid * name, size_t name_len, int magic)
     return NULL;
 }
 
+static struct traceroute_col_op *
+_traceroute_col_find_row_op(const oid * name, size_t name_len, int magic)
+{
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
+    struct traceroute_col_op *cur, *match = NULL;
+
+    if (name_len <= prefix_len)
+        return NULL;
+    for (cur = traceroute_col_ops; cur != NULL; cur = cur->next) {
+        if (!cur->acted && cur->magic == magic &&
+            cur->name_len > prefix_len &&
+            snmp_oid_compare(&cur->name[prefix_len],
+                             cur->name_len - prefix_len,
+                             &name[prefix_len],
+                             name_len - prefix_len) == 0)
+            match = cur;
+    }
+    return match;
+}
+
 static void
 _traceroute_cleanup_pending_ops(void)
 {
@@ -2199,6 +2309,21 @@ _traceroute_cleanup_pending_ops(void)
         SNMP_FREE(cop->old_oid);
         SNMP_FREE(cop->new_oid);
         free(cop);
+    }
+}
+
+static void
+_traceroute_sync_row_readiness(struct traceRouteCtlTable_data *row)
+{
+    if (!row)
+        return;
+    if (row->traceRouteCtlRowStatus == RS_CREATEANDWAIT ||
+        row->traceRouteCtlRowStatus == RS_NOTREADY ||
+        row->traceRouteCtlRowStatus == RS_NOTINSERVICE) {
+        row->traceRouteCtlRowStatus =
+            (row->traceRouteCtlTargetAddressLen > 0 &&
+             row->traceRouteCtlTargetAddressType != 0) ?
+            RS_NOTINSERVICE : RS_NOTREADY;
     }
 }
 
@@ -2226,24 +2351,80 @@ _traceroute_write_col_handle(int action,
     newlen = name_len - prefix_len;
     StorageTmp = header_complex(traceRouteCtlTableStorage, NULL,
                                 &name[prefix_len], &newlen, 1, NULL, NULL);
-    row = StorageTmp;
-    if (row == NULL && (action == RESERVE1 || action == RESERVE2 || action == ACTION))
-        return SNMP_ERR_NOSUCHNAME;
+    row = StorageTmp ? StorageTmp :
+        _traceroute_rowstatus_find_storage(name, name_len);
 
-    if (row && row->storageType == ST_READONLY)
+    if (row && (action == RESERVE1 || action == RESERVE2) &&
+        row->storageType == ST_READONLY)
         return SNMP_ERR_NOTWRITABLE;
-    if (row && !def->allow_active && row->traceRouteCtlRowStatus == RS_ACTIVE)
-        return SNMP_ERR_NOTWRITABLE;
+    if (row && action == ACTION && !def->allow_active &&
+        row->traceRouteCtlRowStatus == RS_ACTIVE) {
+        struct traceroute_rowstatus_op *rsop =
+            _traceroute_rowstatus_find_row_op(name, name_len);
+        int             allow_in_action = 0;
+
+        if (rsop &&
+            (rsop->destroy_pending ||
+             rsop->target_status == RS_DESTROY ||
+             rsop->target_status == RS_NOTINSERVICE ||
+             (rsop->modified_existing && rsop->old_value != RS_ACTIVE)))
+            allow_in_action = 1;
+        if (!allow_in_action)
+            return SNMP_ERR_NOTWRITABLE;
+    }
 
     switch (action) {
     case RESERVE1:
+        if (StorageTmp == NULL &&
+            _traceroute_parse_row_indexes(name, name_len, NULL, NULL,
+                                          NULL, NULL) != SNMP_ERR_NOERROR)
+            return SNMP_ERR_NOSUCHNAME;
         if (var_val_type != def->asn_type) {
             snmp_log(LOG_ERR, "write to %s wrong ASN type %u\n",
                      def->name, var_val_type);
             return SNMP_ERR_WRONGTYPE;
         }
-        if (var_val_len > 0 && !var_val)
-            return SNMP_ERR_WRONGLENGTH;
+        switch (def->kind) {
+        case TR_COL_LONG: {
+            long            val;
+
+            if (!var_val || var_val_len != sizeof(long))
+                return SNMP_ERR_WRONGLENGTH;
+            if (def->validate)
+                return def->validate(row, var_val, var_val_len);
+            memcpy(&val, var_val, sizeof(val));
+            if (val < def->min_val || val > (long) def->max_val)
+                return SNMP_ERR_WRONGVALUE;
+            break;
+        }
+        case TR_COL_ULONG: {
+            unsigned long   uval;
+
+            if (!var_val || var_val_len != sizeof(long))
+                return SNMP_ERR_WRONGLENGTH;
+            memcpy(&uval, var_val, sizeof(uval));
+            if (uval < (unsigned long) def->min_val || uval > def->max_val)
+                return SNMP_ERR_WRONGVALUE;
+            break;
+        }
+        case TR_COL_STR:
+            if (var_val_len > 0 && !var_val)
+                return SNMP_ERR_WRONGLENGTH;
+            if (var_val_len > def->max_val)
+                return SNMP_ERR_WRONGLENGTH;
+            if (def->validate)
+                return def->validate(row, var_val, var_val_len);
+            if (var_val_len > 0 && memchr(var_val, '\0', var_val_len) != NULL)
+                return SNMP_ERR_WRONGVALUE;
+            break;
+        case TR_COL_OID:
+            if (var_val_len == 0 || (var_val_len % sizeof(oid)) != 0 ||
+                var_val_len > def->max_val)
+                return SNMP_ERR_WRONGLENGTH;
+            if (!var_val)
+                return SNMP_ERR_WRONGVALUE;
+            break;
+        }
         break;
 
     case RESERVE2:
@@ -2412,6 +2593,12 @@ _traceroute_write_col_handle(int action,
             SNMP_FREE(op->new_oid);
             free(op);
         }
+        if (StorageTmp &&
+            !traceroute_rowstatus_destroy_pending(name, name_len)) {
+            if (magic == COLUMN_TRACEROUTECTLTARGETADDRESS ||
+                magic == COLUMN_TRACEROUTECTLTARGETADDRESSTYPE)
+                _traceroute_sync_row_readiness(StorageTmp);
+        }
         if (StorageTmp && magic == COLUMN_TRACEROUTECTLADMINSTATUS &&
             !traceroute_rowstatus_destroy_pending(name, name_len)) {
             netsnmp_variable_list *vars = NULL;
@@ -2542,217 +2729,112 @@ write_traceRouteCtlRowStatus(int action,
                              size_t var_val_len,
                              u_char * statP, oid * name, size_t name_len)
 {
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
     struct traceRouteCtlTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len -
-        (OID_LENGTH(traceRouteCtlTable_variables_oid) + 3 - 1);
+    size_t          newlen;
     int             set_value;
+    long            lval;
     struct header_complex_index *hciptr = NULL;
     struct traceroute_rowstatus_op *op = NULL;
 
-    StorageTmp =
-        header_complex(traceRouteCtlTableStorage, NULL,
-                       &name[sizeof(traceRouteCtlTable_variables_oid) /
-                             sizeof(oid) + 3 - 1], &newlen, 1, NULL, NULL);
+    (void) statP;
 
-    if (var_val_type != ASN_INTEGER || var_val == NULL) {
+    if (name_len <= prefix_len || name_len > MAX_OID_LEN)
+        return SNMP_ERR_NOSUCHNAME;
+
+    if (var_val_type != ASN_INTEGER) {
         snmp_log(LOG_ERR,
                  "write to traceRouteCtlRowStatus not ASN_INTEGER\n");
         return SNMP_ERR_WRONGTYPE;
     }
-    if (StorageTmp && StorageTmp->storageType == ST_READONLY) {
+    if (var_val == NULL || var_val_len != sizeof(long))
+        return SNMP_ERR_WRONGLENGTH;
+
+    newlen = name_len - prefix_len;
+    StorageTmp = header_complex(traceRouteCtlTableStorage, NULL,
+                                &name[prefix_len], &newlen, 1, NULL, NULL);
+
+    if (StorageTmp && (action == RESERVE1 || action == RESERVE2) &&
+        StorageTmp->storageType == ST_READONLY)
         return SNMP_ERR_NOTWRITABLE;
-    }
 
-    set_value = *((long *) var_val);
-
-
-    /*
-     * check legal range, and notReady is reserved for us, not a user 
-     */
-    if (set_value < 1 || set_value > 6 || set_value == RS_NOTREADY)
+    memcpy(&lval, var_val, sizeof(lval));
+    if (lval < 1 || lval > 6 || lval == RS_NOTREADY)
         return SNMP_ERR_INCONSISTENTVALUE;
-
+    set_value = (int) lval;
 
     switch (action) {
     case RESERVE1:
-        /*
-         * stage one: test validity 
-         */
         if (StorageTmp == NULL) {
-            /*
-             * create the row now? 
-             */
-
-            /*
-             * ditch illegal values now 
-             */
-            if (set_value == RS_ACTIVE || set_value == RS_NOTINSERVICE) {
-
+            if (set_value == RS_ACTIVE || set_value == RS_NOTINSERVICE)
                 return SNMP_ERR_INCONSISTENTVALUE;
-            }
-
-            /*
-             * destroying a non-existent row is actually legal 
-             */
-            if (set_value == RS_DESTROY) {
-
+            if (set_value == RS_DESTROY)
                 return SNMP_ERR_NOERROR;
-            }
 
-
-            /*
-             * illegal creation values 
-             */
-            if (set_value == RS_ACTIVE || set_value == RS_NOTINSERVICE) {
-                return SNMP_ERR_INCONSISTENTVALUE;
-            }
+            return _traceroute_parse_row_indexes(name, name_len, NULL, NULL,
+                                                 NULL, NULL);
         } else {
-            /*
-             * row exists.  Check for a valid state change 
-             */
-            if (set_value == RS_CREATEANDGO
-                || set_value == RS_CREATEANDWAIT) {
-                /*
-                 * can't create a row that exists 
-                 */
-
+            if (set_value == RS_CREATEANDGO || set_value == RS_CREATEANDWAIT)
                 return SNMP_ERR_INCONSISTENTVALUE;
+            if (StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
+                if (set_value == RS_NOTINSERVICE) {
+                    if (StorageTmp->in_progress ||
+                        (StorageTmp->traceRouteResults != NULL &&
+                         StorageTmp->traceRouteResults->
+                         traceRouteResultsOperStatus == 1))
+                        return SNMP_ERR_INCONSISTENTVALUE;
+                } else if (set_value != RS_DESTROY) {
+                    return SNMP_ERR_INCONSISTENTVALUE;
+                }
             }
-
-            /*
-             * XXX: interaction with row storage type needed 
-             */
-
-            if (StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE &&
-                set_value != RS_DESTROY) {
-                /*
-                 * "Once made active an entry may not be modified except to 
-                 * delete it."  XXX: doesn't this in fact apply to ALL
-                 * columns of the table and not just this one?  
-                 */
-
-                return SNMP_ERR_INCONSISTENTVALUE;
-            }
-            if (StorageTmp->storageType != ST_NONVOLATILE) {
-
+            if (StorageTmp->storageType == ST_READONLY ||
+                (set_value == RS_DESTROY &&
+                 StorageTmp->storageType != ST_NONVOLATILE &&
+                 StorageTmp->storageType != ST_VOLATILE))
                 return SNMP_ERR_NOTWRITABLE;
-            }
         }
-
         break;
 
-
-
-
     case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        if (name_len > MAX_OID_LEN) {
-            return SNMP_ERR_GENERR;
-        }
-        if (traceroute_rowstatus_find_op(name, name_len) != NULL) {
+        if (traceroute_rowstatus_find_op(name, name_len) != NULL)
             return SNMP_ERR_INCONSISTENTVALUE;
-        }
+
         op = calloc(1, sizeof(*op));
-        if (!op) {
-            return SNMP_ERR_GENERR;
-        }
+        if (!op)
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
         memcpy(op->name, name, name_len * sizeof(oid));
         op->name_len = name_len;
+        op->target_status = set_value;
 
         if (StorageTmp == NULL && set_value != RS_DESTROY) {
-            netsnmp_variable_list *vars = NULL, *vp;
+            char           *owner = NULL, *tname = NULL;
+            size_t          owner_len = 0, tname_len = 0;
             struct traceRouteCtlTable_data *StorageNew;
+            int             rc;
 
-            /*
-             * creation 
-             */
-
-            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0);  /* traceRouteCtlOwnerIndex */
-            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0);  /* traceRouteCtlTestName */
-
-            if (header_complex_parse_oid
-                (&
-                 (name
-                  [OID_LENGTH(traceRouteCtlTable_variables_oid) +
-                   2]), newlen, vars) != SNMPERR_SUCCESS) {
-                snmp_free_varbind(vars);
+            rc = _traceroute_parse_row_indexes(name, name_len, &owner,
+                                               &owner_len, &tname, &tname_len);
+            if (rc != SNMP_ERR_NOERROR) {
                 free(op);
-                return SNMP_ERR_INCONSISTENTNAME;
+                return rc;
             }
 
-            vp = vars;
             StorageNew = create_traceRouteCtlTable_data();
             if (!StorageNew) {
-                snmp_free_varbind(vars);
+                free(owner);
+                free(tname);
                 free(op);
-                return SNMP_ERR_GENERR;
-            }
-            if (vp->val_len <= 32) {
-                StorageNew->traceRouteCtlOwnerIndex =
-                    malloc(vp->val_len + 1);
-                if (!StorageNew->traceRouteCtlOwnerIndex) {
-                    free_traceRouteCtlTable_data(StorageNew);
-                    snmp_free_varbind(vars);
-                    free(op);
-                    return SNMP_ERR_GENERR;
-                }
-                memcpy(StorageNew->traceRouteCtlOwnerIndex,
-                       vp->val.string, vp->val_len);
-                StorageNew->traceRouteCtlOwnerIndex[vp->val_len] = '\0';
-                StorageNew->traceRouteCtlOwnerIndexLen = vp->val_len;
-            } else {
-                StorageNew->traceRouteCtlOwnerIndex = malloc(33);
-                if (!StorageNew->traceRouteCtlOwnerIndex) {
-                    free_traceRouteCtlTable_data(StorageNew);
-                    snmp_free_varbind(vars);
-                    free(op);
-                    return SNMP_ERR_GENERR;
-                }
-                memcpy(StorageNew->traceRouteCtlOwnerIndex,
-                       vp->val.string, 32);
-                StorageNew->traceRouteCtlOwnerIndex[32] = '\0';
-                StorageNew->traceRouteCtlOwnerIndexLen = 32;
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
             }
 
-            vp = vp->next_variable;
-
-            if (vp->val_len <= 32) {
-                StorageNew->traceRouteCtlTestName =
-                    malloc(vp->val_len + 1);
-                if (!StorageNew->traceRouteCtlTestName) {
-                    free_traceRouteCtlTable_data(StorageNew);
-                    snmp_free_varbind(vars);
-                    free(op);
-                    return SNMP_ERR_GENERR;
-                }
-                memcpy(StorageNew->traceRouteCtlTestName, vp->val.string,
-                       vp->val_len);
-                StorageNew->traceRouteCtlTestName[vp->val_len] = '\0';
-                StorageNew->traceRouteCtlTestNameLen = vp->val_len;
-            } else {
-                StorageNew->traceRouteCtlTestName = malloc(33);
-                if (!StorageNew->traceRouteCtlTestName) {
-                    free_traceRouteCtlTable_data(StorageNew);
-                    snmp_free_varbind(vars);
-                    free(op);
-                    return SNMP_ERR_GENERR;
-                }
-                memcpy(StorageNew->traceRouteCtlTestName, vp->val.string,
-                       32);
-                StorageNew->traceRouteCtlTestName[32] = '\0';
-                StorageNew->traceRouteCtlTestNameLen = 32;
-            }
-
-            /*
-             * XXX: fill in default row values here into StorageNew 
-             */
+            StorageNew->traceRouteCtlOwnerIndex = owner;
+            StorageNew->traceRouteCtlOwnerIndexLen = owner_len;
+            StorageNew->traceRouteCtlTestName = tname;
+            StorageNew->traceRouteCtlTestNameLen = tname_len;
 
             StorageNew->traceRouteCtlRowStatus = set_value;
             op->storage_new = StorageNew;
-            snmp_free_varbind(vars);
         }
 
         op->next = traceroute_rowstatus_ops;
@@ -2760,9 +2842,6 @@ write_traceRouteCtlRowStatus(int action,
         break;
 
     case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
         op = traceroute_rowstatus_find_op(name, name_len);
         if (op != NULL) {
             if (op->storage_new != NULL) {
@@ -2774,72 +2853,60 @@ write_traceRouteCtlRowStatus(int action,
         break;
 
     case ACTION:
-        /*
-         * The variable has been stored in set_value for you to
-         * use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in
-         * the UNDO case 
-         */
         op = traceroute_rowstatus_find_op(name, name_len);
+        if (set_value == RS_CREATEANDGO || set_value == RS_ACTIVE ||
+            set_value == RS_NOTINSERVICE) {
+            struct traceRouteCtlTable_data *target =
+                StorageTmp ? StorageTmp : (op ? op->storage_new : NULL);
+            struct traceroute_col_op *addr_cop =
+                _traceroute_col_find_row_op(name, name_len,
+                                            COLUMN_TRACEROUTECTLTARGETADDRESS);
+            struct traceroute_col_op *type_cop =
+                _traceroute_col_find_row_op(name, name_len,
+                                            COLUMN_TRACEROUTECTLTARGETADDRESSTYPE);
+            size_t          eff_addr_len =
+                addr_cop ? addr_cop->new_str_len :
+                (target ? target->traceRouteCtlTargetAddressLen : 0);
+            long            eff_type =
+                type_cop ? type_cop->new_long :
+                (target ? target->traceRouteCtlTargetAddressType : 0);
+
+            if (eff_addr_len == 0 || eff_type == 0)
+                return SNMP_ERR_INCONSISTENTVALUE;
+        }
         if (StorageTmp == NULL) {
-            if (set_value == RS_DESTROY) {
+            if (set_value == RS_DESTROY)
                 return SNMP_ERR_NOERROR;
-            }
-            /*
-             * row creation, so add it 
-             */
             if (op != NULL && op->storage_new != NULL) {
-                DEBUGMSGTL(("traceRouteCtlTable",
-                            "write_traceRouteCtlRowStatus entering new=%d...  \n",
-                            action));
                 if (traceRouteCtlTable_add(op->storage_new) !=
-                    SNMPERR_SUCCESS) {
+                    SNMPERR_SUCCESS)
                     return SNMP_ERR_GENERR;
-                }
                 op->added_to_table = 1;
             }
         } else if (set_value != RS_DESTROY) {
-            /*
-             * set the flag? 
-             */
             if (op != NULL) {
                 op->old_value = StorageTmp->traceRouteCtlRowStatus;
                 op->modified_existing = 1;
             }
-            StorageTmp->traceRouteCtlRowStatus = *((long *) var_val);
+            StorageTmp->traceRouteCtlRowStatus = set_value;
         } else if (op != NULL) {
-            /*
-             * Defer extraction until COMMIT so concurrent varbinds or UNDO
-             * still observe the intact row in traceRouteCtlTableStorage.
-             */
             op->destroy_pending = 1;
         }
         break;
 
-
-
-
     case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
         op = traceroute_rowstatus_find_op(name, name_len);
-        if (op == NULL) {
+        if (op == NULL)
             break;
-        }
         if (op->storage_new != NULL) {
-            /*
-             * row creation, so remove it again if already inserted
-             */
             if (op->added_to_table) {
                 struct traceRouteCtlTable_data *StorageDel = NULL;
 
                 hciptr = header_complex_find_entry(traceRouteCtlTableStorage,
                                                    op->storage_new);
                 if (hciptr != NULL) {
-                    StorageDel =
-                        header_complex_extract_entry
-                        (&traceRouteCtlTableStorage, hciptr);
+                    StorageDel = header_complex_extract_entry(
+                        &traceRouteCtlTableStorage, hciptr);
                 }
                 free_traceRouteCtlTable_data(StorageDel);
             } else {
@@ -2852,14 +2919,7 @@ write_traceRouteCtlRowStatus(int action,
         traceroute_rowstatus_remove_op(op);
         break;
 
-
-
-
     case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
         op = traceroute_rowstatus_find_op(name, name_len);
         if (op != NULL) {
             int             destroy = op->destroy_pending;
@@ -2867,13 +2927,11 @@ write_traceRouteCtlRowStatus(int action,
             traceroute_rowstatus_remove_op(op);
             if (destroy) {
                 if (StorageTmp != NULL) {
-                    hciptr =
-                        header_complex_find_entry(traceRouteCtlTableStorage,
-                                                  StorageTmp);
+                    hciptr = header_complex_find_entry(
+                        traceRouteCtlTableStorage, StorageTmp);
                     if (hciptr != NULL) {
-                        StorageTmp =
-                            header_complex_extract_entry
-                            (&traceRouteCtlTableStorage, hciptr);
+                        StorageTmp = header_complex_extract_entry(
+                            &traceRouteCtlTableStorage, hciptr);
                     }
                     if (StorageTmp != NULL) {
                         if (StorageTmp->timer_id) {
@@ -2891,23 +2949,22 @@ write_traceRouteCtlRowStatus(int action,
             }
         }
         if (StorageTmp != NULL) {
-            if (StorageTmp->traceRouteCtlRowStatus == RS_CREATEANDGO) {
+            if (StorageTmp->traceRouteCtlRowStatus == RS_CREATEANDGO)
                 StorageTmp->traceRouteCtlRowStatus = RS_ACTIVE;
-            } else if (StorageTmp->traceRouteCtlRowStatus ==
-                       RS_CREATEANDWAIT) {
-
-                StorageTmp->traceRouteCtlRowStatus = RS_NOTINSERVICE;
+            else if (StorageTmp->traceRouteCtlRowStatus == RS_CREATEANDWAIT)
+                _traceroute_sync_row_readiness(StorageTmp);
+            if (StorageTmp->traceRouteCtlRowStatus == RS_NOTINSERVICE) {
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageTmp->traceRouteResults != NULL)
+                    modify_trResultsOper(StorageTmp, 2);
             }
         } else if (set_value == RS_DESTROY) {
             return SNMP_ERR_NOERROR;
         }
         if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-#if 1
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "write_traceRouteCtlRowStatus entering runbefore=%ld...  \n",
-                        StorageTmp->traceRouteCtlTargetAddressType));
-
-#endif
             if (StorageTmp->traceRouteCtlAdminStatus == 1) {
                 init_trResultsTable(StorageTmp);
                 if (StorageTmp->timer_id) {
@@ -2916,16 +2973,21 @@ write_traceRouteCtlRowStatus(int action,
                 }
                 if (StorageTmp->traceRouteCtlFrequency != 0)
                     StorageTmp->timer_id =
-                        snmp_alarm_register(StorageTmp->
-                                            traceRouteCtlFrequency,
+                        snmp_alarm_register(StorageTmp->traceRouteCtlFrequency,
                                             SA_REPEAT, run_traceRoute,
                                             StorageTmp);
                 else
                     StorageTmp->timer_id =
                         snmp_alarm_register(1, 0, run_traceRoute, StorageTmp);
-
+            } else if (StorageTmp->traceRouteCtlAdminStatus == 2) {
+                if (StorageTmp->timer_id) {
+                    snmp_alarm_unregister(StorageTmp->timer_id);
+                    StorageTmp->timer_id = 0;
+                }
+                if (StorageTmp->traceRouteResults == NULL)
+                    init_trResultsTable(StorageTmp);
+                modify_trResultsOper(StorageTmp, 2);
             }
-
         }
         snmp_store_needed(NULL);
         break;

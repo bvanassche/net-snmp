@@ -605,20 +605,52 @@ test_main(void)
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-    /* Multi-row UNDO without shared static UNDO buffers and exact-len copies */
+    /* SET validation, multi-row UNDO, OOB read fixes, index limits, single-PDU */
     {
-        struct traceRouteCtlTable_data *r1, *r2;
+        struct traceRouteCtlTable_data *r1, *r2, *sc;
+        oid r1_at[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 3, 2, 'o', '1', 2, 't', '1' };
         oid r1_ta[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', '1', 2, 't', '1' };
         oid r2_ta[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', '1', 2, 't', '2' };
+        oid r1_bp[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 5, 2, 'o', '1', 2, 't', '1' };
+        oid r1_ds[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 6, 2, 'o', '1', 2, 't', '1' };
+        oid r1_to[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 7, 2, 'o', '1', 2, 't', '1' };
+        oid r1_ph[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 8, 2, 'o', '1', 2, 't', '1' };
+        oid r1_pt[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 9, 2, 'o', '1', 2, 't', '1' };
+        oid r1_mt[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 10, 2, 'o', '1', 2, 't', '1' };
+        oid r1_df[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 11, 2, 'o', '1', 2, 't', '1' };
         oid r1_sa[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 13, 2, 'o', '1', 2, 't', '1' };
+        oid r1_if[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 14, 2, 'o', '1', 2, 't', '1' };
         oid r1_mo[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 15, 2, 'o', '1', 2, 't', '1' };
+        oid r1_mf[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 16, 2, 'o', '1', 2, 't', '1' };
+        oid r1_dfr[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 17, 2, 'o', '1', 2, 't', '1' };
+        oid r1_it[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 18, 2, 'o', '1', 2, 't', '1' };
+        oid r1_st[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 20, 2, 'o', '1', 2, 't', '1' };
+        oid r1_as[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 21, 2, 'o', '1', 2, 't', '1' };
         oid r1_dc[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 22, 2, 'o', '1', 2, 't', '1' };
         oid r1_tg[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 24, 2, 'o', '1', 2, 't', '1' };
+        oid r1_ch[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 25, 2, 'o', '1', 2, 't', '1' };
         oid r1_ty[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 26, 2, 'o', '1', 2, 't', '1' };
         oid r2_ty[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 26, 2, 'o', '1', 2, 't', '2' };
+        oid r1_rs[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'o', '1', 2, 't', '1' };
+        oid zero_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 0, 0 };
+        oid long_rs[] = {
+            1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27,
+            33, 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a',
+            'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a',
+            'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 1, 'x'
+        };
+        oid sp_ta[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', 's', 2, 't', '1' };
+        oid sp_pt[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 9, 2, 'o', 's', 2, 't', '1' };
+        oid sp_rs[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'o', 's', 2, 't', '1' };
         oid oid_v1[] = { 1, 3, 6, 1, 2, 1, 81, 3, 1 };
         oid oid_v2[] = { 1, 3, 6, 1, 2, 1, 81, 3, 2 };
+        char big256[256];
         char *exact_sa, *exact_mo, *exact_dc, *exact_tg;
+        long v_zero = 0, v_one = 1, v_two = 2, v_three = 3, v_four = 4;
+        long v_neg = -1, v_11 = 11, v_61 = 61, v_99 = 99, v_256 = 256;
+        long v_65508 = 65508, v_65536 = 65536, v_port = 40000;
+        long v_cw = RS_CREATEANDWAIT, v_cg = RS_CREATEANDGO, v_del = RS_DESTROY;
+        struct header_complex_index *hc;
         int rc;
 
         init_traceRouteCtlTable();
@@ -639,6 +671,7 @@ test_main(void)
             r2->traceRouteCtlTargetAddressLen = 6;
         }
 
+        /* Multi-row TargetAddress + Type SET/UNDO */
         rc = write_traceRouteCtlTargetAddress(
             RESERVE1, (u_char *)"new-1", ASN_OCTET_STR, 5, NULL,
             r1_ta, OID_LENGTH(r1_ta));
@@ -693,6 +726,7 @@ test_main(void)
            r1->traceRouteCtlTypeLen == 2 && r2->traceRouteCtlTypeLen == 2,
            "multi-row string and OID SET UNDO restores distinct prior buffers");
 
+        /* Exact-sized buffers for SourceAddress/MiscOptions/Descr/TrapGeneration (no +1 OOB read) */
         exact_sa = malloc(4);
         exact_mo = malloc(4);
         exact_dc = malloc(4);
@@ -792,6 +826,840 @@ test_main(void)
         free(exact_mo);
         free(exact_dc);
         free(exact_tg);
+
+        /* Strict RESERVE1 bounds, NULL StorageType safety, enums, and index limits */
+        memset(big256, 'x', sizeof(big256));
+        OK(write_traceRouteCtlTargetAddressType(
+               RESERVE1, (u_char *)&v_99, ASN_INTEGER, sizeof(v_99), NULL,
+               r1_at, OID_LENGTH(r1_at)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlStorageType(
+               RESERVE1, NULL, ASN_OCTET_STR, 0, NULL,
+               r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGTYPE &&
+           write_traceRouteCtlStorageType(
+               RESERVE1, (u_char *)&v_one, ASN_INTEGER, 1, NULL,
+               r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGLENGTH &&
+           write_traceRouteCtlStorageType(
+               RESERVE1, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one), NULL,
+               r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlStorageType(
+               RESERVE1, (u_char *)&v_four, ASN_INTEGER, sizeof(v_four), NULL,
+               r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlStorageType(
+               RESERVE1, (u_char *)&v_two, ASN_INTEGER, sizeof(v_two), NULL,
+               r1_st, OID_LENGTH(r1_st)) == SNMP_ERR_NOERROR &&
+           write_traceRouteCtlTargetAddress(
+               RESERVE1, (u_char *)big256, ASN_OCTET_STR, sizeof(big256), NULL,
+               r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGLENGTH &&
+           write_traceRouteCtlTargetAddress(
+               RESERVE1, (u_char *)"a\0b", ASN_OCTET_STR, 3, NULL,
+               r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlByPassRouteTable(
+               RESERVE1, (u_char *)&v_zero, ASN_INTEGER, sizeof(v_zero), NULL,
+               r1_bp, OID_LENGTH(r1_bp)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlDataSize(
+               RESERVE1, (u_char *)&v_65508, ASN_UNSIGNED, sizeof(v_65508), NULL,
+               r1_ds, OID_LENGTH(r1_ds)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlTimeOut(
+               RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED, sizeof(v_zero), NULL,
+               r1_to, OID_LENGTH(r1_to)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlTimeOut(
+               RESERVE1, (u_char *)&v_61, ASN_UNSIGNED, sizeof(v_61), NULL,
+               r1_to, OID_LENGTH(r1_to)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlProbesPerHop(
+               RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED, sizeof(v_zero), NULL,
+               r1_ph, OID_LENGTH(r1_ph)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlProbesPerHop(
+               RESERVE1, (u_char *)&v_11, ASN_UNSIGNED, sizeof(v_11), NULL,
+               r1_ph, OID_LENGTH(r1_ph)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlPort(
+               RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED, sizeof(v_zero), NULL,
+               r1_pt, OID_LENGTH(r1_pt)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlPort(
+               RESERVE1, (u_char *)&v_65536, ASN_UNSIGNED, sizeof(v_65536), NULL,
+               r1_pt, OID_LENGTH(r1_pt)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlMaxTtl(
+               RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED, sizeof(v_zero), NULL,
+               r1_mt, OID_LENGTH(r1_mt)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlMaxTtl(
+               RESERVE1, (u_char *)&v_256, ASN_UNSIGNED, sizeof(v_256), NULL,
+               r1_mt, OID_LENGTH(r1_mt)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlDSField(
+               RESERVE1, (u_char *)&v_256, ASN_UNSIGNED, sizeof(v_256), NULL,
+               r1_df, OID_LENGTH(r1_df)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlIfIndex(
+               RESERVE1, (u_char *)&v_neg, ASN_INTEGER, sizeof(v_neg), NULL,
+               r1_if, OID_LENGTH(r1_if)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlMaxFailures(
+               RESERVE1, (u_char *)&v_256, ASN_UNSIGNED, sizeof(v_256), NULL,
+               r1_mf, OID_LENGTH(r1_mf)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlDontFragment(
+               RESERVE1, (u_char *)&v_zero, ASN_INTEGER, sizeof(v_zero), NULL,
+               r1_dfr, OID_LENGTH(r1_dfr)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlInitialTtl(
+               RESERVE1, (u_char *)&v_zero, ASN_UNSIGNED, sizeof(v_zero), NULL,
+               r1_it, OID_LENGTH(r1_it)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlAdminStatus(
+               RESERVE1, (u_char *)&v_three, ASN_INTEGER, sizeof(v_three), NULL,
+               r1_as, OID_LENGTH(r1_as)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlTrapGeneration(
+               RESERVE1, (u_char *)"ab", ASN_OCTET_STR, 2, NULL,
+               r1_tg, OID_LENGTH(r1_tg)) == SNMP_ERR_WRONGLENGTH &&
+           write_traceRouteCtlTrapGeneration(
+               RESERVE1, (u_char *)&v_one, ASN_OCTET_STR, 1, NULL,
+               r1_tg, OID_LENGTH(r1_tg)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlCreateHopsEntries(
+               RESERVE1, (u_char *)&v_zero, ASN_INTEGER, sizeof(v_zero), NULL,
+               r1_ch, OID_LENGTH(r1_ch)) == SNMP_ERR_WRONGVALUE &&
+           write_traceRouteCtlType(
+               RESERVE1, (u_char *)oid_v1, ASN_OBJECT_ID, 0, NULL,
+               r1_ty, OID_LENGTH(r1_ty)) == SNMP_ERR_WRONGLENGTH &&
+           write_traceRouteCtlRowStatus(
+               RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+               long_rs, OID_LENGTH(long_rs)) == SNMP_ERR_NOCREATION &&
+           write_traceRouteCtlRowStatus(
+               RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+               r1_rs, 10) == SNMP_ERR_NOSUCHNAME,
+           "write_traceRouteCtl* enforce RESERVE1 validation and OID bounds");
+
+        /* Port must not be writable while row is RS_ACTIVE without notInService */
+        if (r1) {
+            int act_rc;
+
+            r1->traceRouteCtlRowStatus = RS_ACTIVE;
+            act_rc = write_traceRouteCtlPort(
+                RESERVE1, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+                r1_pt, OID_LENGTH(r1_pt));
+            act_rc |= write_traceRouteCtlPort(
+                RESERVE2, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+                r1_pt, OID_LENGTH(r1_pt));
+            if (act_rc == SNMP_ERR_NOERROR) {
+                act_rc = write_traceRouteCtlPort(
+                    ACTION, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port),
+                    NULL, r1_pt, OID_LENGTH(r1_pt));
+                write_traceRouteCtlPort(
+                    UNDO, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+                    r1_pt, OID_LENGTH(r1_pt));
+            }
+            OK(act_rc == SNMP_ERR_NOTWRITABLE,
+               "write_traceRouteCtlPort rejects active row");
+        }
+
+        /* Zero-length indexes do not trigger UBSan memcpy(NULL, 0) */
+        rc = write_traceRouteCtlRowStatus(
+            RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            RESERVE2, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            ACTION, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            COMMIT, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            RESERVE1, (u_char *)&v_del, ASN_INTEGER, sizeof(v_del), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            RESERVE2, (u_char *)&v_del, ASN_INTEGER, sizeof(v_del), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            ACTION, (u_char *)&v_del, ASN_INTEGER, sizeof(v_del), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        rc |= write_traceRouteCtlRowStatus(
+            COMMIT, (u_char *)&v_del, ASN_INTEGER, sizeof(v_del), NULL,
+            zero_rs, OID_LENGTH(zero_rs));
+        OK(rc == SNMP_ERR_NOERROR,
+           "zero-length traceRouteCtlOwnerIndex/TestName create/destroy safely");
+
+        /* Single-PDU createAndGo + Port + TargetAddress */
+        rc = write_traceRouteCtlTargetAddress(
+            RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+            sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_traceRouteCtlPort(
+            RESERVE1, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+            sp_pt, OID_LENGTH(sp_pt));
+        rc |= write_traceRouteCtlRowStatus(
+            RESERVE1, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+            sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_traceRouteCtlTargetAddress(
+            RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+            sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_traceRouteCtlPort(
+            RESERVE2, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+            sp_pt, OID_LENGTH(sp_pt));
+        rc |= write_traceRouteCtlRowStatus(
+            RESERVE2, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+            sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_traceRouteCtlTargetAddress(
+            ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+            sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_traceRouteCtlPort(
+            ACTION, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+            sp_pt, OID_LENGTH(sp_pt));
+        rc |= write_traceRouteCtlRowStatus(
+            ACTION, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+            sp_rs, OID_LENGTH(sp_rs));
+        rc |= write_traceRouteCtlTargetAddress(
+            COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+            sp_ta, OID_LENGTH(sp_ta));
+        rc |= write_traceRouteCtlPort(
+            COMMIT, (u_char *)&v_port, ASN_UNSIGNED, sizeof(v_port), NULL,
+            sp_pt, OID_LENGTH(sp_pt));
+        rc |= write_traceRouteCtlRowStatus(
+            COMMIT, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+            sp_rs, OID_LENGTH(sp_rs));
+        sc = NULL;
+        for (hc = traceRouteCtlTableStorage; hc; hc = hc->next) {
+            struct traceRouteCtlTable_data *p =
+                (struct traceRouteCtlTable_data *)hc->data;
+
+            if (p && strcmp(p->traceRouteCtlOwnerIndex, "os") == 0)
+                sc = p;
+        }
+        OK(rc == SNMP_ERR_NOERROR && sc != NULL &&
+           sc->traceRouteCtlRowStatus == RS_ACTIVE &&
+           strcmp(sc->traceRouteCtlTargetAddress, "127.0.0.1") == 0 &&
+           sc->traceRouteCtlPort == 40000,
+           "single-PDU createAndGo sets Port and TargetAddress");
+
+        /* var_traceRouteCtlTable exposes write methods for non-existent row */
+        {
+            struct variable v_pt = {
+                COLUMN_TRACEROUTECTLPORT, ASN_UNSIGNED, NETSNMP_OLDAPI_RWRITE,
+                var_traceRouteCtlTable, 2, { 1, 9 }
+            };
+            oid g_pt[MAX_OID_LEN] = {
+                1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 9, 2, 'n', 'w', 2, 't', '1'
+            };
+            size_t l_pt = 17, vlen = 0;
+            WriteMethod *wm_pt = NULL;
+
+            var_traceRouteCtlTable(&v_pt, g_pt, &l_pt, 1, &vlen, &wm_pt);
+            OK(wm_pt == write_traceRouteCtlPort,
+               "var_traceRouteCtlTable exposes write_method for single-PDU row creation");
+        }
+
+        /* StorageType row==NULL check, RESERVE1 index checks, and RowStatus-first */
+        {
+            oid bad_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 3, 'a', 0, 'b', 1, 'x' };
+            oid nul_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 3, 'a', 0, 'b', 1, 'x' };
+            oid ne_st[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 20, 2, 'n', 'e', 2, 's', 't' };
+            long v_perm = ST_PERMANENT, v_ro = ST_READONLY;
+            long v_act = RS_ACTIVE, v_pt_new = 40001;
+
+            OK(write_traceRouteCtlStorageType(
+                   RESERVE1, (u_char *)&v_perm, ASN_INTEGER, sizeof(v_perm),
+                   NULL, ne_st, OID_LENGTH(ne_st)) == SNMP_ERR_WRONGVALUE &&
+               write_traceRouteCtlStorageType(
+                   RESERVE1, (u_char *)&v_ro, ASN_INTEGER, sizeof(v_ro),
+                   NULL, ne_st, OID_LENGTH(ne_st)) == SNMP_ERR_WRONGVALUE &&
+               write_traceRouteCtlTargetAddress(
+                   RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9,
+                   NULL, bad_ta, OID_LENGTH(bad_ta)) == SNMP_ERR_NOSUCHNAME &&
+               write_traceRouteCtlRowStatus(
+                   RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
+                   NULL, nul_rs, OID_LENGTH(nul_rs)) == SNMP_ERR_NOCREATION,
+               "traceRouteCtlStorageType(NULL) rejects permanent/readOnly and RESERVE1 rejects NUL indexes");
+
+            if (r1) {
+                r1->traceRouteCtlRowStatus = RS_NOTINSERVICE;
+                r1->traceRouteCtlAdminStatus = 2;
+                rc = write_traceRouteCtlRowStatus(
+                    RESERVE1, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                    NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc |= write_traceRouteCtlTargetAddress(
+                    RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    r1_ta, OID_LENGTH(r1_ta));
+                rc |= write_traceRouteCtlPort(
+                    RESERVE1, (u_char *)&v_pt_new, ASN_UNSIGNED,
+                    sizeof(v_pt_new), NULL, r1_pt, OID_LENGTH(r1_pt));
+                rc |= write_traceRouteCtlRowStatus(
+                    RESERVE2, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                    NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc |= write_traceRouteCtlTargetAddress(
+                    RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    r1_ta, OID_LENGTH(r1_ta));
+                rc |= write_traceRouteCtlPort(
+                    RESERVE2, (u_char *)&v_pt_new, ASN_UNSIGNED,
+                    sizeof(v_pt_new), NULL, r1_pt, OID_LENGTH(r1_pt));
+                rc |= write_traceRouteCtlRowStatus(
+                    ACTION, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                    NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc |= write_traceRouteCtlTargetAddress(
+                    ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    r1_ta, OID_LENGTH(r1_ta));
+                rc |= write_traceRouteCtlPort(
+                    ACTION, (u_char *)&v_pt_new, ASN_UNSIGNED,
+                    sizeof(v_pt_new), NULL, r1_pt, OID_LENGTH(r1_pt));
+                rc |= write_traceRouteCtlRowStatus(
+                    COMMIT, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                    NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc |= write_traceRouteCtlTargetAddress(
+                    COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    r1_ta, OID_LENGTH(r1_ta));
+                rc |= write_traceRouteCtlPort(
+                    COMMIT, (u_char *)&v_pt_new, ASN_UNSIGNED,
+                    sizeof(v_pt_new), NULL, r1_pt, OID_LENGTH(r1_pt));
+                OK(rc == SNMP_ERR_NOERROR &&
+                   r1->traceRouteCtlRowStatus == RS_ACTIVE &&
+                   strcmp(r1->traceRouteCtlTargetAddress, "127.0.0.1") == 0 &&
+                   r1->traceRouteCtlPort == 40001,
+                   "single-PDU NOTINSERVICE->ACTIVE succeeds with RowStatus first");
+
+                /* AdminStatus=2 sets OperStatus=2 and active->notInService requires OperStatus != 1 */
+                rc = write_traceRouteCtlAdminStatus(
+                    RESERVE1, (u_char *)&v_two, ASN_INTEGER, sizeof(v_two),
+                    NULL, r1_as, OID_LENGTH(r1_as));
+                rc |= write_traceRouteCtlAdminStatus(
+                    RESERVE2, (u_char *)&v_two, ASN_INTEGER, sizeof(v_two),
+                    NULL, r1_as, OID_LENGTH(r1_as));
+                rc |= write_traceRouteCtlAdminStatus(
+                    ACTION, (u_char *)&v_two, ASN_INTEGER, sizeof(v_two),
+                    NULL, r1_as, OID_LENGTH(r1_as));
+                rc |= write_traceRouteCtlAdminStatus(
+                    COMMIT, (u_char *)&v_two, ASN_INTEGER, sizeof(v_two),
+                    NULL, r1_as, OID_LENGTH(r1_as));
+                {
+                    long v_nis = RS_NOTINSERVICE;
+                    int nis_busy_rc, nis_ok_rc;
+
+                    r1->in_progress = 1;
+                    nis_busy_rc = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    r1->in_progress = 0;
+                    nis_ok_rc = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    OK(rc == SNMP_ERR_NOERROR && r1->traceRouteResults != NULL &&
+                       r1->traceRouteResults->traceRouteResultsOperStatus == 2 &&
+                       nis_busy_rc == SNMP_ERR_INCONSISTENTVALUE &&
+                       nis_ok_rc == SNMP_ERR_NOERROR,
+                       "AdminStatus=2 disables OperStatus and active->notInService checks in_progress");
+                }
+
+                /* Single-PDU RS_ACTIVE -> RS_NOTINSERVICE + column SETs sets OperStatus=2 */
+                {
+                    long v_nis = RS_NOTINSERVICE;
+                    unsigned long v_pt1 = 40011, v_pt2 = 40012;
+                    int nis_rc1, nis_rc2;
+
+                    r1->traceRouteResults->traceRouteResultsOperStatus = 3;
+                    nis_rc1 = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_traceRouteCtlPort(
+                        RESERVE1, (u_char *)&v_pt1, ASN_UNSIGNED, sizeof(v_pt1),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc1 |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_traceRouteCtlPort(
+                        RESERVE2, (u_char *)&v_pt1, ASN_UNSIGNED, sizeof(v_pt1),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc1 |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_traceRouteCtlPort(
+                        ACTION, (u_char *)&v_pt1, ASN_UNSIGNED, sizeof(v_pt1),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc1 |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc1 |= write_traceRouteCtlPort(
+                        COMMIT, (u_char *)&v_pt1, ASN_UNSIGNED, sizeof(v_pt1),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    OK(nis_rc1 == SNMP_ERR_NOERROR &&
+                       r1->traceRouteCtlRowStatus == RS_NOTINSERVICE &&
+                       r1->traceRouteCtlPort == 40011 &&
+                       r1->traceRouteResults->traceRouteResultsOperStatus == 2,
+                       "single-PDU ACTIVE->NOTINSERVICE sets OperStatus=2 and allows RowStatus-first column SETs");
+
+                    nis_rc2 = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    r1->traceRouteResults->traceRouteResultsOperStatus = 3;
+                    nis_rc2 |= write_traceRouteCtlPort(
+                        RESERVE1, (u_char *)&v_pt2, ASN_UNSIGNED, sizeof(v_pt2),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc2 |= write_traceRouteCtlTargetAddress(
+                        RESERVE1, (u_char *)"127.0.0.3", ASN_OCTET_STR, 9, NULL,
+                        r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlPort(
+                        RESERVE2, (u_char *)&v_pt2, ASN_UNSIGNED, sizeof(v_pt2),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc2 |= write_traceRouteCtlTargetAddress(
+                        RESERVE2, (u_char *)"127.0.0.3", ASN_OCTET_STR, 9, NULL,
+                        r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlPort(
+                        ACTION, (u_char *)&v_pt2, ASN_UNSIGNED, sizeof(v_pt2),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc2 |= write_traceRouteCtlTargetAddress(
+                        ACTION, (u_char *)"127.0.0.3", ASN_OCTET_STR, 9, NULL,
+                        r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    nis_rc2 |= write_traceRouteCtlPort(
+                        COMMIT, (u_char *)&v_pt2, ASN_UNSIGNED, sizeof(v_pt2),
+                        NULL, r1_pt, OID_LENGTH(r1_pt));
+                    nis_rc2 |= write_traceRouteCtlTargetAddress(
+                        COMMIT, (u_char *)"127.0.0.3", ASN_OCTET_STR, 9, NULL,
+                        r1_ta, OID_LENGTH(r1_ta));
+                    nis_rc2 |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis),
+                        NULL, r1_rs, OID_LENGTH(r1_rs));
+                    OK(nis_rc2 == SNMP_ERR_NOERROR &&
+                       r1->traceRouteCtlRowStatus == RS_NOTINSERVICE &&
+                       r1->traceRouteCtlPort == 40012 &&
+                       strcmp(r1->traceRouteCtlTargetAddress, "127.0.0.3") == 0 &&
+                       r1->traceRouteResults->traceRouteResultsOperStatus == 2,
+                       "single-PDU ACTIVE->NOTINSERVICE allows column-first SETs");
+                }
+            }
+        }
+
+        /* RFC 4560 notReady, empty TargetAddress rejection, TargetAddress transition */
+        {
+            oid nr_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'n', 'r', 2, 't', '1' };
+            oid nr_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'n', 'r', 2, 't', '1' };
+            oid cg_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'c', 'e', 2, 't', '1' };
+            long v_act = RS_ACTIVE;
+            long v_nis = RS_NOTINSERVICE;
+            struct traceRouteCtlTable_data *nr = NULL;
+            int act_empty_rc, cg_empty_rc, nis_empty_rc;
+
+            rc = write_traceRouteCtlRowStatus(
+                RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_traceRouteCtlRowStatus(
+                RESERVE2, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_traceRouteCtlRowStatus(
+                ACTION, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            rc |= write_traceRouteCtlRowStatus(
+                COMMIT, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            for (hc = traceRouteCtlTableStorage; hc; hc = hc->next) {
+                struct traceRouteCtlTable_data *p =
+                    (struct traceRouteCtlTable_data *)hc->data;
+
+                if (p && strcmp(p->traceRouteCtlOwnerIndex, "nr") == 0)
+                    nr = p;
+            }
+            OK(rc == SNMP_ERR_NOERROR && nr != NULL &&
+               nr->traceRouteCtlRowStatus == RS_NOTREADY,
+               "createAndWait without TargetAddress enters RS_NOTREADY");
+
+            act_empty_rc = write_traceRouteCtlRowStatus(
+                RESERVE1, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            act_empty_rc |= write_traceRouteCtlRowStatus(
+                RESERVE2, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            act_empty_rc |= write_traceRouteCtlRowStatus(
+                ACTION, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            write_traceRouteCtlRowStatus(
+                UNDO, (u_char *)&v_act, ASN_INTEGER, sizeof(v_act), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+
+            cg_empty_rc = write_traceRouteCtlRowStatus(
+                RESERVE1, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+                cg_rs, OID_LENGTH(cg_rs));
+            cg_empty_rc |= write_traceRouteCtlRowStatus(
+                RESERVE2, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+                cg_rs, OID_LENGTH(cg_rs));
+            cg_empty_rc |= write_traceRouteCtlRowStatus(
+                ACTION, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+                cg_rs, OID_LENGTH(cg_rs));
+            write_traceRouteCtlRowStatus(
+                UNDO, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg), NULL,
+                cg_rs, OID_LENGTH(cg_rs));
+
+            nis_empty_rc = write_traceRouteCtlRowStatus(
+                RESERVE1, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            nis_empty_rc |= write_traceRouteCtlRowStatus(
+                RESERVE2, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            nis_empty_rc |= write_traceRouteCtlRowStatus(
+                ACTION, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+            write_traceRouteCtlRowStatus(
+                UNDO, (u_char *)&v_nis, ASN_INTEGER, sizeof(v_nis), NULL,
+                nr_rs, OID_LENGTH(nr_rs));
+
+            rc = write_traceRouteCtlTargetAddress(
+                RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_traceRouteCtlTargetAddress(
+                RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_traceRouteCtlTargetAddress(
+                ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                nr_ta, OID_LENGTH(nr_ta));
+            rc |= write_traceRouteCtlTargetAddress(
+                COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                nr_ta, OID_LENGTH(nr_ta));
+            OK(act_empty_rc == SNMP_ERR_INCONSISTENTVALUE &&
+               cg_empty_rc == SNMP_ERR_INCONSISTENTVALUE &&
+               nis_empty_rc == SNMP_ERR_INCONSISTENTVALUE &&
+               rc == SNMP_ERR_NOERROR && nr != NULL &&
+               nr->traceRouteCtlRowStatus == RS_NOTINSERVICE,
+               "empty TargetAddress rejects active/createAndGo/notInService and TargetAddress transitions notReady->notInService");
+        }
+
+        {
+            oid ro_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 1, 'o', 3, 'r', 'o', '1' };
+            oid ro_st[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 20, 1, 'o', 3, 'r', 'o', '1' };
+            oid ro_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4,  1, 'o', 3, 'r', 'o', '1' };
+            oid ro_ds[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 22, 1, 'o', 3, 'r', 'o', '1' };
+            long v_cw2 = RS_CREATEANDWAIT, v_nis2 = RS_NOTINSERVICE;
+            long v_perm2 = ST_PERMANENT, v_ro2 = ST_READONLY;
+            struct traceRouteCtlTable_data *ro = NULL;
+            struct header_complex_index *hci;
+            int rc_init, rc_undo, rc_comm;
+
+            rc_init = write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_cw2,
+                                                   ASN_INTEGER, sizeof(v_cw2),
+                                                   NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_init |= write_traceRouteCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                                        ASN_OCTET_STR, 9, NULL,
+                                                        ro_ta, OID_LENGTH(ro_ta));
+            rc_init |= write_traceRouteCtlRowStatus(RESERVE2, (u_char *)&v_cw2,
+                                                    ASN_INTEGER, sizeof(v_cw2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_init |= write_traceRouteCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                                        ASN_OCTET_STR, 9, NULL,
+                                                        ro_ta, OID_LENGTH(ro_ta));
+            rc_init |= write_traceRouteCtlRowStatus(ACTION, (u_char *)&v_cw2,
+                                                    ASN_INTEGER, sizeof(v_cw2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_init |= write_traceRouteCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                                        ASN_OCTET_STR, 9, NULL,
+                                                        ro_ta, OID_LENGTH(ro_ta));
+            rc_init |= write_traceRouteCtlRowStatus(COMMIT, (u_char *)&v_cw2,
+                                                    ASN_INTEGER, sizeof(v_cw2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_init |= write_traceRouteCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                                        ASN_OCTET_STR, 9, NULL,
+                                                        ro_ta, OID_LENGTH(ro_ta));
+            for (hci = traceRouteCtlTableStorage; hci; hci = hci->next) {
+                struct traceRouteCtlTable_data *p =
+                    (struct traceRouteCtlTable_data *)hci->data;
+                if (p && p->traceRouteCtlTestName &&
+                    strcmp(p->traceRouteCtlTestName, "ro1") == 0) {
+                    ro = p;
+                    break;
+                }
+            }
+            if (ro) {
+                ro->storageType = ST_PERMANENT;
+                ro->traceRouteCtlStorageType = v_perm2;
+            }
+            OK(rc_init == SNMP_ERR_NOERROR && ro != NULL &&
+               ro->storageType == ST_PERMANENT &&
+               ro->traceRouteCtlRowStatus == RS_NOTINSERVICE,
+               "created ST_PERMANENT traceRoute row for ST_READONLY transition tests");
+
+            /* ST_PERMANENT -> ST_READONLY alongside sibling varbind must allow ACTION and UNDO */
+            rc_undo = write_traceRouteCtlStorageType(RESERVE1, (u_char *)&v_ro2,
+                                                     ASN_INTEGER, sizeof(v_ro2),
+                                                     NULL, ro_st, OID_LENGTH(ro_st));
+            rc_undo |= write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_undo |= write_traceRouteCtlDescr(RESERVE1, (u_char *)"tmp",
+                                                ASN_OCTET_STR, 3, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_undo |= write_traceRouteCtlStorageType(RESERVE2, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            rc_undo |= write_traceRouteCtlRowStatus(RESERVE2, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_undo |= write_traceRouteCtlDescr(RESERVE2, (u_char *)"tmp",
+                                                ASN_OCTET_STR, 3, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_undo |= write_traceRouteCtlStorageType(ACTION, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            rc_undo |= write_traceRouteCtlRowStatus(ACTION, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_undo |= write_traceRouteCtlDescr(ACTION, (u_char *)"tmp",
+                                                ASN_OCTET_STR, 3, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_undo |= write_traceRouteCtlDescr(UNDO, (u_char *)"tmp",
+                                                ASN_OCTET_STR, 3, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_undo |= write_traceRouteCtlRowStatus(UNDO, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_undo |= write_traceRouteCtlStorageType(UNDO, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            OK(rc_undo == SNMP_ERR_NOERROR && ro != NULL &&
+               ro->storageType == ST_PERMANENT,
+               "ST_PERMANENT -> ST_READONLY ACTION and UNDO succeed cleanly with siblings");
+
+            /* Committed ST_PERMANENT -> ST_READONLY commits siblings, then RESERVE1 rejects ST_READONLY */
+            rc_comm = write_traceRouteCtlStorageType(RESERVE1, (u_char *)&v_ro2,
+                                                     ASN_INTEGER, sizeof(v_ro2),
+                                                     NULL, ro_st, OID_LENGTH(ro_st));
+            rc_comm |= write_traceRouteCtlDescr(RESERVE1, (u_char *)"locked",
+                                                ASN_OCTET_STR, 6, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_comm |= write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_comm |= write_traceRouteCtlStorageType(RESERVE2, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            rc_comm |= write_traceRouteCtlDescr(RESERVE2, (u_char *)"locked",
+                                                ASN_OCTET_STR, 6, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_comm |= write_traceRouteCtlRowStatus(RESERVE2, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_comm |= write_traceRouteCtlStorageType(ACTION, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            rc_comm |= write_traceRouteCtlDescr(ACTION, (u_char *)"locked",
+                                                ASN_OCTET_STR, 6, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_comm |= write_traceRouteCtlRowStatus(ACTION, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            rc_comm |= write_traceRouteCtlStorageType(COMMIT, (u_char *)&v_ro2,
+                                                      ASN_INTEGER, sizeof(v_ro2),
+                                                      NULL, ro_st, OID_LENGTH(ro_st));
+            rc_comm |= write_traceRouteCtlDescr(COMMIT, (u_char *)"locked",
+                                                ASN_OCTET_STR, 6, NULL,
+                                                ro_ds, OID_LENGTH(ro_ds));
+            rc_comm |= write_traceRouteCtlRowStatus(COMMIT, (u_char *)&v_nis2,
+                                                    ASN_INTEGER, sizeof(v_nis2),
+                                                    NULL, ro_rs, OID_LENGTH(ro_rs));
+            OK(rc_comm == SNMP_ERR_NOERROR && ro != NULL &&
+               ro->storageType == ST_READONLY &&
+               ro->traceRouteCtlDescr != NULL &&
+               strcmp(ro->traceRouteCtlDescr, "locked") == 0 &&
+               write_traceRouteCtlDescr(RESERVE1, (u_char *)"x", ASN_OCTET_STR,
+                                        1, NULL, ro_ds, OID_LENGTH(ro_ds)) ==
+               SNMP_ERR_NOTWRITABLE &&
+               write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_nis2,
+                                            ASN_INTEGER, sizeof(v_nis2), NULL,
+                                            ro_rs, OID_LENGTH(ro_rs)) ==
+               SNMP_ERR_NOTWRITABLE,
+               "ST_PERMANENT -> ST_READONLY commits siblings and locks future RESERVE1 writes");
+        }
+
+        {
+            oid rd_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 1, 'o', 3, 'r', 'd', '1' };
+            oid rd_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4,  1, 'o', 3, 'r', 'd', '1' };
+            oid rd_tt[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 3,  1, 'o', 3, 'r', 'd', '1' };
+            long v_cw2 = RS_CREATEANDWAIT, v_nis2 = RS_NOTINSERVICE;
+            long v_tt0 = 0, v_tt1 = 1;
+            struct traceRouteCtlTable_data *rd = NULL;
+            struct header_complex_index *hci;
+            int rc_cw, rc_addr_t0, rc_tt1, rc_clr, rc_tt_clr, rc_nis_clr;
+
+            /* createAndWait + TargetAddress + TargetAddressType=0 stays RS_NOTREADY */
+            rc_cw = write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_cw2,
+                                                 ASN_INTEGER, sizeof(v_cw2),
+                                                 NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_traceRouteCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.1",
+                                                      ASN_OCTET_STR, 9, NULL,
+                                                      rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_traceRouteCtlTargetAddressType(RESERVE1, (u_char *)&v_tt0,
+                                                          ASN_INTEGER, sizeof(v_tt0),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            rc_cw |= write_traceRouteCtlRowStatus(RESERVE2, (u_char *)&v_cw2,
+                                                  ASN_INTEGER, sizeof(v_cw2),
+                                                  NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_traceRouteCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.1",
+                                                      ASN_OCTET_STR, 9, NULL,
+                                                      rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_traceRouteCtlTargetAddressType(RESERVE2, (u_char *)&v_tt0,
+                                                          ASN_INTEGER, sizeof(v_tt0),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            rc_cw |= write_traceRouteCtlRowStatus(ACTION, (u_char *)&v_cw2,
+                                                  ASN_INTEGER, sizeof(v_cw2),
+                                                  NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_traceRouteCtlTargetAddress(ACTION, (u_char *)"127.0.0.1",
+                                                      ASN_OCTET_STR, 9, NULL,
+                                                      rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_traceRouteCtlTargetAddressType(ACTION, (u_char *)&v_tt0,
+                                                          ASN_INTEGER, sizeof(v_tt0),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            rc_cw |= write_traceRouteCtlRowStatus(COMMIT, (u_char *)&v_cw2,
+                                                  ASN_INTEGER, sizeof(v_cw2),
+                                                  NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_cw |= write_traceRouteCtlTargetAddress(COMMIT, (u_char *)"127.0.0.1",
+                                                      ASN_OCTET_STR, 9, NULL,
+                                                      rd_ta, OID_LENGTH(rd_ta));
+            rc_cw |= write_traceRouteCtlTargetAddressType(COMMIT, (u_char *)&v_tt0,
+                                                          ASN_INTEGER, sizeof(v_tt0),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            for (hci = traceRouteCtlTableStorage; hci; hci = hci->next) {
+                struct traceRouteCtlTable_data *p =
+                    (struct traceRouteCtlTable_data *)hci->data;
+                if (p && p->traceRouteCtlTestName &&
+                    strcmp(p->traceRouteCtlTestName, "rd1") == 0) {
+                    rd = p;
+                    break;
+                }
+            }
+            OK(rc_cw == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTREADY,
+               "createAndWait with TargetAddressType=0 stays RS_NOTREADY");
+
+            /* Updating TargetAddress while TargetAddressType=0 stays RS_NOTREADY */
+            rc_addr_t0 = write_traceRouteCtlTargetAddress(RESERVE1, (u_char *)"127.0.0.2",
+                                                          ASN_OCTET_STR, 9, NULL,
+                                                          rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_traceRouteCtlTargetAddress(RESERVE2, (u_char *)"127.0.0.2",
+                                                           ASN_OCTET_STR, 9, NULL,
+                                                           rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_traceRouteCtlTargetAddress(ACTION, (u_char *)"127.0.0.2",
+                                                           ASN_OCTET_STR, 9, NULL,
+                                                           rd_ta, OID_LENGTH(rd_ta));
+            rc_addr_t0 |= write_traceRouteCtlTargetAddress(COMMIT, (u_char *)"127.0.0.2",
+                                                           ASN_OCTET_STR, 9, NULL,
+                                                           rd_ta, OID_LENGTH(rd_ta));
+            OK(rc_addr_t0 == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTREADY,
+               "setting TargetAddress with TargetAddressType=0 stays RS_NOTREADY");
+
+            /* Setting TargetAddressType=1 promotes RS_NOTREADY -> RS_NOTINSERVICE */
+            rc_tt1 = write_traceRouteCtlTargetAddressType(RESERVE1, (u_char *)&v_tt1,
+                                                          ASN_INTEGER, sizeof(v_tt1),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            rc_tt1 |= write_traceRouteCtlTargetAddressType(RESERVE2, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            rc_tt1 |= write_traceRouteCtlTargetAddressType(ACTION, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            rc_tt1 |= write_traceRouteCtlTargetAddressType(COMMIT, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            OK(rc_tt1 == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTINSERVICE,
+               "setting TargetAddressType!=0 promotes RS_NOTREADY to RS_NOTINSERVICE");
+
+            /* Setting RowStatus=notInService while clearing TargetAddressType fails */
+            rc_nis_clr = write_traceRouteCtlRowStatus(RESERVE1, (u_char *)&v_nis2,
+                                                      ASN_INTEGER, sizeof(v_nis2),
+                                                      NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_nis_clr |= write_traceRouteCtlTargetAddressType(RESERVE1, (u_char *)&v_tt0,
+                                                               ASN_INTEGER, sizeof(v_tt0),
+                                                               NULL, rd_tt,
+                                                               OID_LENGTH(rd_tt));
+            rc_nis_clr |= write_traceRouteCtlRowStatus(RESERVE2, (u_char *)&v_nis2,
+                                                       ASN_INTEGER, sizeof(v_nis2),
+                                                       NULL, rd_rs, OID_LENGTH(rd_rs));
+            rc_nis_clr |= write_traceRouteCtlTargetAddressType(RESERVE2, (u_char *)&v_tt0,
+                                                               ASN_INTEGER, sizeof(v_tt0),
+                                                               NULL, rd_tt,
+                                                               OID_LENGTH(rd_tt));
+            if (rc_nis_clr == SNMP_ERR_NOERROR) {
+                rc_nis_clr = write_traceRouteCtlRowStatus(ACTION, (u_char *)&v_nis2,
+                                                          ASN_INTEGER, sizeof(v_nis2),
+                                                          NULL, rd_rs, OID_LENGTH(rd_rs));
+                write_traceRouteCtlRowStatus(UNDO, (u_char *)&v_nis2,
+                                             ASN_INTEGER, sizeof(v_nis2),
+                                             NULL, rd_rs, OID_LENGTH(rd_rs));
+                write_traceRouteCtlTargetAddressType(FREE, (u_char *)&v_tt0,
+                                                     ASN_INTEGER, sizeof(v_tt0),
+                                                     NULL, rd_tt,
+                                                     OID_LENGTH(rd_tt));
+            }
+            OK(rc_nis_clr == SNMP_ERR_INCONSISTENTVALUE && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTINSERVICE,
+               "RS_NOTINSERVICE with TargetAddressType=0 fails in ACTION cleanly");
+
+            /* Setting TargetAddressType=0 alone demotes RS_NOTINSERVICE -> RS_NOTREADY */
+            rc_tt_clr = write_traceRouteCtlTargetAddressType(RESERVE1, (u_char *)&v_tt0,
+                                                             ASN_INTEGER, sizeof(v_tt0),
+                                                             NULL, rd_tt,
+                                                             OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_traceRouteCtlTargetAddressType(RESERVE2, (u_char *)&v_tt0,
+                                                              ASN_INTEGER, sizeof(v_tt0),
+                                                              NULL, rd_tt,
+                                                              OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_traceRouteCtlTargetAddressType(ACTION, (u_char *)&v_tt0,
+                                                              ASN_INTEGER, sizeof(v_tt0),
+                                                              NULL, rd_tt,
+                                                              OID_LENGTH(rd_tt));
+            rc_tt_clr |= write_traceRouteCtlTargetAddressType(COMMIT, (u_char *)&v_tt0,
+                                                              ASN_INTEGER, sizeof(v_tt0),
+                                                              NULL, rd_tt,
+                                                              OID_LENGTH(rd_tt));
+            OK(rc_tt_clr == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTREADY,
+               "setting TargetAddressType=0 demotes RS_NOTINSERVICE to RS_NOTREADY");
+
+            /* Clearing TargetAddress after restoring Type demotes RS_NOTINSERVICE -> RS_NOTREADY */
+            rc_clr = write_traceRouteCtlTargetAddressType(RESERVE1, (u_char *)&v_tt1,
+                                                          ASN_INTEGER, sizeof(v_tt1),
+                                                          NULL, rd_tt,
+                                                          OID_LENGTH(rd_tt));
+            rc_clr |= write_traceRouteCtlTargetAddressType(RESERVE2, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            rc_clr |= write_traceRouteCtlTargetAddressType(ACTION, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            rc_clr |= write_traceRouteCtlTargetAddressType(COMMIT, (u_char *)&v_tt1,
+                                                           ASN_INTEGER, sizeof(v_tt1),
+                                                           NULL, rd_tt,
+                                                           OID_LENGTH(rd_tt));
+            rc_clr |= write_traceRouteCtlTargetAddress(RESERVE1, (u_char *)"",
+                                                       ASN_OCTET_STR, 0, NULL,
+                                                       rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_traceRouteCtlTargetAddress(RESERVE2, (u_char *)"",
+                                                       ASN_OCTET_STR, 0, NULL,
+                                                       rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_traceRouteCtlTargetAddress(ACTION, (u_char *)"",
+                                                       ASN_OCTET_STR, 0, NULL,
+                                                       rd_ta, OID_LENGTH(rd_ta));
+            rc_clr |= write_traceRouteCtlTargetAddress(COMMIT, (u_char *)"",
+                                                       ASN_OCTET_STR, 0, NULL,
+                                                       rd_ta, OID_LENGTH(rd_ta));
+            OK(rc_clr == SNMP_ERR_NOERROR && rd != NULL &&
+               rd->traceRouteCtlRowStatus == RS_NOTREADY,
+               "clearing TargetAddress demotes RS_NOTINSERVICE to RS_NOTREADY");
+        }
+
 
         shutdown_traceRouteHopsTable();
         shutdown_traceRouteProbeHistoryTable();

@@ -1840,22 +1840,38 @@ init_snmp("snmpd");
 
             /* RS_ACTIVE AdminStatus=1 (VB0) + RS_DESTROY (VB1) COMMIT */
             {
+                oid tr_ta1[] = {
+                    1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', '1', 2, 't', '1'
+                };
                 oid tr_as1[] = {
                     1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 19, 2, 'o', '1', 2, 't', '1'
                 };
+                size_t ta1_len = OID_LENGTH(tr_ta1);
                 size_t as1_len = OID_LENGTH(tr_as1);
                 long val_go = RS_CREATEANDGO;
                 long val_en = 1;
 
-                rc = write_traceRouteCtlRowStatus(
+                rc = write_traceRouteCtlTargetAddress(
+                    RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    tr_ta1, ta1_len);
+                rc |= write_traceRouteCtlRowStatus(
                     RESERVE1, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, tr_rs1, rs1_len);
+                rc |= write_traceRouteCtlTargetAddress(
+                    RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    tr_ta1, ta1_len);
                 rc |= write_traceRouteCtlRowStatus(
                     RESERVE2, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, tr_rs1, rs1_len);
+                rc |= write_traceRouteCtlTargetAddress(
+                    ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    tr_ta1, ta1_len);
                 rc |= write_traceRouteCtlRowStatus(
                     ACTION, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, tr_rs1, rs1_len);
+                rc |= write_traceRouteCtlTargetAddress(
+                    COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                    tr_ta1, ta1_len);
                 rc |= write_traceRouteCtlRowStatus(
                     COMMIT, (u_char *)&val_go, ASN_INTEGER, sizeof(val_go),
                     NULL, tr_rs1, rs1_len);
