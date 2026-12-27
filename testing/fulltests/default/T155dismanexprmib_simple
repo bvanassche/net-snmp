@@ -228,6 +228,52 @@ CHECK '^DISMAN-EXPRESSION-MIB::expExpressionPrefix."foo"."wpx" = OID: IF-MIB::if
 capture_snmpget DISMAN-EXPRESSION-MIB::expErrorCode.'"foo"."cgo"'
 CHECK "No Such Instance currently exists at this OID"
 
+# Wildcard absolute, IpAddress, empty OCTET STRING, and Counter64 expressions
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."wabs"' s '$1' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."wabs"' = integer32 \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."wabs"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."wabs" = INTEGER: createAndGo(4)'
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expObjectID.'"foo"."wabs".1' = IF-MIB::ifIndex \
+    DISMAN-EXPRESSION-MIB::expObjectIDWildcard.'"foo"."wabs".1' i 1 \
+    DISMAN-EXPRESSION-MIB::expObjectEntryStatus.'"foo"."wabs".1' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."wabs".1 = INTEGER: createAndGo(4)'
+
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."ipval"' s '167838211' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."ipval"' = ipAddress \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."ipval"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."ipval" = INTEGER: createAndGo(4)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueIpAddressVal.'"foo"."ipval".0.0.0'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueIpAddressVal."foo"."ipval".0.0.0 = IpAddress: 10\.1\.2\.3$'
+
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."sval"' s '""' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."sval"' = octetString \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."sval"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."sval" = INTEGER: createAndGo(4)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueOctetStringVal.'"foo"."sval".0.0.0'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueOctetStringVal."foo"."sval".0.0.0 = ""$'
+
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."c64"' s '12345' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."c64"' = counter64 \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."c64"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."c64" = INTEGER: createAndGo(4)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter64Val.'"foo"."c64".0.0.0'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueCounter64Val."foo"."c64".0.0.0 = Counter64: 12345$'
+
+# Walking expValueTable traverses all scalar, wildcard, and typed columns
+capture_snmpwalk DISMAN-EXPRESSION-MIB::expValueTable
+CHECK '^DISMAN-EXPRESSION-MIB::expValueCounter32Val."foo"."cgo".0.0.0 = Counter32: 1$'
+CHECK "^DISMAN-EXPRESSION-MIB::expValueCounter32Val.${on}.0.0.0 = Counter32: 42$"
+CHECK '^DISMAN-EXPRESSION-MIB::expValueInteger32Val."foo"."wabs".0.1 = INTEGER: 1$'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueInteger32Val."foo"."wabs".0.2 = INTEGER: 2$'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueIpAddressVal."foo"."ipval".0.0.0 = IpAddress: 10\.1\.2\.3$'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueOctetStringVal."foo"."sval".0.0.0 = ""$'
+CHECK '^DISMAN-EXPRESSION-MIB::expValueCounter64Val."foo"."c64".0.0.0 = Counter64: 12345$'
+
 # absoluteValue objects must not expose delta discontinuity columns
 capture_snmpget DISMAN-EXPRESSION-MIB::expObjectDeltaDiscontinuityID."${on}".1
 CHECK "No Such Instance currently exists at this OID"

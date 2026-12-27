@@ -11,7 +11,9 @@ void              init_expValue(void);
 netsnmp_variable_list *
 expValue_evaluateExpression( struct expExpression *exp,
                              oid *suffix, size_t suffix_len );
-
+netsnmp_variable_list *
+expValue_evaluateExpressionCached(struct expExpression *exp,
+                                   oid *suffix, size_t suffix_len);
 void              _expValue_setError(struct expExpression *exp, int reason,
                                      oid *suffix, size_t suffix_len,
                                      netsnmp_variable_list *var);

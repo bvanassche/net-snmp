@@ -9,6 +9,8 @@ config_require(disman/expr/expExpression);
  */
 void              init_expValueTable(void);
 void              shutdown_expValueTable(void);
+netsnmp_variable_list *expValueTable_getEntry(netsnmp_variable_list *,
+                                              int, unsigned int);
 
 /*
  * column number definitions for table expValueTable 

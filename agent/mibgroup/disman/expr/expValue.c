@@ -2869,9 +2869,10 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
 /* =============
  *  Main API 
  * ============= */
-netsnmp_variable_list *
-expValue_evaluateExpression( struct expExpression *exp,
-                             oid *suffix, size_t suffix_len )
+static netsnmp_variable_list *
+_expValue_evaluateExpression_opts(struct expExpression *exp,
+                                  oid *suffix, size_t suffix_len,
+                                  int gather)
 {
     char exprRaw[     EXP_STR3_LEN+1 ];
     netsnmp_variable_list *var;
@@ -2897,11 +2898,13 @@ expValue_evaluateExpression( struct expExpression *exp,
      * Gather data for evaluating expressions with no regular delta-value
      * sampling, i.e. expressions with sampling/delta interval of 0
      */
-    expExpression_getData(0, exp);
-    if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT)) {
-        exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
-        expExpression_release(exp);
-        return NULL;
+    if (gather) {
+        expExpression_getData(0, exp);
+        if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT)) {
+            exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
+            expExpression_release(exp);
+            return NULL;
+        }
     }
 
     /* 
@@ -2971,6 +2974,20 @@ expValue_evaluateExpression( struct expExpression *exp,
     }
     expExpression_release(exp);
     return var;
+}
+
+netsnmp_variable_list *
+expValue_evaluateExpression(struct expExpression *exp,
+                            oid *suffix, size_t suffix_len)
+{
+    return _expValue_evaluateExpression_opts(exp, suffix, suffix_len, 1);
+}
+
+netsnmp_variable_list *
+expValue_evaluateExpressionCached(struct expExpression *exp,
+                                  oid *suffix, size_t suffix_len)
+{
+    return _expValue_evaluateExpression_opts(exp, suffix, suffix_len, 0);
 }
 
 void

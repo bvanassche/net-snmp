@@ -70,6 +70,9 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
     static const oid cw_pfx[] = { 1, 3, 6, 1, 99, 138, 4 };
     static const oid cw_inst[] = { 1, 3, 6, 1, 99, 138, 4, 1 };
+    static const oid wrec_pfx[]  = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 5,
+                                     8, 'z', '1', '3', '8', '_', 'r', 'e', 'c',
+                                     4, 'w', 'r', 'e', 'c', 0 };
     static const oid recu_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 2,
                                     4, 'o', '1', '3', '8',
                                     4, 'r', 'e', 'c', 'u', 0, 0 };
@@ -109,6 +112,27 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 }
                 snmp_set_var_objid(vp, inst2_oid, OID_LENGTH(inst2_oid));
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
+            } else if (vp->name_length >= OID_LENGTH(wrec_pfx) &&
+                       snmp_oidtree_compare(wrec_pfx, OID_LENGTH(wrec_pfx),
+                                            vp->name, vp->name_length) == 0) {
+                netsnmp_variable_list idx_own, idx_name, idx_inst;
+                netsnmp_variable_list *wres;
+
+                memset(&idx_own, 0, sizeof(idx_own));
+                memset(&idx_name, 0, sizeof(idx_name));
+                memset(&idx_inst, 0, sizeof(idx_inst));
+                snmp_set_var_typed_value(&idx_own, ASN_OCTET_STR,
+                                         "z138_rec", 8);
+                snmp_set_var_typed_value(&idx_name, ASN_OCTET_STR, "wrec", 4);
+                snmp_set_var_typed_value(&idx_inst,
+                                         ASN_PRIV_IMPLIED_OBJECT_ID, NULL, 0);
+                idx_own.next_variable = &idx_name;
+                idx_name.next_variable = &idx_inst;
+                wres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                              COLUMN_EXPVALUEINTEGER32VAL);
+                snmp_free_varbind(wres);
+                snmp_reset_var_buffers(&idx_own);
+                snmp_set_var_typed_value(vp, SNMP_ENDOFMIBVIEW, NULL, 0);
             } else if (snmp_oid_compare(vp->name, vp->name_length,
                                         cw_pfx, OID_LENGTH(cw_pfx)) >= 0 &&
                        snmp_oid_compare(vp->name, vp->name_length,
@@ -1353,6 +1377,290 @@ test_main(void)
             }
         }
 
+            {
+                struct expExpression *exp_s1, *exp_s2, *exp_w;
+                struct expObject *obj_w;
+                netsnmp_variable_list idx_own, idx_name, idx_inst;
+                netsnmp_variable_list *vres;
+
+                exp_s1 = expExpression_createEntry("o138_vt", "a_scalar", 0);
+                exp_s2 = expExpression_createEntry("o138_vt", "b_scalar", 0);
+                exp_w = expExpression_createEntry("o138_vt", "c_wild_x", 0);
+                obj_w = expObject_createEntry("o138_vt", "c_wild_x", 1, 0);
+                if (exp_s1 && exp_s2 && exp_w && obj_w && cli) {
+                    exp_s1->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                    exp_s1->expValueType = EXPVALTYPE_INTEGER;
+                    strlcpy(exp_s1->expExpression, "11",
+                            sizeof(exp_s1->expExpression));
+
+                    exp_s2->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                    exp_s2->expValueType = EXPVALTYPE_INTEGER;
+                    strlcpy(exp_s2->expExpression, "22",
+                            sizeof(exp_s2->expExpression));
+
+                    exp_w->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                    exp_w->expValueType = EXPVALTYPE_INTEGER;
+                    exp_w->session = cli;
+                    strlcpy(exp_w->expExpression, "$1",
+                            sizeof(exp_w->expExpression));
+                    memcpy(exp_w->expPrefix, pfx_oid, sizeof(pfx_oid));
+                    exp_w->expPrefix_len = OID_LENGTH(pfx_oid);
+
+                    obj_w->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                    EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX;
+                    memcpy(obj_w->expObjectID, pfx_oid, sizeof(pfx_oid));
+                    obj_w->expObjectID_len = OID_LENGTH(pfx_oid);
+
+                    memset(&idx_own, 0, sizeof(idx_own));
+                    memset(&idx_name, 0, sizeof(idx_name));
+                    memset(&idx_inst, 0, sizeof(idx_inst));
+                    snmp_set_var_typed_value(&idx_own, ASN_OCTET_STR, "o138_vt",
+                                             7);
+                    snmp_set_var_typed_value(&idx_name, ASN_OCTET_STR, "", 0);
+                    snmp_set_var_typed_value(&idx_inst,
+                                             ASN_PRIV_IMPLIED_OBJECT_ID,
+                                             NULL, 0);
+                    idx_own.next_variable = &idx_name;
+                    idx_name.next_variable = &idx_inst;
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres != NULL && vres->val.integer &&
+                       *vres->val.integer == 11 &&
+                       idx_inst.val_len == 3 * sizeof(oid),
+                       "expValueTable_getEntry GETNEXT seeks partial owner index to first scalar");
+                    snmp_free_varbind(vres);
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres != NULL && vres->val.integer &&
+                       *vres->val.integer == 22 &&
+                       idx_name.val_len == 8 &&
+                       memcmp(idx_name.val.string, "b_scalar", 8) == 0,
+                       "expValueTable_getEntry GETNEXT advances past scalar .0.0.0 to next expression");
+                    snmp_free_varbind(vres);
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres != NULL && vres->val.integer &&
+                       *vres->val.integer == _t138_inst1 &&
+                       idx_inst.val_len == 2 * sizeof(oid) &&
+                       idx_inst.val.objid[0] == 0 &&
+                       idx_inst.val.objid[1] == 1,
+                       "expValueTable_getEntry GETNEXT populates wildcard .0.1 instance");
+                    snmp_free_varbind(vres);
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres != NULL && vres->val.integer &&
+                       *vres->val.integer == _t138_inst2 &&
+                       idx_inst.val_len == 2 * sizeof(oid) &&
+                       idx_inst.val.objid[0] == 0 &&
+                       idx_inst.val.objid[1] == 2,
+                       "expValueTable_getEntry GETNEXT advances wildcard from .0.1 to .0.2");
+                    snmp_free_varbind(vres);
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GET,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres != NULL && vres->val.integer &&
+                       *vres->val.integer == _t138_inst2,
+                       "expValueTable_getEntry MODE_GET matches GETNEXT .0.2 index");
+                    snmp_free_varbind(vres);
+
+                    vres = expValueTable_getEntry(&idx_own, MODE_GETNEXT,
+                                                  COLUMN_EXPVALUEINTEGER32VAL);
+                    OK(vres == NULL,
+                       "expValueTable_getEntry GETNEXT ends cleanly after last wildcard instance");
+
+                    snmp_reset_var_buffers(&idx_own);
+                    exp_w->session = NULL;
+                } else {
+                    OK(0, "setup expValueTable_getEntry tests");
+                }
+
+                /* Wildcard self-recursive GETNEXT + Integer32 LP64 narrowing */
+                {
+                    static const oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
+                    static const oid wrec_pfx[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3,
+                                                    1, 1, 5,
+                                                    8, 'z', '1', '3', '8', '_',
+                                                    'r', 'e', 'c',
+                                                    4, 'w', 'r', 'e', 'c', 0 };
+                    static const oid zero_inst[] = { 0, 0, 0 };
+                    struct expExpression *exp_wrec, *exp_i32n;
+                    struct expObject *obj_wrec;
+                    netsnmp_mib_handler *handler;
+                    netsnmp_handler_registration *reginfo;
+                    netsnmp_agent_request_info *reqinfo;
+                    netsnmp_request_info *req;
+                    netsnmp_table_request_info *tinfo;
+                    netsnmp_variable_list vb;
+
+                    exp_wrec = expExpression_createEntry("z138_rec", "wrec", 0);
+                    obj_wrec = expObject_createEntry("z138_rec", "wrec", 1, 0);
+                    if (exp_wrec && obj_wrec && cli) {
+                        exp_wrec->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                        exp_wrec->expValueType = EXPVALTYPE_INTEGER;
+                        exp_wrec->session = cli;
+                        strlcpy(exp_wrec->expExpression, "$1",
+                                sizeof(exp_wrec->expExpression));
+                        memcpy(exp_wrec->expPrefix, wrec_pfx, sizeof(wrec_pfx));
+                        exp_wrec->expPrefix_len = OID_LENGTH(wrec_pfx);
+                        obj_wrec->flags |= EXP_OBJ_FLAG_ACTIVE |
+                                           EXP_OBJ_FLAG_VALID |
+                                           EXP_OBJ_FLAG_OWILD |
+                                           EXP_OBJ_FLAG_PREFIX;
+                        memcpy(obj_wrec->expObjectID, wrec_pfx,
+                               sizeof(wrec_pfx));
+                        obj_wrec->expObjectID_len = OID_LENGTH(wrec_pfx);
+
+                        memset(&idx_own, 0, sizeof(idx_own));
+                        memset(&idx_name, 0, sizeof(idx_name));
+                        memset(&idx_inst, 0, sizeof(idx_inst));
+                        snmp_set_var_typed_value(&idx_own, ASN_OCTET_STR,
+                                                 "z138_rec", 8);
+                        snmp_set_var_typed_value(&idx_name, ASN_OCTET_STR,
+                                                 "wrec", 4);
+                        snmp_set_var_typed_value(&idx_inst,
+                                                 ASN_PRIV_IMPLIED_OBJECT_ID,
+                                                 NULL, 0);
+                        idx_own.next_variable = &idx_name;
+                        idx_name.next_variable = &idx_inst;
+                        vres = expValueTable_getEntry(
+                            &idx_own, MODE_GETNEXT,
+                            COLUMN_EXPVALUEINTEGER32VAL);
+                        OK(vres == NULL &&
+                           exp_wrec->expErrorCode == EXPERRCODE_RECURSION &&
+                           exp_wrec->expErrorCount == 1 &&
+                           !(exp_wrec->flags & EXP_FLAG_EVALUATING),
+                           "expValueTable_getEntry GETNEXT breaks wildcard self-recursion safely");
+                        snmp_free_varbind(vres);
+                        snmp_reset_var_buffers(&idx_own);
+                        exp_wrec->session = NULL;
+                    } else {
+                        OK(0, "setup wildcard GETNEXT recursion test");
+                    }
+
+                    exp_i32n = expExpression_createEntry("o138", "u2i_n", 0);
+                    if (exp_i32n) {
+                        netsnmp_subtree *sub;
+                        netsnmp_mib_handler *vt_h = NULL;
+
+                        exp_i32n->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                        exp_i32n->expValueType = EXPVALTYPE_INTEGER;
+                        strlcpy(exp_i32n->expExpression, "(1 == 1) - 2",
+                                sizeof(exp_i32n->expExpression));
+
+                        sub = netsnmp_subtree_find(dummy_oid,
+                                                   OID_LENGTH(dummy_oid),
+                                                   NULL, "");
+                        if (sub && sub->reginfo)
+                            vt_h = netsnmp_find_handler_by_name(sub->reginfo,
+                                                               "expValueTable");
+                        reqinfo = SNMP_MALLOC_TYPEDEF(
+                            netsnmp_agent_request_info);
+                        req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                        tinfo = SNMP_MALLOC_TYPEDEF(
+                            netsnmp_table_request_info);
+                        tinfo->colnum = COLUMN_EXPVALUEINTEGER32VAL;
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "o138", 4);
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "u2i_n", 5);
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_PRIV_IMPLIED_OBJECT_ID,
+                                                  zero_inst, sizeof(zero_inst));
+                        netsnmp_request_add_list_data(
+                            req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                          tinfo, NULL));
+                        memset(&vb, 0, sizeof(vb));
+                        req->requestvb = &vb;
+                        req->agent_req_info = reqinfo;
+                        reqinfo->mode = MODE_GET;
+                        if (vt_h)
+                            netsnmp_call_handler(vt_h, sub->reginfo,
+                                                 reqinfo, req);
+                        OK(vt_h != NULL && vb.type == ASN_INTEGER &&
+                           vb.val.integer && *vb.val.integer == -1L,
+                           "expValueTable_handler Integer32 narrows unsigned expression on LP64");
+                        snmp_reset_var_buffers(&vb);
+                        snmp_free_varbind(tinfo->indexes);
+                        free(tinfo);
+                        netsnmp_free_request_data_sets(req);
+                        free(req);
+                        free(reqinfo);
+                    } else {
+                        OK(0, "setup expValueTable Integer32 narrowing test");
+                    }
+
+                    {
+                        struct expExpression *exp_badip =
+                            expExpression_createEntry("o138", "badip", 0);
+                        struct expObject *obj_badip =
+                            expObject_createEntry("o138", "badip", 1, 0);
+                        static const oid dummy_obj_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+
+                        if (exp_badip && obj_badip) {
+                            netsnmp_subtree *sub;
+                            netsnmp_mib_handler *vt_h = NULL;
+
+                            exp_badip->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                            exp_badip->expValueType = EXPVALTYPE_IPADDRESS;
+                            strlcpy(exp_badip->expExpression, "$1",
+                                    sizeof(exp_badip->expExpression));
+                            obj_badip->flags |= EXP_OBJ_FLAG_ACTIVE |
+                                                EXP_OBJ_FLAG_VALID;
+                            obj_badip->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                            snmp_varlist_add_variable(&obj_badip->vars,
+                                                      dummy_obj_oid,
+                                                      OID_LENGTH(dummy_obj_oid),
+                                                      ASN_IPADDRESS, "", 0);
+
+                            sub = netsnmp_subtree_find(dummy_oid,
+                                                       OID_LENGTH(dummy_oid),
+                                                       NULL, "");
+                            if (sub && sub->reginfo)
+                                vt_h = netsnmp_find_handler_by_name(
+                                    sub->reginfo, "expValueTable");
+                            reqinfo = SNMP_MALLOC_TYPEDEF(
+                                netsnmp_agent_request_info);
+                            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                            tinfo = SNMP_MALLOC_TYPEDEF(
+                                netsnmp_table_request_info);
+                            tinfo->colnum = COLUMN_EXPVALUEIPADDRESSVAL;
+                            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                      ASN_OCTET_STR, "o138", 4);
+                            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                      ASN_OCTET_STR, "badip", 5);
+                            snmp_varlist_add_variable(
+                                &tinfo->indexes, NULL, 0,
+                                ASN_PRIV_IMPLIED_OBJECT_ID,
+                                zero_inst, sizeof(zero_inst));
+                            netsnmp_request_add_list_data(
+                                req, netsnmp_create_data_list(
+                                    TABLE_HANDLER_NAME, tinfo, NULL));
+                            memset(&vb, 0, sizeof(vb));
+                            req->requestvb = &vb;
+                            req->agent_req_info = reqinfo;
+                            reqinfo->mode = MODE_GET;
+                            if (vt_h)
+                                netsnmp_call_handler(vt_h, sub->reginfo,
+                                                     reqinfo, req);
+                            OK(vt_h != NULL && req->status == SNMP_ERR_GENERR,
+                               "expValueTable_handler rejects 0-byte ASN_IPADDRESS with GENERR");
+                            snmp_reset_var_buffers(&vb);
+                            snmp_free_varbind(tinfo->indexes);
+                            free(tinfo);
+                            netsnmp_free_request_data_sets(req);
+                            free(req);
+                            free(reqinfo);
+                        } else {
+                            OK(0, "setup malformed ASN_IPADDRESS handler test");
+                        }
+                    }
+                }
+            }
+
         if (exp_empty)
             exp_empty->session = NULL;
         if (exp_inact)
@@ -1605,27 +1913,27 @@ test_main(void)
         netsnmp_handler_registration_free(obj_reg);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
-    {
-        netsnmp_session *srv, *cli;
 
-        srv = netsnmp_callback_open(0, _t138_srv_cb, NULL, NULL);
-        cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) : NULL;
-        if (cli) {
-            cli->timeout = 50000;
-            cli->retries = 0;
-#ifndef NETSNMP_DISABLE_SNMPV2C
-            cli->version = SNMP_VERSION_2c;
-#elif !defined(NETSNMP_DISABLE_SNMPV1)
-            cli->version = SNMP_VERSION_1;
-#endif
-            free(cli->community);
-            cli->community = (u_char *)strdup("public");
-            cli->community_len = 6;
-        }
+    /*
+     * Regression tests: double getData avoidance on wildcard delta GETNEXT,
+     * atomic expObject_getData on dvars error, global sysUpTime discontinuity,
+     * CWILD GETNEXT, high-water count, parser/eval edge cases.
+     */
+    {
+        static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+        static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
+        static const oid cw_pfx[]  = { 1, 3, 6, 1, 99, 138, 4 };
+        netsnmp_session *srv, *cli;
+        netsnmp_variable_list *res;
+
+        _t138_open_callback_pair(&srv, &cli);
+
+        /* 1. Wildcard DELTA + expDeltaInterval == 0 GETNEXT + recursion error count */
         {
-            static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
-            struct expExpression *ew = expExpression_createEntry("o138_ut", "wd_nxt", 0);
-            struct expObject *ow = expObject_createEntry("o138_ut", "wd_nxt", 1, 0);
+            struct expExpression *ew = expExpression_createEntry("zzzzzzzz_138", "wd_nxt", 0);
+            struct expObject *ow = expObject_createEntry("zzzzzzzz_138", "wd_nxt", 1, 0);
+            netsnmp_variable_list idx_o, idx_n, idx_i, *vr;
+            u_long errs_before;
 
             if (ew && ow && cli) {
                 ew->session = cli;
@@ -1634,39 +1942,87 @@ test_main(void)
                 strlcpy(ew->expExpression, "$1", sizeof(ew->expExpression));
                 memcpy(ew->expPrefix, pfx_oid, sizeof(pfx_oid));
                 ew->expPrefix_len = OID_LENGTH(pfx_oid);
+
                 ow->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
                              EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX;
                 ow->expObjectSampleType = EXPSAMPLETYPE_DELTA;
                 memcpy(ow->expObjectID, pfx_oid, sizeof(pfx_oid));
                 ow->expObjectID_len = OID_LENGTH(pfx_oid);
+
+                _t138_inst1 = 10;
+                _t138_inst2 = 20;
                 _t138_sysut_enabled = 1;
                 _t138_sysut = 1000;
-                expExpression_getData(0, ew);
+
+                memset(&idx_o, 0, sizeof(idx_o));
+                memset(&idx_n, 0, sizeof(idx_n));
+                memset(&idx_i, 0, sizeof(idx_i));
+                snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR,
+                                         "zzzzzzzz_138", 12);
+                snmp_set_var_typed_value(&idx_n, ASN_OCTET_STR, "wd_nxt", 6);
+                snmp_set_var_typed_value(&idx_i, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                         NULL, 0);
+                idx_o.next_variable = &idx_n;
+                idx_n.next_variable = &idx_i;
+
+                vr = expValueTable_getEntry(&idx_o, MODE_GETNEXT,
+                                            COLUMN_EXPVALUEINTEGER32VAL);
+                OK(vr == NULL && ow->old_vars == NULL && ow->vars != NULL,
+                   "wildcard delta GETNEXT Pass 1 samples once without rotating old_vars");
+                snmp_free_varbind(vr);
+
+                _t138_inst1 = 15;
+                _t138_inst2 = 30;
+                _t138_sysut = 1100;
+                snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR,
+                                         "zzzzzzzz_138", 12);
+                snmp_set_var_typed_value(&idx_n, ASN_OCTET_STR, "wd_nxt", 6);
+                snmp_set_var_typed_value(&idx_i, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                         NULL, 0);
+                vr = expValueTable_getEntry(&idx_o, MODE_GETNEXT,
+                                            COLUMN_EXPVALUEINTEGER32VAL);
+                OK(vr != NULL && vr->val.integer && *vr->val.integer == 5,
+                   "wildcard delta GETNEXT Pass 2 computes delta 5 without double getData");
+                snmp_free_varbind(vr);
+
                 OK(expExpression_getNumEntries(1) >= 2,
                    "expExpression_getNumEntries updates high-water during getData");
+
+                /* Global sysUpTime discontinuity reboot check */
+                _t138_inst1 = 25;
                 _t138_sysut = 50;
                 expExpression_getData(0, ew);
                 OK((ew->flags & EXP_FLAG_SYSUT) != 0,
                    "expExpression_getData detects global sysUpTime discontinuity");
+                res = expValue_evaluateExpressionCached(ew,
+                          ow->vars ? ow->vars->name + ew->expPrefix_len : NULL,
+                          ow->vars ? ow->vars->name_length - ew->expPrefix_len : 0);
+                OK(res == NULL && ew->expErrorCode == EXPERRCODE_DELTA,
+                   "global sysUpTime discontinuity causes EXPERRCODE_DELTA");
+                snmp_free_varbind(res);
+
+                /* Recursion during GETNEXT increments expErrorCount */
+                errs_before = ew->expErrorCount;
+                ew->flags |= EXP_FLAG_EVALUATING;
+                snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR,
+                                         "zzzzzzzz_138", 12);
+                snmp_set_var_typed_value(&idx_n, ASN_OCTET_STR, "wd_nxt", 6);
+                snmp_set_var_typed_value(&idx_i, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                         NULL, 0);
+                vr = expValueTable_getEntry(&idx_o, MODE_GETNEXT,
+                                            COLUMN_EXPVALUEINTEGER32VAL);
+                ew->flags &= ~EXP_FLAG_EVALUATING;
+                OK(vr == NULL && ew->expErrorCode == EXPERRCODE_RECURSION &&
+                   ew->expErrorCount == errs_before + 1,
+                   "wildcard GETNEXT recursion updates expErrorCount and expErrorCode");
+                snmp_reset_var_buffers(&idx_o);
                 _t138_sysut_enabled = 0;
                 expExpression_disable(ew);
                 OK(expExpression_getNumEntries(1) >= 2,
                    "expExpression_getNumEntries retains high-water mark after disable");
                 ew->session = NULL;
-
             }
         }
-        if (cli)
-            snmp_close(cli);
-        if (srv)
-            snmp_close(srv);
-    }
-    {
-        static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
-        static const oid cw_pfx[]  = { 1, 3, 6, 1, 99, 138, 4 };
-        netsnmp_session *srv = netsnmp_callback_open(0, _t138_srv_cb, NULL, NULL);
-        netsnmp_session *cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) : NULL;
-        if (cli) { cli->timeout = 50000; cli->retries = 0; }
 
         /* 2. Atomic expObject_getData on partial dvars failure + CWILD scalar */
         {
@@ -1756,11 +2112,7 @@ test_main(void)
             }
         }
 
-        if (cli) snmp_close(cli);
-        if (srv) snmp_close(srv);
-    }
-    {
-        netsnmp_variable_list *res;
+        /* 3. Parser, constants, aggregates, counter32, arraySection, string shift */
         {
             struct expExpression *ep = expExpression_createEntry("o138", "edge", 0);
             struct expObject *om = expObject_createEntry("o138", "edge", 1, 0);
@@ -1944,7 +2296,13 @@ test_main(void)
                 snmp_free_varbind(res);
             }
         }
+
+        if (cli)
+            snmp_close(cli);
+        if (srv)
+            snmp_close(srv);
     }
+
 
     /* store_expETable / store_expOTable skip unvalidated rows */
     {
@@ -2218,6 +2576,82 @@ test_main(void)
             expExpression_removeEntry(er_x);
         }
     }
+
+#ifndef EIGHTBIT_SUBIDS
+    /* MODE_GETNEXT with unparseable owner (> 255) must not seek backwards */
+    {
+        static const oid col_oid_before[] = {
+            1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 5, 1, 300
+        };
+        static const oid col_oid_after[] = {
+            1, 3, 6, 1, 2, 1, 90, 1, 3, 1, 1, 5, 33, 300
+        };
+        netsnmp_tdata_row *er_gn = expExpression_createRow("o138", "gn_oob", 0);
+
+        if (er_gn && er_gn->data) {
+            struct expExpression *eg = (struct expExpression *)er_gn->data;
+            netsnmp_subtree *vt_sub;
+            netsnmp_agent_request_info reqinfo;
+            netsnmp_request_info req;
+            netsnmp_table_request_info *ti = NULL;
+            netsnmp_variable_list vb;
+            oid dummy_base[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
+            int fwd_ok = 0, end_ok = 0;
+
+            strlcpy(eg->expExpression, "7", sizeof(eg->expExpression));
+            eg->expValueType = EXPVALTYPE_INTEGER;
+            eg->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            vt_sub = netsnmp_subtree_find(dummy_base, OID_LENGTH(dummy_base),
+                                          NULL, "");
+            OK(vt_sub != NULL && vt_sub->reginfo != NULL &&
+               vt_sub->reginfo->handler != NULL,
+               "found registered expValueTable handler");
+            if (vt_sub && vt_sub->reginfo && vt_sub->reginfo->handler) {
+                memset(&reqinfo, 0, sizeof(reqinfo));
+                memset(&req, 0, sizeof(req));
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_objid(&vb, col_oid_before,
+                                   OID_LENGTH(col_oid_before));
+                vb.type = ASN_NULL;
+                req.requestvb = &vb;
+                req.agent_req_info = &reqinfo;
+                reqinfo.mode = MODE_GETNEXT;
+                netsnmp_call_handler(vt_sub->reginfo->handler, vt_sub->reginfo,
+                                     &reqinfo, &req);
+                ti = netsnmp_extract_table_info(&req);
+                if (ti != NULL && vb.type == ASN_INTEGER)
+                    fwd_ok = 1;
+                snmp_reset_var_buffers(&vb);
+                netsnmp_free_request_data_sets(&req);
+                netsnmp_free_agent_data_sets(&reqinfo);
+
+                memset(&reqinfo, 0, sizeof(reqinfo));
+                memset(&req, 0, sizeof(req));
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_objid(&vb, col_oid_after,
+                                   OID_LENGTH(col_oid_after));
+                vb.type = ASN_NULL;
+                req.requestvb = &vb;
+                req.agent_req_info = &reqinfo;
+                reqinfo.mode = MODE_GETNEXT;
+                netsnmp_call_handler(vt_sub->reginfo->handler, vt_sub->reginfo,
+                                     &reqinfo, &req);
+
+                ti = netsnmp_extract_table_info(&req);
+                if (ti != NULL && ti->colnum == 6 && vb.type == ASN_PRIV_RETRY)
+                    end_ok = 1;
+                OK(fwd_ok && end_ok,
+                   "expValueTable MODE_GETNEXT with >255 index returns ENDOFMIBVIEW without backward seek");
+
+                snmp_reset_var_buffers(&vb);
+                netsnmp_free_request_data_sets(&req);
+                netsnmp_free_agent_data_sets(&reqinfo);
+            }
+            expExpression_removeEntry(er_gn);
+        }
+    }
+#endif /* !EIGHTBIT_SUBIDS */
 
     shutdown_expExpression();
     shutdown_expObject();
