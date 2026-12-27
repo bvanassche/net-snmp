@@ -1356,7 +1356,10 @@ _ping_del_last_history(struct pingCtlTable_data *thedata)
             if (hcilast == NULL ||
                 StorageTmp->pingProbeHistoryTime_time < last_time ||
                 (StorageTmp->pingProbeHistoryTime_time == last_time &&
-                 StorageTmp->pingProbeHistoryIndex < last_index)) {
+                 StorageTmp->pingProbeHistoryIndex != last_index &&
+                 ((uint32_t) last_index -
+                  (uint32_t) StorageTmp->pingProbeHistoryIndex) <
+                     0x80000000UL)) {
                 last_time = StorageTmp->pingProbeHistoryTime_time;
                 last_index = StorageTmp->pingProbeHistoryIndex;
                 hcilast = hciptr2;

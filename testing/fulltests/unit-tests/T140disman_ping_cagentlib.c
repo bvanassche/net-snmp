@@ -534,6 +534,38 @@ test_main(void)
                ctl2->pingProbeHistoryMaxIndex == 1,
                "pingProbeHistory enforces MaxRows with NULL pingProbeHis and wraps at 0xffffffff");
 
+            /* Same-second wrap tie-breaking must evict 0xffffffff before 1 */
+            pingProbeHistoryTable_del(ctl2);
+            ctl2->pingCtlMaxRows = 2;
+            ctl2->pingProbeHistoryMaxIndex = 0xfffffffeUL;
+            proc_v4(pkt, 0, &tv, (time_t)1004, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 1, 0, 1, 1, 1234);
+            proc_v4(pkt, 0, &tv, (time_t)1004, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 2, 0, 2, 1, 1234);
+            proc_v4(pkt, 0, &tv, (time_t)1004, ctl2, NULL, 56,
+                    &minr, &maxr, &sumr, &avgr, 3, 0, 3, 1, 1234);
+            {
+                struct header_complex_index *hci;
+                int saw_1 = 0, saw_2 = 0, saw_max = 0;
+
+                for (hci = pingProbeHistoryTableStorage; hci; hci = hci->next) {
+                    struct pingProbeHistoryTable_data *hd =
+                        (struct pingProbeHistoryTable_data *)hci->data;
+
+                    if (hd && strcmp(hd->pingCtlTestName, "target") == 0) {
+                        if (hd->pingProbeHistoryIndex == 1)
+                            saw_1 = 1;
+                        else if (hd->pingProbeHistoryIndex == 2)
+                            saw_2 = 1;
+                        else if (hd->pingProbeHistoryIndex == 0xffffffffUL)
+                            saw_max = 1;
+                    }
+                }
+                OK(pingProbeHistoryTable_count(ctl2) == 2 &&
+                   saw_1 && saw_2 && !saw_max,
+                   "delLast evicts pre-wrap 0xffffffff before wrapped index 1 within same second");
+            }
+
             /* Colliding wrapped index in _ping_next_history_index unlinks pingProbeHis */
             pingProbeHistoryTable_del(ctl2);
             {
