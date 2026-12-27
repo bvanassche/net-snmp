@@ -10,10 +10,11 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
-#include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectTable.h"
+
+#include <limits.h>
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
@@ -26,6 +27,42 @@ netsnmp_feature_require(table_tdata_insert_row);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 static netsnmp_handler_registration *object_table_reg;
+
+static void
+_expObjectTable_cleanup_new_row(netsnmp_request_info *requests)
+{
+    netsnmp_request_info *request;
+
+    for (request = requests; request; request = request->next) {
+        netsnmp_table_request_info *tinfo;
+        struct expObject *entry;
+        netsnmp_tdata_row *row;
+
+        tinfo = netsnmp_extract_table_info(request);
+        if (!tinfo || !request->requestvb ||
+            request->requestvb->type != ASN_INTEGER ||
+            !request->requestvb->val.integer)
+            continue;
+
+        if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS)
+            continue;
+
+        switch (*request->requestvb->val.integer) {
+        case RS_CREATEANDGO:
+        case RS_CREATEANDWAIT:
+            entry = (struct expObject *)
+                netsnmp_tdata_extract_entry(request);
+            if (entry && !(entry->flags & EXP_OBJ_FLAG_VALID)) {
+                row = (netsnmp_tdata_row *)netsnmp_tdata_extract_row(request);
+                if (row) {
+                    netsnmp_remove_tdata_row(request, row);
+                    expObject_removeEntry(row);
+                }
+            }
+            break;
+        }
+    }
+}
 
 /* Initializes the expObjectTable module */
 void
@@ -134,6 +171,10 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct expObject *)netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                continue;
+            }
             if (!entry || !(entry->flags & EXP_OBJ_FLAG_VALID)) {
                 netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
@@ -218,7 +259,11 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expObject *)
                 netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry && tinfo && tinfo->indexes && expObject_table_data) {
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
+            if (!entry && tinfo->indexes && expObject_table_data) {
                 row = netsnmp_tdata_row_get_byidx(expObject_table_data,
                                                   tinfo->indexes);
                 entry = (struct expObject *)netsnmp_tdata_row_entry(row);
@@ -281,6 +326,10 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTENTRYSTATUS:
@@ -289,12 +338,31 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
-                    vp = tinfo->indexes->next_variable->next_variable;
-                    objIndex = vp->val.integer ?
-                        (u_long)*vp->val.integer : 0;
-                    if (tinfo->indexes->val_len > EXP_STR1_LEN ||
+                    if (!tinfo || !tinfo->indexes ||
+                        !tinfo->indexes->next_variable ||
+                        !tinfo->indexes->next_variable->next_variable ||
+                        !tinfo->indexes->next_variable->next_variable->val.integer ||
+                        tinfo->indexes->val_len > EXP_STR1_LEN ||
+                        tinfo->indexes->next_variable->val_len == 0 ||
                         tinfo->indexes->next_variable->val_len > EXP_STR1_LEN ||
-                        objIndex < 1 || objIndex > 0xffffffffUL) {
+                        (tinfo->indexes->val_len > 0 &&
+                         (!tinfo->indexes->val.string ||
+                          memchr(tinfo->indexes->val.string, '\0',
+                                 tinfo->indexes->val_len) != NULL)) ||
+                        !tinfo->indexes->next_variable->val.string ||
+                        memchr(tinfo->indexes->next_variable->val.string, '\0',
+                               tinfo->indexes->next_variable->val_len) != NULL) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOCREATION);
+                        return SNMP_ERR_NOERROR;
+                    }
+                    vp = tinfo->indexes->next_variable->next_variable;
+                    objIndex = (u_long)*vp->val.integer;
+                    if (objIndex < 1
+#if ULONG_MAX > 0xffffffffUL
+                        || objIndex > 0xffffffffUL
+#endif
+                        ) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -303,8 +371,9 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                      * Create an (empty) new row structure
                      */
                     memset(expOwner, 0, sizeof(expOwner));
-                    memcpy(expOwner, tinfo->indexes->val.string,
-                                     tinfo->indexes->val_len);
+                    if (tinfo->indexes->val_len > 0)
+                        memcpy(expOwner, tinfo->indexes->val.string,
+                                         tinfo->indexes->val_len);
                     memset(expName,  0, sizeof(expName));
                     memcpy(expName,
                            tinfo->indexes->next_variable->val.string,
@@ -329,32 +398,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_FREE:
-        for (request = requests; request; request = request->next) {
-            if (request->processed)
-                continue;
-
-            tinfo = netsnmp_extract_table_info(request);
-
-            switch (tinfo->colnum) {
-            case COLUMN_EXPOBJECTENTRYSTATUS:
-                switch (*request->requestvb->val.integer) {
-                case RS_CREATEANDGO:
-                case RS_CREATEANDWAIT:
-                    /*
-                     * Tidy up after a failed row creation request
-                     */ 
-                    entry = (struct expObject *)
-                                netsnmp_tdata_extract_entry(request);
-                    if (entry &&
-                      !(entry->flags & EXP_OBJ_FLAG_VALID)) {
-                        row = (netsnmp_tdata_row *)
-                                netsnmp_tdata_extract_row(request);
-                        netsnmp_remove_tdata_row(request, row);
-                        expObject_removeEntry( row );
-                    }
-                }
-            }
-        }
+        _expObjectTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_ACTION:
@@ -388,6 +432,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_UNDO:
+        _expObjectTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_COMMIT:

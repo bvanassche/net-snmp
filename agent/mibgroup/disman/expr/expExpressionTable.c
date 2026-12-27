@@ -28,6 +28,42 @@ static Netsnmp_Node_Handler expExpressionTable_handler;
 
 static netsnmp_handler_registration *expr_table_reg;
 
+static void
+_expExpressionTable_cleanup_new_row(netsnmp_request_info *requests)
+{
+    netsnmp_request_info *request;
+
+    for (request = requests; request; request = request->next) {
+        netsnmp_table_request_info *tinfo;
+        struct expExpression *entry;
+        netsnmp_tdata_row *row;
+
+        tinfo = netsnmp_extract_table_info(request);
+        if (!tinfo || !request->requestvb ||
+            request->requestvb->type != ASN_INTEGER ||
+            !request->requestvb->val.integer)
+            continue;
+
+        if (tinfo->colnum != COLUMN_EXPEXPRESSIONENTRYSTATUS)
+            continue;
+
+        switch (*request->requestvb->val.integer) {
+        case RS_CREATEANDGO:
+        case RS_CREATEANDWAIT:
+            entry = (struct expExpression *)
+                netsnmp_tdata_extract_entry(request);
+            if (entry && !(entry->flags & EXP_FLAG_VALID)) {
+                row = (netsnmp_tdata_row *)netsnmp_tdata_extract_row(request);
+                if (row) {
+                    netsnmp_remove_tdata_row(request, row);
+                    expExpression_removeEntry(row);
+                }
+            }
+            break;
+        }
+    }
+}
+
 /* Initializes the expExpressionTable module */
 void
 init_expExpressionTable(void)
@@ -132,6 +168,10 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                continue;
+            }
             if (!entry || !(entry->flags & EXP_FLAG_VALID)) {
                 netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
@@ -199,7 +239,11 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)
                 netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
-            if (!entry && tinfo && tinfo->indexes && expr_table_data) {
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
+            if (!entry && tinfo->indexes && expr_table_data) {
                 row = netsnmp_tdata_row_get_byidx(expr_table_data,
                                                   tinfo->indexes);
                 entry = (struct expExpression *)netsnmp_tdata_row_entry(row);
@@ -215,6 +259,8 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, EXP_STR3_LEN);
                 /* XXX - check new expression is syntactically valid */
+                if (ret == SNMP_ERR_NOERROR && request->requestvb->val_len == 0)
+                    ret = SNMP_ERR_WRONGLENGTH;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
@@ -264,6 +310,10 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPEXPRESSIONENTRYSTATUS:
@@ -272,8 +322,18 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDWAIT:
                     if (netsnmp_tdata_extract_entry(request))
                         break;
-                    if (tinfo->indexes->val_len > EXP_STR1_LEN ||
-                        tinfo->indexes->next_variable->val_len > EXP_STR1_LEN) {
+                    if (!tinfo || !tinfo->indexes ||
+                        !tinfo->indexes->next_variable ||
+                        tinfo->indexes->val_len > EXP_STR1_LEN ||
+                        tinfo->indexes->next_variable->val_len == 0 ||
+                        tinfo->indexes->next_variable->val_len > EXP_STR1_LEN ||
+                        (tinfo->indexes->val_len > 0 &&
+                         (!tinfo->indexes->val.string ||
+                          memchr(tinfo->indexes->val.string, '\0',
+                                 tinfo->indexes->val_len) != NULL)) ||
+                        !tinfo->indexes->next_variable->val.string ||
+                        memchr(tinfo->indexes->next_variable->val.string, '\0',
+                               tinfo->indexes->next_variable->val_len) != NULL) {
                         netsnmp_set_request_error(reqinfo, request,
                                                   SNMP_ERR_NOCREATION);
                         return SNMP_ERR_NOERROR;
@@ -282,8 +342,9 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                      * Create an (empty) new row structure
                      */
                     memset(expOwner, 0, sizeof(expOwner));
-                    memcpy(expOwner, tinfo->indexes->val.string,
-                                     tinfo->indexes->val_len);
+                    if (tinfo->indexes->val_len > 0)
+                        memcpy(expOwner, tinfo->indexes->val.string,
+                                         tinfo->indexes->val_len);
                     memset(expName,  0, sizeof(expName));
                     memcpy(expName,
                            tinfo->indexes->next_variable->val.string,
@@ -308,32 +369,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_FREE:
-        for (request = requests; request; request = request->next) {
-            if (request->processed)
-                continue;
-
-            tinfo = netsnmp_extract_table_info(request);
-
-            switch (tinfo->colnum) {
-            case COLUMN_EXPEXPRESSIONENTRYSTATUS:
-                switch (*request->requestvb->val.integer) {
-                case RS_CREATEANDGO:
-                case RS_CREATEANDWAIT:
-                    /*
-                     * Tidy up after a failed row creation request
-                     */ 
-                    entry = (struct expExpression *)
-                                netsnmp_tdata_extract_entry(request);
-                    if (entry &&
-                      !(entry->flags & EXP_FLAG_VALID)) {
-                        row = (netsnmp_tdata_row *)
-                                netsnmp_tdata_extract_row(request);
-                        netsnmp_remove_tdata_row(request, row);
-                        expExpression_removeEntry( row );
-                    }
-                }
-            }
-        }
+        _expExpressionTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_ACTION:
@@ -367,6 +403,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
         break;
 
     case MODE_SET_UNDO:
+        _expExpressionTable_cleanup_new_row(requests);
         break;
 
     case MODE_SET_COMMIT:
@@ -397,7 +434,8 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 *request->requestvb->val.integer != RS_DESTROY) {
                 netsnmp_iquery_update_pdu_session(request,
                                                   &entry->session,
-                                                  reqinfo->asp->pdu,
+                                                  reqinfo->asp ?
+                                                  reqinfo->asp->pdu : NULL,
                                                   &entry->flags,
                                                   EXP_FLAG_OWN_SESSION,
                                                   EXP_FLAG_NO_OWNER);
@@ -469,6 +507,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 }
             }
         }
+        snmp_store_needed(NULL);
         break;
     }
     DEBUGMSGTL(("disman:expr:mib", "Expression Table handler - done \n"));

@@ -1789,12 +1789,20 @@ test_main(void)
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+    /*
+     * expExpressionTable and expObjectTable MODE_SET_RESERVE2 must reject
+     * missing, empty, or NUL-containing names and handle empty owners safely.
+     */
     {
         static const oid exp_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
         static const oid obj_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
+        static const char nul_name[5] = { 'b', 'a', 'd', '\0', 'x' };
         netsnmp_subtree *exp_sub;
         netsnmp_mib_handler *exp_h = NULL, *obj_h;
         netsnmp_handler_registration *obj_reg;
+        long rs = RS_CREATEANDWAIT;
+        u_long oidx = 1;
+        int tbl;
 
         exp_sub = netsnmp_subtree_find(exp_oid, OID_LENGTH(exp_oid), NULL, "");
         if (exp_sub && exp_sub->reginfo)
@@ -1805,6 +1813,202 @@ test_main(void)
         obj_reg = netsnmp_handler_registration_create(
             "expObjectTable", obj_h, obj_oid, OID_LENGTH(obj_oid),
             HANDLER_CAN_RWRITE);
+        OK(exp_h != NULL,
+           "found registered expExpressionTable handler");
+
+        for (tbl = 0; tbl < 2; tbl++) {
+            netsnmp_handler_registration *reg = tbl ? obj_reg
+                                                    : (exp_sub ? exp_sub->reginfo
+                                                               : NULL);
+            netsnmp_mib_handler *h = tbl ? obj_h : exp_h;
+            netsnmp_tdata *td = tbl ? expObject_table_data : expr_table_data;
+            int col = tbl ? COLUMN_EXPOBJECTENTRYSTATUS
+                          : COLUMN_EXPEXPRESSIONENTRYSTATUS;
+            const char *tname = tbl ? "expObjectTable" : "expExpressionTable";
+            int case_id;
+
+            for (case_id = 0; case_id < 4; case_id++) {
+                netsnmp_agent_request_info *reqinfo;
+                netsnmp_request_info *req;
+                netsnmp_table_request_info *tinfo;
+                netsnmp_variable_list vb;
+                netsnmp_tdata_row *created;
+                size_t before_cnt = CONTAINER_SIZE(td->container);
+                char label[96];
+
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = col;
+                if (case_id == 0) {
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "o138", 4);
+                    if (tbl)
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "part", 4);
+                } else if (case_id == 1) {
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "o138", 4);
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, NULL, 0);
+                    if (tbl)
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_UNSIGNED, &oidx,
+                                                  sizeof(oidx));
+                } else if (case_id == 2) {
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "o138", 4);
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, nul_name,
+                                              sizeof(nul_name));
+                    if (tbl)
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_UNSIGNED, &oidx,
+                                                  sizeof(oidx));
+                } else {
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, NULL, 0);
+                    tinfo->indexes->val.string = NULL;
+                    snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                              ASN_OCTET_STR, "empty_own", 9);
+                    if (tbl)
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_UNSIGNED, &oidx,
+                                                  sizeof(oidx));
+                }
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                  tinfo, NULL));
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                reqinfo->mode = MODE_SET_RESERVE2;
+                if (h && reg)
+                    netsnmp_call_handler(h, reg, reqinfo, req);
+                created = netsnmp_tdata_extract_row(req);
+                if (case_id < 3) {
+                    snprintf(label, sizeof(label),
+                             "%s RESERVE2 rejects invalid index case %d",
+                             tname, case_id);
+                    OK(created == NULL && req->status == SNMP_ERR_NOCREATION &&
+                       CONTAINER_SIZE(td->container) == before_cnt, label);
+                } else {
+                    snprintf(label, sizeof(label),
+                             "%s RESERVE2 accepts empty owner safely", tname);
+                    OK(created != NULL && req->status == SNMP_ERR_NOERROR &&
+                       CONTAINER_SIZE(td->container) == before_cnt + 1, label);
+                    reqinfo->mode = MODE_SET_FREE;
+                    if (h && reg)
+                        netsnmp_call_handler(h, reg, reqinfo, req);
+                }
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+            }
+        }
+        netsnmp_handler_registration_free(obj_reg);
+    }
+
+    /*
+     * Regression tests: MODE_SET_UNDO cleanup, missing tinfo guards in FREE/
+     * RESERVE2, RS_DESTROY child expObjectTable cleanup, zeroDotZero discont,
+     * absoluteValue NOSUCHINSTANCE, and store_exp* unvalidated row skip.
+     */
+    {
+        static const oid exp_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
+        static const oid obj_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
+        netsnmp_subtree *exp_sub;
+        netsnmp_mib_handler *exp_h = NULL, *obj_h;
+        netsnmp_handler_registration *obj_reg;
+        int tbl;
+
+        exp_sub = netsnmp_subtree_find(exp_oid, OID_LENGTH(exp_oid), NULL, "");
+        if (exp_sub && exp_sub->reginfo)
+            exp_h = netsnmp_find_handler_by_name(exp_sub->reginfo,
+                                                 "expExpressionTable");
+        obj_h = netsnmp_create_handler("expObjectTable",
+                                       expObjectTable_handler);
+        obj_reg = netsnmp_handler_registration_create(
+            "expObjectTable", obj_h, obj_oid, OID_LENGTH(obj_oid),
+            HANDLER_CAN_RWRITE);
+
+        for (tbl = 0; tbl < 2; tbl++) {
+            netsnmp_handler_registration *reg = tbl ? obj_reg
+                                                    : (exp_sub ? exp_sub->reginfo
+                                                               : NULL);
+            netsnmp_mib_handler *h = tbl ? obj_h : exp_h;
+            netsnmp_tdata *td = tbl ? expObject_table_data : expr_table_data;
+            int col = tbl ? COLUMN_EXPOBJECTENTRYSTATUS
+                          : COLUMN_EXPEXPRESSIONENTRYSTATUS;
+            const char *tname = tbl ? "expObjectTable" : "expExpressionTable";
+            netsnmp_agent_request_info *reqinfo;
+            netsnmp_request_info *req;
+            netsnmp_table_request_info *tinfo;
+            netsnmp_variable_list vb;
+            size_t before_cnt = CONTAINER_SIZE(td->container);
+            long rs = RS_CREATEANDWAIT;
+            u_long oidx = 1;
+            char msg[96];
+
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            tinfo->colnum = col;
+            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                      ASN_OCTET_STR, "o138", 4);
+            snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                      ASN_OCTET_STR, "undo_r", 6);
+            if (tbl)
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_UNSIGNED, &oidx, sizeof(oidx));
+            netsnmp_request_add_list_data(
+                req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+            memset(&vb, 0, sizeof(vb));
+            snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+            req->requestvb = &vb;
+            req->agent_req_info = reqinfo;
+            reqinfo->mode = MODE_SET_RESERVE2;
+            if (h && reg)
+                netsnmp_call_handler(h, reg, reqinfo, req);
+            req->processed = 0;
+            reqinfo->mode = MODE_SET_UNDO;
+            if (h && reg)
+                netsnmp_call_handler(h, reg, reqinfo, req);
+            snprintf(msg, sizeof(msg),
+                     "%s MODE_SET_UNDO cleans up unvalidated new row", tname);
+            OK(CONTAINER_SIZE(td->container) == before_cnt, msg);
+
+            snmp_reset_var_buffers(&vb);
+            snmp_free_varbind(tinfo->indexes);
+            free(tinfo);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+
+            /* Missing tinfo in RESERVE2/FREE does not crash */
+            req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            memset(&vb, 0, sizeof(vb));
+            snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs);
+            req->requestvb = &vb;
+            req->agent_req_info = reqinfo;
+            reqinfo->mode = MODE_SET_RESERVE2;
+            if (h && reg)
+                netsnmp_call_handler(h, reg, reqinfo, req);
+            req->processed = 0;
+            reqinfo->mode = MODE_SET_FREE;
+            if (h && reg)
+                netsnmp_call_handler(h, reg, reqinfo, req);
+            snprintf(msg, sizeof(msg),
+                     "%s RESERVE2/FREE handles missing tinfo cleanly", tname);
+            OK(req->status == SNMP_ERR_GENERR, msg);
+            snmp_reset_var_buffers(&vb);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+            free(reqinfo);
+        }
 
         /* RS_DESTROY on expExpression removes child expObjectTable rows */
         {
