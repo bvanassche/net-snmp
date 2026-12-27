@@ -48,6 +48,7 @@ return 0;
 #include "disman/event/mteTriggerThresholdTable.h"
 #endif
 #include "disman/event/mteEvent.h"
+#include "utilities/iquery.h"
 
 #ifdef EIGHTBIT_SUBIDS
 #define T137_ENT_SUBID 200
@@ -72,7 +73,10 @@ return 0;
 
 static int _t137_phase = 0;
 static int _t137_set_calls = 0;
+static int _t137_link_admin_queries = 0;
 static struct mteTrigger *_t137_self_dis_trig = NULL;
+static struct mteEvent *_t137_reselect_ev = NULL;
+static netsnmp_session *_t137_reselect_new_sess = NULL;
 
 void mteTrigger_run(unsigned int reg, void *clientarg);
 #ifndef NETSNMP_FEATURE_REMOVE_DISMAN_DEBUGGING
@@ -435,6 +439,24 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                     _t137_self_dis_trig = NULL;
                 }
                 val = 77;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
+            } else if (req_len == 10 && req_oid[8] == 26) {
+                if (_t137_reselect_ev) {
+                    if (_t137_reselect_ev->flags & MTE_EVENT_FLAG_OWN_SESSION)
+                        netsnmp_iquery_close_session(&_t137_reselect_ev->session);
+                    else
+                        _t137_reselect_ev->flags |= MTE_EVENT_FLAG_OWN_SESSION;
+                    _t137_reselect_ev->session = _t137_reselect_new_sess;
+                    _t137_reselect_new_sess = NULL;
+                    _t137_reselect_ev = NULL;
+                }
+                val = 88;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
+            } else if (req_len == 11 && req_oid[9] == 7) {
+                _t137_link_admin_queries++;
+                val = 1;
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                       &val, sizeof(val));
             } else if (req_len == 10 && req_oid[8] == 10 && req_oid[9] == 2) {
@@ -2461,6 +2483,141 @@ test_main(void)
                 mteEvent_removeEntry(ev_ab);
             if (tr_ab)
                 mteTrigger_removeEntry(tr_ab);
+        }
+
+        /*
+         * Re-entrant notify query replacing mteEvent->session must re-select
+         * the live session before mteObjects_internal_vblist(_linkUpDown).
+         */
+        {
+            static const oid if_oper_oid[] = {
+                1, 3, 6, 1, 2, 1, 2, 2, 1, 8, 1
+            };
+            static const oid re_obj_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 26, 0
+            };
+            static const oid trap_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 2
+            };
+            netsnmp_tdata_row *tr_re = NULL, *ev_re = NULL, *ob_re = NULL;
+            netsnmp_session *s_orig, *s_repl, *s_bad;
+            netsnmp_variable_list fired_vb;
+            long oper_down = 2;
+
+            init_mteObjects();
+            tr_re = mteTrigger_createEntry("o137", "re_trig", 0);
+            ev_re = mteEvent_createEntry("o137", "re_ev", 0);
+            ob_re = mteObjects_createEntry("o137", "re_obj", 1, 0);
+            s_orig = netsnmp_callback_open(srv->local_port, NULL, NULL, NULL);
+            s_repl = netsnmp_callback_open(srv->local_port, NULL, NULL, NULL);
+            s_bad = netsnmp_callback_open(srv->local_port, NULL, NULL, NULL);
+            if (tr_re && tr_re->data && ev_re && ev_re->data &&
+                ob_re && ob_re->data && s_orig && s_repl && s_bad) {
+                struct mteTrigger *tr = (struct mteTrigger *)tr_re->data;
+                struct mteEvent *ev = (struct mteEvent *)ev_re->data;
+                struct mteObject *ob = (struct mteObject *)ob_re->data;
+
+                s_orig->timeout = 50000;
+                s_orig->retries = 0;
+                s_repl->timeout = 50000;
+                s_repl->retries = 0;
+                s_bad->timeout = 50000;
+                s_bad->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+                s_orig->version = SNMP_VERSION_2c;
+                free(s_orig->community);
+                s_orig->community = (u_char *)strdup("public");
+                s_orig->community_len = 6;
+                s_repl->version = SNMP_VERSION_2c;
+                free(s_repl->community);
+                s_repl->community = (u_char *)strdup("public");
+                s_repl->community_len = 6;
+                s_bad->version = SNMP_VERSION_2c;
+                free(s_bad->community);
+                s_bad->community = (u_char *)strdup("other");
+                s_bad->community_len = 5;
+#else
+                s_orig->version = SNMP_VERSION_3;
+                s_orig->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                s_orig->securityName = strdup("t137");
+                s_orig->securityNameLen = 4;
+                s_repl->version = SNMP_VERSION_3;
+                s_repl->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                s_repl->securityName = strdup("t137");
+                s_repl->securityNameLen = 4;
+                s_bad->version = SNMP_VERSION_3;
+                s_bad->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                s_bad->securityName = strdup("other");
+                s_bad->securityNameLen = 5;
+#endif
+                memcpy(ob->mteObjectID, re_obj_oid, sizeof(re_obj_oid));
+                ob->mteObjectID_len = OID_LENGTH(re_obj_oid);
+                ob->flags = MTE_OBJECT_FLAG_ACTIVE | MTE_OBJECT_FLAG_VALID;
+
+                memset(&fired_vb, 0, sizeof(fired_vb));
+                snmp_set_var_objid(&fired_vb, if_oper_oid,
+                                   OID_LENGTH(if_oper_oid));
+                snmp_set_var_typed_integer(&fired_vb, ASN_INTEGER, oper_down);
+
+                tr->session = cli;
+                tr->mteTriggerFired = &fired_vb;
+                strlcpy(tr->mteTriggerOOwner, "o137",
+                        sizeof(tr->mteTriggerOOwner));
+                strlcpy(tr->mteTriggerObjects, "re_obj",
+                        sizeof(tr->mteTriggerObjects));
+                tr->flags = MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                            MTE_TRIGGER_FLAG_VALID;
+
+                ev->session = s_orig;
+                s_orig = NULL;
+                ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+                memcpy(ev->mteNotification, trap_oid, sizeof(trap_oid));
+                ev->mteNotification_len = OID_LENGTH(trap_oid);
+                strlcpy(ev->mteNotifyOwner, "_snmpd",
+                        sizeof(ev->mteNotifyOwner));
+                strlcpy(ev->mteNotifyObjects, "_linkUpDown",
+                        sizeof(ev->mteNotifyObjects));
+                ev->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                            MTE_EVENT_FLAG_VALID | MTE_EVENT_FLAG_OWN_SESSION;
+
+                _t137_link_admin_queries = 0;
+                _t137_reselect_ev = ev;
+                _t137_reselect_new_sess = s_repl;
+                s_repl = NULL;
+                OK(mteEvent_fire("o137", "re_ev", tr, NULL, 0) == 1 &&
+                   _t137_link_admin_queries == 1 &&
+                   _t137_reselect_ev == NULL &&
+                   ev->session != NULL,
+                   "re-entrant notify session replacement re-selects live session");
+
+                _t137_link_admin_queries = 0;
+                _t137_reselect_ev = ev;
+                _t137_reselect_new_sess = s_bad;
+                s_bad = NULL;
+                mteEvent_fire("o137", "re_ev", tr, NULL, 0);
+                OK(_t137_link_admin_queries == 0 &&
+                   _t137_reselect_ev == NULL,
+                   "re-entrant notify caller mismatch aborts internal objects query");
+                tr->mteTriggerFired = NULL;
+                snmp_reset_var_buffers(&fired_vb);
+            }
+            _t137_reselect_ev = NULL;
+            if (_t137_reselect_new_sess) {
+                snmp_close(_t137_reselect_new_sess);
+                _t137_reselect_new_sess = NULL;
+            }
+            if (s_orig)
+                snmp_close(s_orig);
+            if (s_repl)
+                snmp_close(s_repl);
+            if (s_bad)
+                snmp_close(s_bad);
+            if (ob_re)
+                mteObjects_removeEntry(ob_re);
+            if (ev_re)
+                mteEvent_removeEntry(ev_re);
+            if (tr_re)
+                mteTrigger_removeEntry(tr_re);
         }
     }
 

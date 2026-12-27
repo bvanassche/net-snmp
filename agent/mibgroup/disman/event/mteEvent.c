@@ -330,7 +330,7 @@ _mteEvent_aborted(const struct mteEvent *entry, int ev_was_active,
         return 1;
     if (!trigger)
         return 0;
-    if (trigger->deleted)
+    if (trigger->deleted || (trigger->flags & MTE_TRIGGER_FLAG_NO_OWNER))
         return 1;
     if (trig_was_active &&
         (trigger->flags & (MTE_TRIGGER_FLAG_ENABLED |
@@ -588,6 +588,10 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
         netsnmp_query_get(v2, s);
         if (_mteEvent_aborted(entry, ev_was_active, trigger,
                               trig_was_active)) {
+            snmp_free_varbind(var);
+            return 0;
+        }
+        if (_mteEvent_select_session(entry, trigger, &s) < 0) {
             snmp_free_varbind(var);
             return 0;
         }
