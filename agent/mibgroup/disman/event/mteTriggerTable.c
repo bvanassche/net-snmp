@@ -407,6 +407,11 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
 
             tinfo = netsnmp_extract_table_info(request);
             entry = (struct mteTrigger *) netsnmp_tdata_extract_entry(request);
+            if (!entry && tinfo && tinfo->indexes) {
+                row = netsnmp_tdata_row_get_byidx(trigger_table_data,
+                                                  tinfo->indexes);
+                entry = (struct mteTrigger *) netsnmp_tdata_row_entry(row);
+            }
             if (!entry) {
                 if (tinfo && tinfo->colnum == COLUMN_MTETRIGGERENTRYSTATUS &&
                     *request->requestvb->val.integer == RS_DESTROY)

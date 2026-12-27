@@ -244,6 +244,16 @@ mteEventNotificationTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteEvent *) netsnmp_tdata_extract_entry(request);
             if (!entry) {
+                netsnmp_tdata_row *row;
+
+                tinfo = netsnmp_extract_table_info(request);
+                if (tinfo && tinfo->indexes) {
+                    row = netsnmp_tdata_row_get_byidx(event_table_data,
+                                                      tinfo->indexes);
+                    entry = (struct mteEvent *) netsnmp_tdata_row_entry(row);
+                }
+            }
+            if (!entry) {
                 /*
                  * New rows must be created via the RowStatus column
                  *   (in the main mteEventTable)
