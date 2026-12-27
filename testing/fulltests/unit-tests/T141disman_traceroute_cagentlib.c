@@ -2279,6 +2279,10 @@ test_main(void)
            packet_ok(raw, 20 + 8 + 20 + (int)sizeof(*up4), &from4, 7, 0x1234,
                      0, 33434) == -1,
            "packet_ok enforces inner UDP bounds and accepts valid TIME_EXCEEDED");
+        up4->uh_dport = htons(1);
+        OK(packet_ok(raw, 20 + 8 + 20 + (int)sizeof(*up4), &from4, 2, 0x1234,
+                     0, 65535) == -1,
+           "packet_ok wraps port + seq modulo 65536 cleanly");
 
         {
             unsigned char unaligned_pkt[96];

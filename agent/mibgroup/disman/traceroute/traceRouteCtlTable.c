@@ -4619,7 +4619,7 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
 
     outip->ip_ttl = ttl;
 #ifndef __hpux
-    outip->ip_id = htons(ident + seq);
+    outip->ip_id = htons((u_short) (ident + seq));
 #endif
     outip->ip_sum = 0;
     outip->ip_sum = in_checksum((u_short *) outip, ip_len);
@@ -4632,7 +4632,7 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
     tmp_od.tv = *tp;
     memcpy(outdata, &tmp_od, sizeof(tmp_od));
 
-    outudp->uh_dport = htons(port + seq);
+    outudp->uh_dport = htons((u_short) ((unsigned) port + (unsigned) seq));
     outudp->uh_sum = 0;
 
     memcpy(&pseudo[0], &outip->ip_src, 4);
@@ -4780,7 +4780,8 @@ packet_ok(u_char * buf, int cc, struct sockaddr_in *from,
 
         memcpy(&up, icp_buf + ip_off + hlen, sizeof(up));
         if (hip.ip_p == IPPROTO_UDP &&
-            up.uh_sport == htons(ident) && up.uh_dport == htons(port + seq))
+            up.uh_sport == htons(ident) &&
+            up.uh_dport == htons((u_short) ((unsigned) port + (unsigned) seq)))
             return (type == ICMP_TIMXCEED ? -1 : code + 1);
     }
 
