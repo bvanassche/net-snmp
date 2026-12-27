@@ -1676,6 +1676,7 @@ test_main(void)
         char            pdir[128], pfile[256];
         char            pr_bad_ow[96], pr_bad_st[] = "\"po\" \"pn\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102 99";
         char            ph_bad_ow[96], ph_bad_st[] = "\"po\" \"pn\" 1 10 1 0 0x07d00102 bad";
+        char            ph_bad_idx[] = "\"po\" \"ph0\" 0 10 1 0 0x07d00102";
         char            bad_ow[40];
         struct pingCtlTable_data *p_vol, *p_perm, *p_nv;
         struct header_complex_index *hc;
@@ -1700,11 +1701,35 @@ test_main(void)
                  "\"%s\" \"pn\" 1 10 1 0 0x07d00102", bad_ow);
         parse_pingResultsTable("pingResultsTable", pr_bad_ow);
         parse_pingResultsTable("pingResultsTable", pr_bad_st);
+        {
+            char pr_bad_op[] = "\"po\" \"pn1\" 99 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_op_str[] = "\"po\" \"pn2\" abc 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_at[] = "\"po\" \"pn3\" 3 99 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_at_str[] = "\"po\" \"pn4\" 3 foo \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_min_neg[] = "\"po\" \"pn5\" 3 1 \"127.0.0.1\" -1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_min_str[] = "\"po\" \"pn6\" 3 1 \"127.0.0.1\" xyz 1 1 1 1 1 0x07d0010203040500";
+            char pr_nul_ow[] = "0x610062 \"pn7\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_nul_nm[] = "\"po\" 0x610062 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_nul_addr[] = "\"po\" \"pn8\" 3 1 0x610062 1 1 1 1 1 1 0x07d0010203040500";
+            char pr_bad_dt[] = "\"po\" \"pn9\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102";
+
+            parse_pingResultsTable("pingResultsTable", pr_bad_op);
+            parse_pingResultsTable("pingResultsTable", pr_bad_op_str);
+            parse_pingResultsTable("pingResultsTable", pr_bad_at);
+            parse_pingResultsTable("pingResultsTable", pr_bad_at_str);
+            parse_pingResultsTable("pingResultsTable", pr_bad_min_neg);
+            parse_pingResultsTable("pingResultsTable", pr_bad_min_str);
+            parse_pingResultsTable("pingResultsTable", pr_nul_ow);
+            parse_pingResultsTable("pingResultsTable", pr_nul_nm);
+            parse_pingResultsTable("pingResultsTable", pr_nul_addr);
+            parse_pingResultsTable("pingResultsTable", pr_bad_dt);
+        }
         parse_pingProbeHistoryTable("pingProbeHistoryTable", ph_bad_ow);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", ph_bad_idx);
         parse_pingProbeHistoryTable("pingProbeHistoryTable", ph_bad_st);
         OK(pingResultsTableStorage == NULL &&
            pingProbeHistoryTableStorage == NULL,
-           "parse_pingResults/HistoryTable reject oversized indexes and invalid storageType");
+           "parse_pingResults/HistoryTable reject oversized indexes, index 0, and invalid storageType");
 
         p_vol = _t140_make_ctl("stp", "pvol");
         p_perm = _t140_make_ctl("stp", "pperm");
@@ -1718,10 +1743,10 @@ test_main(void)
             p_perm->pingCtlRowStatus = RS_ACTIVE;
         }
         {
-            char rv[] = "\"stp\" \"rvol\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d00102 2";
-            char rp[] = "\"stp\" \"rperm\" 3 1 \"127.0.0.2\" 2 2 2 1 1 4 0x07d00102 4";
-            char hv[] = "\"stp\" \"hvol\" 1 10 1 0 0x07d00102 2";
-            char hp[] = "\"stp\" \"hperm\" 1 20 1 0 0x07d00102 4";
+            char rv[] = "\"stp\" \"rvol\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500 2";
+            char rp[] = "\"stp\" \"rperm\" 3 1 \"127.0.0.2\" 2 2 2 1 1 4 0x07d0010203040500 4";
+            char hv[] = "\"stp\" \"hvol\" 1 10 1 0 0x07d0010203040500 2";
+            char hp[] = "\"stp\" \"hperm\" 1 20 1 0 0x07d0010203040500 4";
 
             parse_pingResultsTable("pingResultsTable", rv);
             parse_pingResultsTable("pingResultsTable", rp);
@@ -1840,15 +1865,15 @@ test_main(void)
         /* parse_pingCtlTable rejects >32-byte owner/testName and allows empty testName */
         {
             char o_long[128];
-            char n_empty[] = "\"o140\" \"\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char n_empty[] = "\"o140\" \"\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
             char n_long[128];
             struct pingCtlTable_data *parsed;
 
             snprintf(o_long, sizeof(o_long),
-                     "\"123456789012345678901234567890123\" \"t\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3");
+                     "\"123456789012345678901234567890123\" \"t\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1");
             parse_pingCtlTable("pingCtlTable", o_long);
             snprintf(n_long, sizeof(n_long),
-                     "\"o140\" \"123456789012345678901234567890123\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3");
+                     "\"o140\" \"123456789012345678901234567890123\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1");
             parse_pingCtlTable("pingCtlTable", n_long);
             OK(pingCtlTableStorage == NULL,
                "parse_pingCtlTable rejects >32-byte owner and >32-byte testName");
@@ -1863,17 +1888,37 @@ test_main(void)
             pingCtlTableStorage = NULL;
         }
         {
-            char to_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 0 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
-            char to_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 61 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
-            char pc_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 0 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
-            char pc_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 16 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char to_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 0 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char to_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 61 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char pc_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 0 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char pc_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 16 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_ds[]  = "\"o140\" \"n\" 1 \"127.0.0.1\" 65508 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_adm[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 3 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_st[]  = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 99 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_tg[]  = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"ab\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_flt[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 16 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_bpr[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1";
+            char bad_dscp[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 256 1 1";
+            char bad_rs[]  = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 6 1";
+            char bad_at[]  = "\"o140\" \"n\" 99 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 2 0 1 1";
+            char bad_if[]  = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" -1 2 0 1 1";
 
             parse_pingCtlTable("pingCtlTable", to_zero);
             parse_pingCtlTable("pingCtlTable", to_high);
             parse_pingCtlTable("pingCtlTable", pc_zero);
             parse_pingCtlTable("pingCtlTable", pc_high);
+            parse_pingCtlTable("pingCtlTable", bad_ds);
+            parse_pingCtlTable("pingCtlTable", bad_adm);
+            parse_pingCtlTable("pingCtlTable", bad_st);
+            parse_pingCtlTable("pingCtlTable", bad_tg);
+            parse_pingCtlTable("pingCtlTable", bad_flt);
+            parse_pingCtlTable("pingCtlTable", bad_bpr);
+            parse_pingCtlTable("pingCtlTable", bad_dscp);
+            parse_pingCtlTable("pingCtlTable", bad_rs);
+            parse_pingCtlTable("pingCtlTable", bad_at);
+            parse_pingCtlTable("pingCtlTable", bad_if);
             OK(pingCtlTableStorage == NULL,
-               "parse_pingCtlTable rejects out-of-range pingCtlTimeOut and pingCtlProbeCount");
+               "parse_pingCtlTable rejects out-of-range MIB columns and StorageType");
             pingCtlTable_cleaner(pingCtlTableStorage);
             pingCtlTableStorage = NULL;
         }
@@ -3070,6 +3115,34 @@ test_main(void)
            u_res != NULL && strcmp(u_res, "/tmp") == 0,
            "sock_ntop_host bounds AF_UNIX path reads by salen");
 #endif
+    }
+
+    /* ST_OTHER mapping, DateAndTime decode, and status range checks */
+    {
+        char r_other[] = "\"po\" \"ro\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500 1";
+        char h_other[] = "\"po\" \"ho\" 1 10 1 0 0x07d00102030405002b0000 1";
+        char h_bad_st[] = "\"po\" \"hb\" 1 10 12 0 0x07d0010203040500 3";
+        struct pingResultsTable_data *rr;
+        struct pingProbeHistoryTable_data *rh;
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+        parse_pingResultsTable("pingResultsTable", r_other);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", h_other);
+        parse_pingProbeHistoryTable("pingProbeHistoryTable", h_bad_st);
+        rr = pingResultsTableStorage ?
+            (struct pingResultsTable_data *)pingResultsTableStorage->data : NULL;
+        rh = pingProbeHistoryTableStorage ?
+            (struct pingProbeHistoryTable_data *)pingProbeHistoryTableStorage->data : NULL;
+        OK(rr && rr->storageType == ST_NONVOLATILE &&
+           rh && !pingProbeHistoryTableStorage->next &&
+           rh->storageType == ST_NONVOLATILE &&
+           rh->pingProbeHistoryTime_time == (time_t)946782245,
+           "ping parsers map ST_OTHER to ST_NONVOLATILE, validate status, and decode DateAndTime");
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
     }
 
     snmp_shutdown("T140ping");

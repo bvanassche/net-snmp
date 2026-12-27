@@ -1271,23 +1271,35 @@ run_t126(void)
         p_big->pingCtlTestName = strdup("pbig");
         p_big->pingCtlTestNameLen = 4;
         p_big->pingCtlTargetAddressType = 1;
-        p_big->pingCtlTargetAddress = strdup("127.0.0.1");
-        p_big->pingCtlTargetAddressLen = strlen("127.0.0.1");
+        p_big->pingCtlTargetAddressLen = 255;
+        p_big->pingCtlTargetAddress = malloc(p_big->pingCtlTargetAddressLen + 1);
+        memset(p_big->pingCtlTargetAddress, '\x0a', p_big->pingCtlTargetAddressLen);
+        p_big->pingCtlTargetAddress[p_big->pingCtlTargetAddressLen] = '\0';
         p_big->pingCtlTimeOut = 3;
         p_big->pingCtlProbeCount = 1;
-        p_big->pingCtlDataFillLen = 2100;
+        p_big->pingCtlAdminStatus = 2;
+        p_big->pingCtlDataFillLen = 1024;
         p_big->pingCtlDataFill = malloc(p_big->pingCtlDataFillLen);
         memset(p_big->pingCtlDataFill, '\x0a', p_big->pingCtlDataFillLen);
         p_big->pingCtlStorageType = ST_NONVOLATILE;
         p_big->pingCtlTrapGeneration = strdup("");
-        p_big->pingCtlType = malloc(2 * sizeof(oid));
-        p_big->pingCtlType[0] = 0;
-        p_big->pingCtlType[1] = 0;
-        p_big->pingCtlTypeLen = 2;
-        p_big->pingCtlDescr = strdup("pd\nscr");
-        p_big->pingCtlDescrLen = strlen("pd\nscr");
+        p_big->pingCtlTypeLen = MAX_OID_LEN;
+        p_big->pingCtlType = malloc(p_big->pingCtlTypeLen * sizeof(oid));
+        {
+            size_t ti;
+
+            for (ti = 0; ti < p_big->pingCtlTypeLen; ti++)
+                p_big->pingCtlType[ti] = MAX_SUBID;
+        }
+        p_big->pingCtlDescrLen = 255;
+        p_big->pingCtlDescr = malloc(p_big->pingCtlDescrLen);
+        memset(p_big->pingCtlDescr, '\x0a', p_big->pingCtlDescrLen);
         p_big->pingCtlSourceAddressType = 1;
-        p_big->pingCtlSourceAddress = strdup("");
+        p_big->pingCtlSourceAddressLen = 255;
+        p_big->pingCtlSourceAddress = malloc(p_big->pingCtlSourceAddressLen + 1);
+        memset(p_big->pingCtlSourceAddress, '\x0a', p_big->pingCtlSourceAddressLen);
+        p_big->pingCtlSourceAddress[p_big->pingCtlSourceAddressLen] = '\0';
+        p_big->pingCtlByPassRouteTable = 2;
         p_big->pingCtlRowStatus = RS_ACTIVE;
         p_big->storageType = ST_NONVOLATILE;
         p_big->pingProbeHistoryMaxIndex = 77;
@@ -1313,6 +1325,7 @@ run_t126(void)
         p_ascii->pingCtlTargetAddressLen = strlen("127.0.0.1");
         p_ascii->pingCtlTimeOut = 3;
         p_ascii->pingCtlProbeCount = 1;
+        p_ascii->pingCtlAdminStatus = 2;
         p_ascii->pingCtlDataFillLen = 4200;
         p_ascii->pingCtlDataFill = malloc(p_ascii->pingCtlDataFillLen);
         memset(p_ascii->pingCtlDataFill, 'A', p_ascii->pingCtlDataFillLen);
@@ -1326,6 +1339,7 @@ run_t126(void)
         p_ascii->pingCtlDescrLen = strlen("pascii descr");
         p_ascii->pingCtlSourceAddressType = 1;
         p_ascii->pingCtlSourceAddress = strdup("");
+        p_ascii->pingCtlByPassRouteTable = 2;
         p_ascii->pingCtlRowStatus = RS_ACTIVE;
         p_ascii->storageType = ST_NONVOLATILE;
         p_ascii->pingProbeHistoryMaxIndex = 78;
@@ -1344,7 +1358,7 @@ run_t126(void)
 #ifdef USING_DISMAN_PING_PINGRESULTSTABLE_MODULE
     {
         char            ok[] =
-            "\"lo\" \"prok\" 2 1 \"127.0.0.1\" 10 30 20 4 5 900 0x07d00102";
+            "\"lo\" \"prok\" 2 1 \"127.0.0.1\" 10 30 20 4 5 900 0x07d0010203040500";
         struct pingResultsTable_data *pr_big;
 
         parse_pingResultsTable("pingResultsTable", ok);
@@ -1403,9 +1417,9 @@ run_t126(void)
 
 #ifdef USING_DISMAN_PING_PINGPROBEHISTORYTABLE_MODULE
     {
-        char            ok[] = "\"lo\" \"phok\" 1 42 -5 -12 0x07d00102";
+        char            ok[] = "\"lo\" \"phok\" 1 42 5 -12 0x07d0010203040500";
         char           *over =
-            t126_fmt_with_hex("\"lo\" \"phover\" 1 42 -5 -12 ", 2100, "");
+            t126_fmt_with_hex("\"lo\" \"phover\" 1 42 5 -12 ", 2100, "");
 
         parse_pingProbeHistoryTable("pingProbeHistoryTable", ok);
         if (over) {
@@ -2059,10 +2073,10 @@ run_t126(void)
                 rp = pingCtlTableStorage ?
                     (struct pingCtlTable_data *)pingCtlTableStorage->data :
                     NULL;
-                OK(rp != NULL && rp->pingCtlDataFillLen == 2100 &&
+                OK(rp != NULL && rp->pingCtlDataFillLen == 1024 &&
                    rp->pingCtlDataFill != NULL &&
                    (unsigned char)rp->pingCtlDataFill[0] == '\x0a' &&
-                   (unsigned char)rp->pingCtlDataFill[2099] == '\x0a' &&
+                   (unsigned char)rp->pingCtlDataFill[1023] == '\x0a' &&
                    rp->pingProbeHistoryMaxIndex == 77 &&
                    rp->pingCtlRowStatus == RS_NOTINSERVICE,
                    "parse_pingCtlTable reloads >4096-byte hex row intact");
@@ -2076,12 +2090,8 @@ run_t126(void)
                 rp = pingCtlTableStorage ?
                     (struct pingCtlTable_data *)pingCtlTableStorage->data :
                     NULL;
-                OK(rp != NULL && rp->pingCtlDataFillLen == 4200 &&
-                   rp->pingCtlDataFill != NULL &&
-                   rp->pingCtlDataFill[0] == 'A' &&
-                   rp->pingCtlDataFill[4199] == 'A' &&
-                   rp->pingProbeHistoryMaxIndex == 78,
-                   "parse_pingCtlTable reloads >=4096-byte ASCII row intact");
+                OK(rp == NULL,
+                   "parse_pingCtlTable rejects oversized pingCtlDataFill (>1024)");
                 free(apayload);
             }
         }
@@ -2130,9 +2140,9 @@ run_t126(void)
                  (struct pingProbeHistoryTable_data *)
                  pingProbeHistoryTableStorage->data : NULL;
             OK(ph != NULL && ph->pingProbeHistoryResponse == 42 &&
-               ph->pingProbeHistoryStatus == -5 &&
+               ph->pingProbeHistoryStatus == 5 &&
                ph->pingProbeHistoryLastRC == -12,
-               "parse_pingProbeHistoryTable reloads response and negative Status/LastRC");
+               "parse_pingProbeHistoryTable reloads response, Status, and negative LastRC");
             t126_clear_ping_history();
         }
 #endif

@@ -16,6 +16,7 @@
 #define PINGRESULTSTABLE_H
 
 config_require(header_complex);
+config_require(disman/ping/pingCtlTable);
 
 /*
  * function declarations 

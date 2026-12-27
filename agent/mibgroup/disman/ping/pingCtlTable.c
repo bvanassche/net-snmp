@@ -39,6 +39,7 @@ netsnmp_feature_require(snmpd_unregister_config_handler);
 #endif
 #include <ctype.h>
 #include <stddef.h>
+#include <time.h>
 
 #include "pingCtlTable.h"
 #include "pingResultsTable.h"
@@ -505,10 +506,191 @@ pingCtlTable_cleaner(struct header_complex_index *thestuff)
     }
 }
 
+static int
+_ping_valid_addrtype(long v)
+{
+    return PING_VALID_ADDRTYPE(v);
+}
+
 /*
  * parse_mteObjectsTable():
  *   parses .conf file entries needed to configure the mib.
  */
+int
+ping_read_long(char **linep, long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    long            parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok)
+        return 0;
+    errno = 0;
+    parsed = strtol(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed < INT_MIN || parsed > INT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+int
+ping_read_ulong(char **linep, u_long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    unsigned long   parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !isdigit((unsigned char) *tok))
+        return 0;
+    errno = 0;
+    parsed = strtoul(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed > UINT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+static int
+_ping_days_in_month(int year, unsigned int month)
+{
+    static const int dim[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+
+    if (month < 1 || month > 12)
+        return 0;
+    if (month == 2 && year != 0 &&
+        (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)))
+        return 29;
+    return dim[month - 1];
+}
+
+int
+ping_valid_datetime(const u_char *dt, size_t len)
+{
+    int             year;
+    unsigned int    month, day, hour, min, sec, deci;
+
+    if (len == 0)
+        return 1;
+    if (!dt || (len != 8 && len != 11))
+        return 0;
+    year = ((int) dt[0] << 8) | dt[1];
+    month = dt[2];
+    day = dt[3];
+    hour = dt[4];
+    min = dt[5];
+    sec = dt[6];
+    deci = dt[7];
+    if (month < 1 || month > 12 || day < 1 ||
+        (int) day > _ping_days_in_month(year, month) ||
+        hour > 23 || min > 59 || sec > 60 || deci > 9)
+        return 0;
+    if (len == 11) {
+        if ((dt[8] != '+' && dt[8] != '-') || dt[9] > 13 || dt[10] > 59)
+            return 0;
+    }
+    return 1;
+}
+
+/* Howard Hinnant's civil-from-days inverse: days since 1970-01-01 (UTC). */
+static int64_t
+_ping_days_from_civil(int y, unsigned int m, unsigned int d)
+{
+    int64_t         era, yoe, doy, doe;
+
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (int64_t)(y - era * 400);
+    doy = (153 * (int64_t)(m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+time_t
+ping_decode_datetime(const u_char *dt, size_t len)
+{
+    int             year;
+
+    if (len == 0 || !ping_valid_datetime(dt, len))
+        return 0;
+    year = ((int) dt[0] << 8) | dt[1];
+    if (year == 0)
+        return 0;
+    if (len == 8) {
+        struct tm tm_val;
+        time_t    t;
+
+        memset(&tm_val, 0, sizeof(tm_val));
+        tm_val.tm_year = year - 1900;
+        tm_val.tm_mon = (int) dt[2] - 1;
+        tm_val.tm_mday = (int) dt[3];
+        tm_val.tm_hour = (int) dt[4];
+        tm_val.tm_min = (int) dt[5];
+        tm_val.tm_sec = (int) dt[6];
+        tm_val.tm_isdst = -1;
+        t = mktime(&tm_val);
+        if (t == (time_t) -1) {
+            if (year >= 1969 && year <= 1970) {
+                struct tm *chk = localtime(&t);
+
+                if (chk && chk->tm_year + 1900 == year &&
+                    chk->tm_mon + 1 == (int) dt[2] &&
+                    chk->tm_mday == (int) dt[3] &&
+                    chk->tm_hour == (int) dt[4] &&
+                    chk->tm_min == (int) dt[5] &&
+                    chk->tm_sec == (int) dt[6])
+                    return t;
+            }
+            if (sizeof(time_t) < sizeof(int64_t)) {
+                if ((time_t) -1 < 0)
+                    return year >= 2038 ? (time_t) INT32_MAX :
+                        (year <= 1901 ? (time_t) INT32_MIN : (time_t) 0);
+                return year >= 2106 ? (time_t) UINT32_MAX : (time_t) 0;
+            }
+            return 0;
+        }
+        return t;
+    }
+    {
+        int64_t days = _ping_days_from_civil(year, dt[2], dt[3]);
+        int64_t secs = days * 86400LL + (int64_t) dt[4] * 3600LL +
+            (int64_t) dt[5] * 60LL + (int64_t) dt[6];
+        int64_t off = (int64_t) dt[9] * 3600LL + (int64_t) dt[10] * 60LL;
+
+        secs += (dt[8] == '+') ? -off : off;
+        if (sizeof(time_t) < sizeof(int64_t)) {
+            if ((time_t) -1 < 0) {
+                if (secs > (int64_t) INT32_MAX)
+                    return (time_t) INT32_MAX;
+                if (secs < (int64_t) INT32_MIN)
+                    return (time_t) INT32_MIN;
+            } else {
+                if (secs < 0)
+                    return (time_t) 0;
+                if ((uint64_t) secs > (uint64_t) UINT32_MAX)
+                    return (time_t) UINT32_MAX;
+            }
+        } else if ((time_t) -1 >= 0 && secs < 0) {
+            return (time_t) 0;
+        }
+        return (time_t) secs;
+    }
+}
+
+
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 struct ping_child_st_save {
     void                       *row;
@@ -646,7 +828,10 @@ parse_pingCtlTable(const char *token, char *line)
                               &StorageTmp->pingCtlOwnerIndex,
                               &StorageTmp->pingCtlOwnerIndexLen);
     if (StorageTmp->pingCtlOwnerIndex == NULL ||
-        StorageTmp->pingCtlOwnerIndexLen > 32) {
+        StorageTmp->pingCtlOwnerIndexLen > 32 ||
+        (StorageTmp->pingCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->pingCtlOwnerIndex, '\0',
+                StorageTmp->pingCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for pingCtlOwnerIndex");
         goto out;
     }
@@ -660,18 +845,19 @@ parse_pingCtlTable(const char *token, char *line)
                               &StorageTmp->pingCtlTestName,
                               &StorageTmp->pingCtlTestNameLen);
     if (StorageTmp->pingCtlTestName == NULL ||
-        StorageTmp->pingCtlTestNameLen > 32) {
+        StorageTmp->pingCtlTestNameLen > 32 ||
+        (StorageTmp->pingCtlTestNameLen > 0 &&
+         memchr(StorageTmp->pingCtlTestName, '\0',
+                StorageTmp->pingCtlTestNameLen) != NULL)) {
         config_perror("invalid specification for pingCtlTestName");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlTargetAddressType) ||
+        !_ping_valid_addrtype(StorageTmp->pingCtlTargetAddressType)) {
         config_perror("invalid specification for pingCtlTargetAddressType");
         goto out;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->pingCtlTargetAddressType);
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlTargetAddress");
@@ -681,50 +867,40 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlTargetAddress,
                               &StorageTmp->pingCtlTargetAddressLen);
-    if (StorageTmp->pingCtlTargetAddress == NULL) {
+    if (StorageTmp->pingCtlTargetAddress == NULL ||
+        StorageTmp->pingCtlTargetAddressLen > 255 ||
+        (StorageTmp->pingCtlTargetAddressLen > 0 &&
+         memchr(StorageTmp->pingCtlTargetAddress, '\0',
+                StorageTmp->pingCtlTargetAddressLen) != NULL)) {
         config_perror("invalid specification for pingCtlTargetAddress");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlDataSize) ||
+        StorageTmp->pingCtlDataSize > 65507UL) {
         config_perror("invalid specification for pingCtlDataSize");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlDataSize);
 
-    if (line == NULL) {
-        config_perror("invalid specification for pingCtlTimeOut");
-        goto out;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlTimeOut);
-    if (StorageTmp->pingCtlTimeOut < 1 || StorageTmp->pingCtlTimeOut > 60) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlTimeOut) ||
+        StorageTmp->pingCtlTimeOut < 1 || StorageTmp->pingCtlTimeOut > 60) {
         config_perror("invalid specification for pingCtlTimeOut");
         goto out;
     }
 
-    if (line == NULL) {
-        config_perror("invalid specification for pingCtlProbeCount");
-        goto out;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlProbeCount);
-    if (StorageTmp->pingCtlProbeCount < 1 ||
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlProbeCount) ||
+        StorageTmp->pingCtlProbeCount < 1 ||
         StorageTmp->pingCtlProbeCount > 15) {
         config_perror("invalid specification for pingCtlProbeCount");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlAdminStatus) ||
+        (StorageTmp->pingCtlAdminStatus != 1 &&
+         StorageTmp->pingCtlAdminStatus != 2)) {
         config_perror("invalid specification for pingCtlAdminStatus");
         goto out;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->pingCtlAdminStatus);
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlDataFill");
@@ -734,33 +910,28 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlDataFill,
                               &StorageTmp->pingCtlDataFillLen);
-    if (StorageTmp->pingCtlDataFill == NULL) {
+    if (StorageTmp->pingCtlDataFill == NULL ||
+        StorageTmp->pingCtlDataFillLen > 1024) {
         config_perror("invalid specification for pingCtlDataFill");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlFrequency)) {
         config_perror("invalid specification for pingCtlFrequency");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlFrequency);
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlMaxRows)) {
         config_perror("invalid specification for pingCtlMaxRows");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlMaxRows);
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlStorageType) ||
+        StorageTmp->pingCtlStorageType < ST_OTHER ||
+        StorageTmp->pingCtlStorageType > ST_READONLY) {
         config_perror("invalid specification for pingCtlStorageType");
         goto out;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->pingCtlStorageType);
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlTrapGeneration");
@@ -770,27 +941,23 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlTrapGeneration,
                               &StorageTmp->pingCtlTrapGenerationLen);
-    if (StorageTmp->pingCtlTrapGeneration == NULL) {
+    if (StorageTmp->pingCtlTrapGeneration == NULL ||
+        StorageTmp->pingCtlTrapGenerationLen > 1) {
         config_perror("invalid specification for pingCtlTrapGeneration");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlTrapProbeFailureFilter) ||
+        StorageTmp->pingCtlTrapProbeFailureFilter > 15UL) {
         config_perror("invalid specification for pingCtlTrapProbeFailureFilter");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    pingCtlTrapProbeFailureFilter);
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlTrapTestFailureFilter) ||
+        StorageTmp->pingCtlTrapTestFailureFilter > 15UL) {
         config_perror("invalid specification for pingCtlTrapTestFailureFilter");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlTrapTestFailureFilter);
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlType");
@@ -800,7 +967,9 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OBJECT_ID, line,
                               &StorageTmp->pingCtlType,
                               &StorageTmp->pingCtlTypeLen);
-    if (StorageTmp->pingCtlType == NULL) {
+    if (StorageTmp->pingCtlType == NULL ||
+        StorageTmp->pingCtlTypeLen == 0 ||
+        StorageTmp->pingCtlTypeLen > MAX_OID_LEN) {
         config_perror("invalid specification for pingCtlType");
         goto out;
     }
@@ -813,18 +982,17 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlDescr,
                               &StorageTmp->pingCtlDescrLen);
-    if (StorageTmp->pingCtlDescr == NULL) {
-        config_perror("invalid specification for pingCtlTrapDescr");
+    if (StorageTmp->pingCtlDescr == NULL ||
+        StorageTmp->pingCtlDescrLen > 255) {
+        config_perror("invalid specification for pingCtlDescr");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlSourceAddressType) ||
+        !_ping_valid_addrtype(StorageTmp->pingCtlSourceAddressType)) {
         config_perror("invalid specification for pingCtlSourceAddressType");
         goto out;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->pingCtlSourceAddressType);
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlSourceAddress");
@@ -834,44 +1002,50 @@ parse_pingCtlTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->pingCtlSourceAddress,
                               &StorageTmp->pingCtlSourceAddressLen);
-    if (StorageTmp->pingCtlSourceAddress == NULL) {
+    if (StorageTmp->pingCtlSourceAddress == NULL ||
+        StorageTmp->pingCtlSourceAddressLen > 255 ||
+        (StorageTmp->pingCtlSourceAddressLen > 0 &&
+         memchr(StorageTmp->pingCtlSourceAddress, '\0',
+                StorageTmp->pingCtlSourceAddressLen) != NULL)) {
         config_perror("invalid specification for pingCtlSourceAddress");
         goto out;
     }
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlIfIndex) ||
+        StorageTmp->pingCtlIfIndex < 0 ||
+        StorageTmp->pingCtlIfIndex > 2147483647L) {
         config_perror("invalid specification for pingCtlIfIndex");
         goto out;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->pingCtlIfIndex);
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlByPassRouteTable) ||
+        (StorageTmp->pingCtlByPassRouteTable != 1 &&
+         StorageTmp->pingCtlByPassRouteTable != 2)) {
         config_perror("invalid specification for pingCtlByPassRouteTable");
         goto out;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->pingCtlByPassRouteTable);
 
-    if (line == NULL) {
+    if (!ping_read_ulong(&line, &StorageTmp->pingCtlDSField) ||
+        StorageTmp->pingCtlDSField > 255UL) {
         config_perror("invalid specification for pingCtlDSField");
         goto out;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->pingCtlDSField);
 
-    if (line == NULL) {
+    if (!ping_read_long(&line, &StorageTmp->pingCtlRowStatus) ||
+        (StorageTmp->pingCtlRowStatus != RS_ACTIVE &&
+         StorageTmp->pingCtlRowStatus != RS_NOTINSERVICE &&
+         StorageTmp->pingCtlRowStatus != RS_NOTREADY)) {
         config_perror("invalid specification for pingCtlRowStatus");
         goto out;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->pingCtlRowStatus);
 
-    if (line != NULL) {
-        line =
-            read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                        &StorageTmp->pingProbeHistoryMaxIndex);
+    line = skip_white(line);
+    if (line != NULL && *line != '\0') {
+        if (!ping_read_ulong(&line, &StorageTmp->pingProbeHistoryMaxIndex) ||
+            (line != NULL && *line != '\0')) {
+            config_perror("invalid specification for pingProbeHistoryMaxIndex");
+            goto out;
+        }
     }
 
     /*
@@ -880,11 +1054,7 @@ parse_pingCtlTable(const char *token, char *line)
      */
     if (StorageTmp->pingCtlStorageType == ST_OTHER)
         StorageTmp->pingCtlStorageType = ST_NONVOLATILE;
-    if (StorageTmp->pingCtlStorageType >= ST_OTHER &&
-        StorageTmp->pingCtlStorageType <= ST_READONLY)
-        StorageTmp->storageType = (int) StorageTmp->pingCtlStorageType;
-    else
-        StorageTmp->storageType = ST_NONVOLATILE;
+    StorageTmp->storageType = (int) StorageTmp->pingCtlStorageType;
     if (pingCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
         config_perror("failed to add pingCtlTable entry");
         goto out;
@@ -3561,22 +3731,6 @@ _ping_parse_row_indexes(const oid *name, size_t name_len,
 
     snmp_free_varbind(vars);
     return SNMP_ERR_NOERROR;
-}
-
-static int
-_ping_valid_addrtype(long v)
-{
-    switch (v) {
-    case 0:
-    case 1:
-    case 2:
-    case 3:
-    case 4:
-    case 16:
-        return 1;
-    default:
-        return 0;
-    }
 }
 
 static int

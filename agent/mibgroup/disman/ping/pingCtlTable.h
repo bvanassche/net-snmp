@@ -183,6 +183,11 @@ struct pingCtlTable_data {
     int             in_progress;
 };
 
+int             ping_read_long(char **linep, long *val);
+int             ping_read_ulong(char **linep, u_long *val);
+int             ping_valid_datetime(const u_char *dt, size_t len);
+time_t          ping_decode_datetime(const u_char *dt, size_t len);
+
 struct pingResultsTable_data {
     char           *pingCtlOwnerIndex;  /* string */
     size_t          pingCtlOwnerIndexLen;
@@ -229,6 +234,10 @@ struct pingProbeHistoryTable_data {
 extern struct header_complex_index *pingCtlTableStorage;
 extern struct header_complex_index *pingResultsTableStorage;
 extern struct header_complex_index *pingProbeHistoryTableStorage;
+
+#define PING_VALID_ADDRTYPE(v)                                         \
+    ((v) == 0 || (v) == 1 || (v) == 2 || (v) == 3 || (v) == 4 ||       \
+     (v) == 16)
 
 /*
  * function declarations 
