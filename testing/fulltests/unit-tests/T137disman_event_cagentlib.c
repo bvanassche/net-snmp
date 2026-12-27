@@ -2043,6 +2043,72 @@ test_main(void)
         if (trow)
             mteTrigger_removeEntry(trow);
     }
+    {
+        char t_reload[] =
+            "\"o137\" \"rel_t\" \"\" .1.3.6.1.2.1.1.3.0 \"\" \"\" 60 \"\" \"\" 0";
+        netsnmp_variable_list idx_o, idx_n;
+        netsnmp_tdata_row *trow;
+        struct mteTrigger *te;
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+        char e_reload[] = "\"o137\" \"rel_e\" \"\" 0";
+        char enot_reload[] = "\"o137\" \"rel_e\" .1.3.6.1.2.1.1.3.0 \"\" \"\"";
+        netsnmp_tdata_row *erow;
+        struct mteEvent *ev;
+#endif
+
+        trow = mteTrigger_createEntry("o137", "rel_t", 0);
+        te = trow ? (struct mteTrigger *)trow->data : NULL;
+        if (te) {
+            strlcpy(te->mteTriggerComment, "stale",
+                    sizeof(te->mteTriggerComment));
+            strlcpy(te->mteTriggerTarget, "stale_t",
+                    sizeof(te->mteTriggerTarget));
+            te->flags |= MTE_TRIGGER_FLAG_BSTART | MTE_TRIGGER_FLAG_VALID;
+            parse_mteTTable("_mteTTable", t_reload);
+            memset(&idx_o, 0, sizeof(idx_o));
+            memset(&idx_n, 0, sizeof(idx_n));
+            snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR, "o137", 4);
+            snmp_set_var_typed_value(&idx_n, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "rel_t", 5);
+            idx_o.next_variable = &idx_n;
+            trow = netsnmp_tdata_row_get_byidx(trigger_table_data, &idx_o);
+            te = trow ? (struct mteTrigger *)trow->data : NULL;
+            OK(te != NULL &&
+               te->mteTriggerComment[0] == '\0' &&
+               te->mteTriggerTarget[0] == '\0' &&
+               !(te->flags & MTE_TRIGGER_FLAG_BSTART),
+               "reload parser clears stale trigger string buffers and BSTART flag");
+            snmp_reset_var_buffers(&idx_o);
+            snmp_reset_var_buffers(&idx_n);
+        }
+        if (trow)
+            mteTrigger_removeEntry(trow);
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+        erow = mteEvent_createEntry("o137", "rel_e", 0);
+        ev = erow ? (struct mteEvent *)erow->data : NULL;
+        if (ev) {
+            strlcpy(ev->mteNotifyObjects, "stale_obj",
+                    sizeof(ev->mteNotifyObjects));
+            ev->flags |= MTE_EVENT_FLAG_VALID;
+            parse_mteETable("_mteETable", e_reload);
+            parse_mteENotTable("_mteENotTable", enot_reload);
+            memset(&idx_o, 0, sizeof(idx_o));
+            memset(&idx_n, 0, sizeof(idx_n));
+            snmp_set_var_typed_value(&idx_o, ASN_OCTET_STR, "o137", 4);
+            snmp_set_var_typed_value(&idx_n, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "rel_e", 5);
+            idx_o.next_variable = &idx_n;
+            erow = netsnmp_tdata_row_get_byidx(event_table_data, &idx_o);
+            ev = erow ? (struct mteEvent *)erow->data : NULL;
+            OK(ev != NULL && ev->mteNotifyObjects[0] == '\0',
+               "reload parsers clear stale event string buffers");
+            snmp_reset_var_buffers(&idx_o);
+            snmp_reset_var_buffers(&idx_n);
+        }
+        if (erow)
+            mteEvent_removeEntry(erow);
+#endif
+    }
 
     if (cli) {
         static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };

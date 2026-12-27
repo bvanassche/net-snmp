@@ -513,13 +513,16 @@ parse_mteENotTable(const char *token, char *line)
      * Read in the accessible column values.
      */
     if (line) {
+        memset(entry->mteNotification, 0, sizeof(entry->mteNotification));
         entry->mteNotification_len = MAX_OID_LEN;
         vp = entry->mteNotification;
         line  = read_config_read_data(ASN_OBJECT_ID, line, &vp,
                                      &entry->mteNotification_len);
     }
+    memset(entry->mteNotifyOwner, 0, sizeof(entry->mteNotifyOwner));
     len   = sizeof(entry->mteNotifyOwner); vp = entry->mteNotifyOwner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteNotifyObjects, 0, sizeof(entry->mteNotifyObjects));
     len   = sizeof(entry->mteNotifyObjects); vp = entry->mteNotifyObjects;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
@@ -572,6 +575,7 @@ parse_mteESetTable(const char *token, char *line)
      * Read in the accessible column values.
      */
     if (line) {
+        memset(entry->mteSetOID, 0, sizeof(entry->mteSetOID));
         entry->mteSetOID_len = MAX_OID_LEN;
         vp = entry->mteSetOID;
         line  = read_config_read_data(ASN_OBJECT_ID, line, &vp,
@@ -579,8 +583,10 @@ parse_mteESetTable(const char *token, char *line)
     }
     line  = read_config_read_data_long(line, &entry->mteSetValue);
 
+    memset(entry->mteSetTarget, 0, sizeof(entry->mteSetTarget));
     len   = sizeof(entry->mteSetTarget); vp = entry->mteSetTarget;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteSetContext, 0, sizeof(entry->mteSetContext));
     len   = sizeof(entry->mteSetContext); vp = entry->mteSetContext;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     entry->flags &= ~(MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD);

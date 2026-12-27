@@ -919,6 +919,7 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     unsigned int tmp = 0;
     size_t len;
 
+    memset(entry->mteTriggerComment, 0, sizeof(entry->mteTriggerComment));
     len  = sizeof(entry->mteTriggerComment); vp = entry->mteTriggerComment;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
     if ( bcomp ) {
@@ -948,6 +949,7 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
         }
     }
     if (line) {
+        memset(entry->mteTriggerValueID, 0, sizeof(entry->mteTriggerValueID));
         vp   = entry->mteTriggerValueID;
         entry->mteTriggerValueID_len = MAX_OID_LEN;
         line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
@@ -966,8 +968,10 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
                 entry->flags |= MTE_TRIGGER_FLAG_VWILD;
         }
     }
+    memset(entry->mteTriggerTarget, 0, sizeof(entry->mteTriggerTarget));
     len  = sizeof(entry->mteTriggerTarget); vp = entry->mteTriggerTarget;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTriggerContext, 0, sizeof(entry->mteTriggerContext));
     len  = sizeof(entry->mteTriggerContext); vp = entry->mteTriggerContext;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
     if (bcomp) {
@@ -982,8 +986,10 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_ulong(ASN_UNSIGNED, line,
                                       &entry->mteTriggerFrequency);
 
+    memset(entry->mteTriggerOOwner, 0, sizeof(entry->mteTriggerOOwner));
     len  = sizeof(entry->mteTriggerOOwner); vp = entry->mteTriggerOOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTriggerObjects, 0, sizeof(entry->mteTriggerObjects));
     len  = sizeof(entry->mteTriggerObjects); vp = entry->mteTriggerObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
@@ -1074,6 +1080,7 @@ parse_mteTTable(const char *token, char *line)
     entry->mteTriggerTest = 0;
     entry->flags &= ~(MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_VWILD |
                       MTE_TRIGGER_FLAG_CWILD | MTE_TRIGGER_FLAG_DWILD |
+                      MTE_TRIGGER_FLAG_BSTART |
                       MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
                       MTE_TRIGGER_FLAG_OWN_SESSION |
                       MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
@@ -1110,6 +1117,7 @@ _parse_mteTDCols( char *line, struct mteTrigger *entry, int bcomp )
     unsigned int tmp = 0;
 
     if (line) {
+        memset(entry->mteDeltaDiscontID, 0, sizeof(entry->mteDeltaDiscontID));
         entry->mteDeltaDiscontID_len = MAX_OID_LEN;
         vp   = entry->mteDeltaDiscontID;
         line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
@@ -1229,13 +1237,17 @@ _parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
         }
     }
 
+    memset(entry->mteTExObjOwner, 0, sizeof(entry->mteTExObjOwner));
     len  = sizeof(entry->mteTExObjOwner); vp = entry->mteTExObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteTExObjects, 0, sizeof(entry->mteTExObjects));
     len  = sizeof(entry->mteTExObjects); vp = entry->mteTExObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
+    memset(entry->mteTExEvOwner, 0, sizeof(entry->mteTExEvOwner));
     len  = sizeof(entry->mteTExEvOwner); vp = entry->mteTExEvOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteTExEvent, 0, sizeof(entry->mteTExEvent));
     len  = sizeof(entry->mteTExEvent); vp = entry->mteTExEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
@@ -1341,13 +1353,17 @@ _parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
     }
 
 
+    memset(entry->mteTBoolObjOwner, 0, sizeof(entry->mteTBoolObjOwner));
     len  = sizeof(entry->mteTBoolObjOwner); vp = entry->mteTBoolObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteTBoolObjects, 0, sizeof(entry->mteTBoolObjects));
     len  = sizeof(entry->mteTBoolObjects); vp = entry->mteTBoolObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
+    memset(entry->mteTBoolEvOwner, 0, sizeof(entry->mteTBoolEvOwner));
     len  = sizeof(entry->mteTBoolEvOwner); vp = entry->mteTBoolEvOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    memset(entry->mteTBoolEvent, 0, sizeof(entry->mteTBoolEvent));
     len  = sizeof(entry->mteTBoolEvent); vp = entry->mteTBoolEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
@@ -1426,26 +1442,36 @@ _parse_mteTThCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_long(line, &entry->mteTThDRiseValue);
     line = read_config_read_data_long(line, &entry->mteTThDFallValue);
 
+    memset(entry->mteTThObjOwner, 0, sizeof(entry->mteTThObjOwner));
     len  = sizeof(entry->mteTThObjOwner);   vp = entry->mteTThObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThObjects, 0, sizeof(entry->mteTThObjects));
     len  = sizeof(entry->mteTThObjects);    vp = entry->mteTThObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
 
+    memset(entry->mteTThRiseOwner, 0, sizeof(entry->mteTThRiseOwner));
     len  = sizeof(entry->mteTThRiseOwner);  vp = entry->mteTThRiseOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThRiseEvent, 0, sizeof(entry->mteTThRiseEvent));
     len  = sizeof(entry->mteTThRiseEvent);  vp = entry->mteTThRiseEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThFallOwner, 0, sizeof(entry->mteTThFallOwner));
     len  = sizeof(entry->mteTThFallOwner);  vp = entry->mteTThFallOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThFallEvent, 0, sizeof(entry->mteTThFallEvent));
     len  = sizeof(entry->mteTThFallEvent);  vp = entry->mteTThFallEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
 
+    memset(entry->mteTThDRiseOwner, 0, sizeof(entry->mteTThDRiseOwner));
     len  = sizeof(entry->mteTThDRiseOwner); vp = entry->mteTThDRiseOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThDRiseEvent, 0, sizeof(entry->mteTThDRiseEvent));
     len  = sizeof(entry->mteTThDRiseEvent); vp = entry->mteTThDRiseEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThDFallOwner, 0, sizeof(entry->mteTThDFallOwner));
     len  = sizeof(entry->mteTThDFallOwner); vp = entry->mteTThDFallOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    memset(entry->mteTThDFallEvent, 0, sizeof(entry->mteTThDFallEvent));
     len  = sizeof(entry->mteTThDFallEvent); vp = entry->mteTThDFallEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
 
@@ -1541,6 +1567,25 @@ parse_mteTriggerTable(const char *token, char *line)
     }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
+
+    if (entry->enable_cb) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 entry->enable_cb, entry, 1);
+        entry->enable_cb = NULL;
+    }
+    mteTrigger_disable(entry);
+    if (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
+    entry->mteTriggerTest = 0;
+    entry->flags &= ~(MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_VWILD |
+                      MTE_TRIGGER_FLAG_CWILD | MTE_TRIGGER_FLAG_DWILD |
+                      MTE_TRIGGER_FLAG_BSTART |
+                      MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                      MTE_TRIGGER_FLAG_OWN_SESSION |
+                      MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
     
     /*
      * Read in the accessible column values for each table in turn...
