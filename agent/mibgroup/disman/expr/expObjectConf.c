@@ -213,6 +213,9 @@ store_expOTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
     DEBUGMSGTL(("disman:expr:conf", "Storing expObjectTable config:\n"));
 
+    if (!expObject_table_data)
+        return SNMPERR_SUCCESS;
+
     for (row = netsnmp_tdata_row_first( expObject_table_data );
          row;
          row = netsnmp_tdata_row_next( expObject_table_data, row )) {
@@ -221,7 +224,8 @@ store_expOTable(int majorID, int minorID, void *serverarg, void *clientarg)
          * Skip entries that were set up via static config directives
          */
         entry = (struct expObject *)netsnmp_tdata_row_entry( row );
-        if ( entry->flags & EXP_OBJ_FLAG_FIXED )
+        if (!entry || (entry->flags & EXP_OBJ_FLAG_FIXED) ||
+            !(entry->flags & EXP_OBJ_FLAG_VALID))
             continue;
 
         DEBUGMSGTL(("disman:expr:conf", "  Storing (%s %s %lu)\n",

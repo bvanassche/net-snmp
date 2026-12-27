@@ -496,6 +496,9 @@ store_expETable(int majorID, int minorID, void *serverarg, void *clientarg)
 
     DEBUGMSGTL(("disman:expr:conf", "Storing expExpressionTable config:\n"));
 
+    if (!expr_table_data)
+        return SNMPERR_SUCCESS;
+
     for (row = netsnmp_tdata_row_first( expr_table_data );
          row;
          row = netsnmp_tdata_row_next( expr_table_data, row )) {
@@ -504,7 +507,8 @@ store_expETable(int majorID, int minorID, void *serverarg, void *clientarg)
          * Skip entries that were set up via static config directives
          */
         entry = (struct expExpression *)netsnmp_tdata_row_entry( row );
-        if ( entry->flags & EXP_FLAG_FIXED )
+        if (!entry || (entry->flags & EXP_FLAG_FIXED) ||
+            !(entry->flags & EXP_FLAG_VALID))
             continue;
 
         DEBUGMSGTL(("disman:expr:conf", "  Storing (%s %s)\n",

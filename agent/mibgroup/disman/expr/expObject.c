@@ -95,7 +95,8 @@ expObject_createRow( const char *expOwner, const char *expName, long expIndex, i
     size_t expOwner_len = (expOwner) ? strlen(expOwner) : 0;
     size_t expName_len  = (expName)  ? strlen(expName)  : 0;
 
-    if (expOwner_len >= sizeof(entry->expOwner) ||
+    if (!expObject_table_data ||
+        expOwner_len >= sizeof(entry->expOwner) ||
         expName_len >= sizeof(entry->expName))
         return NULL;
 
@@ -196,7 +197,7 @@ expObject_getFirst( const char *expOwner, const char *expName )
     netsnmp_variable_list owner_var;
     netsnmp_variable_list  name_var;
 
-    if (!expOwner || !expName)
+    if (!expObject_table_data || !expOwner || !expName)
         return NULL;
 
     /*
@@ -233,7 +234,7 @@ expObject_getNext( netsnmp_tdata_row *thisRow )
     struct expObject  *nextEntry;
     netsnmp_tdata_row *nextRow;
 
-    if (!thisRow || !thisRow->data)
+    if (!expObject_table_data || !thisRow || !thisRow->data)
         return NULL;
     thisEntry = (struct expObject *)thisRow->data;
 

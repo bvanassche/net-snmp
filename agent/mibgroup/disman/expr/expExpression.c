@@ -89,14 +89,17 @@ init_expExpression(void)
 void
 _mteExpr_dump(void)
 {
-    struct mteExpression *entry;
+    struct expExpression *entry;
     netsnmp_tdata_row *row;
     int i = 0;
+
+    if (!expr_table_data)
+        return;
 
     for (row = netsnmp_tdata_row_first(expr_table_data);
          row;
          row = netsnmp_tdata_row_next(expr_table_data, row)) {
-        entry = (struct mteExpression *)row->data;
+        entry = (struct expExpression *)row->data;
         DEBUGMSGTL(("disman:expr:dump", "ExpressionTable entry %d: ", i));
         DEBUGMSGOID(("disman:expr:dump", row->oid_index.oids, row->oid_index.len));
         DEBUGMSG(("disman:expr:dump", "(%s, %s)",
@@ -131,7 +134,8 @@ expExpression_createRow(const char *expOwner, const char *expName, int fixed)
     size_t expOwner_len = (expOwner) ? strlen(expOwner) : 0;
     size_t expName_len  = (expName)  ? strlen(expName)  : 0;
 
-    if (expOwner_len >= sizeof(entry->expOwner) ||
+    if (!expr_table_data ||
+        expOwner_len >= sizeof(entry->expOwner) ||
         expName_len >= sizeof(entry->expName))
         return NULL;
 
@@ -228,6 +232,8 @@ expExpression_removeEntry(netsnmp_tdata_row *row)
 struct expExpression *
 expExpression_getFirstEntry( void )
 {
+    if (!expr_table_data)
+        return NULL;
     return (struct expExpression *)
         netsnmp_tdata_row_entry(netsnmp_tdata_row_first(expr_table_data));
 }
@@ -236,6 +242,9 @@ struct expExpression *
 expExpression_getNextEntry(const  char *owner, const char *name )
 {
     netsnmp_variable_list owner_var, name_var;
+
+    if (!expr_table_data || !owner || !name)
+        return NULL;
 
     memset(&owner_var, 0, sizeof(netsnmp_variable_list));
     memset(&name_var,  0, sizeof(netsnmp_variable_list));
@@ -254,6 +263,9 @@ struct expExpression *
 expExpression_getEntry(const char *owner, const char *name )
 {
     netsnmp_variable_list owner_var, name_var;
+
+    if (!expr_table_data || !owner || !name)
+        return NULL;
 
     memset(&owner_var, 0, sizeof(netsnmp_variable_list));
     memset(&name_var,  0, sizeof(netsnmp_variable_list));
@@ -505,11 +517,15 @@ long _expExpression_countEntries(void)
     netsnmp_tdata_row *row;
     long count = 0;
 
+    if (!expr_table_data)
+        return 0;
+
     for (row = netsnmp_tdata_row_first(expr_table_data);
          row;
          row = netsnmp_tdata_row_next(expr_table_data, row)) {
         entry  = (struct expExpression *)row->data;
-        count += entry->count;
+        if (entry)
+            count += entry->count;
     }
 
     return count;

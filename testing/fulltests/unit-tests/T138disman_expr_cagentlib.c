@@ -88,6 +88,20 @@ test_main(void)
     OK(erow != NULL && expr_table_data != NULL && expObject_table_data != NULL,
        "DisMan Expression tables re-initialize after shutdown");
 
+    /* store_expETable / store_expOTable skip unvalidated rows */
+    {
+        netsnmp_tdata_row *unval_e = expExpression_createRow("o138", "inv_st", 0);
+        netsnmp_tdata_row *unval_o = expObject_createRow("o138", "inv_st", 1, 0);
+
+        OK(store_expETable(0, 0, NULL, NULL) == SNMPERR_SUCCESS &&
+           store_expOTable(0, 0, NULL, NULL) == SNMPERR_SUCCESS,
+           "store_expETable/store_expOTable skip unvalidated rows without error");
+        if (unval_o)
+            expObject_removeEntry(unval_o);
+        if (unval_e)
+            expExpression_removeEntry(unval_e);
+    }
+
     shutdown_expExpression();
     shutdown_expObject();
     OK(expr_table_data != NULL && expObject_table_data != NULL,
@@ -117,6 +131,17 @@ test_main(void)
     shutdown_expObject();
     OK(expr_table_data == NULL && expObject_table_data == NULL,
        "standalone conf and core shutdown cleans up unused containers");
+
+    OK(store_expETable(0, 0, NULL, NULL) == SNMPERR_SUCCESS &&
+       store_expOTable(0, 0, NULL, NULL) == SNMPERR_SUCCESS &&
+       expExpression_getFirstEntry() == NULL &&
+       expExpression_getNextEntry("o", "n") == NULL &&
+       expExpression_getEntry("o", "n") == NULL &&
+       expExpression_getEntry(NULL, NULL) == NULL &&
+       expExpression_getNumEntries(0) == 0 &&
+       expObject_getFirst("o", "n") == NULL &&
+       expObject_getNext(NULL) == NULL,
+       "expr helpers and store callbacks tolerate NULL containers and args");
 
     snmp_shutdown("T138expr");
     shutdown_agent();
