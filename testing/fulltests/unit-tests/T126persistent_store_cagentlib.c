@@ -1166,7 +1166,7 @@ run_t126(void)
         l_ok->lookupCtlTargetAddressLen = strlen("addr\n1");
         l_ok->lookupCtlOperStatus = 2;
         l_ok->lookupCtlTime = 5;
-        l_ok->lookupCtlRc = 0;
+        l_ok->lookupCtlRc = -5;
         l_ok->lookupCtlRowStatus = RS_ACTIVE;
         l_ok->storagetype = ST_NONVOLATILE;
         snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
@@ -1210,7 +1210,7 @@ run_t126(void)
 
 #ifdef USING_DISMAN_NSLOOKUP_LOOKUPRESULTSTABLE_MODULE
     {
-        char            ok[] = "\"lo\" \"lrok\" 2 -5 0x61620a63";
+        char            ok[] = "\"lo\" \"lrok\" 2 1 0x61620a63";
         struct lookupResultsTable_data *lr_big;
 
         parse_lookupResultsTable("lookupResultsTable", ok);
@@ -1957,8 +1957,8 @@ run_t126(void)
         }
 #endif
 #ifdef USING_DISMAN_NSLOOKUP_LOOKUPCTLTABLE_MODULE
-        OK(strstr(content, "lookupCtlTable  \"lo\" \"lnok\" 1 0x616464720a31 2 5 0 1") != NULL,
-           "store_lookupCtlTable persists valid row via read_config_store_data2()");
+        OK(strstr(content, "lookupCtlTable  \"lo\" \"lnok\" 1 0x616464720a31 2 5 -5 1") != NULL,
+           "store_lookupCtlTable persists valid row and negative lookupCtlRc via read_config_store_data2()");
         OK(strstr(content, "0x6c6e6f766572") == NULL &&
            strstr(content, "lnover") == NULL,
            "store_lookupCtlTable drops >4096-byte row cleanly");
@@ -1981,8 +1981,8 @@ run_t126(void)
                  (struct lookupResultsTable_data *)lookupResultsTableStorage->data :
                  NULL;
             OK(ld != NULL && ld->lookupResultsIndex == 2 &&
-               ld->lookupResultsAddressType == -5,
-               "parse_lookupResultsTable reloads index and negative AddressType");
+               ld->lookupResultsAddressType == 1,
+               "parse_lookupResultsTable reloads index and AddressType");
             t126_clear_lookup_results();
         }
 #endif

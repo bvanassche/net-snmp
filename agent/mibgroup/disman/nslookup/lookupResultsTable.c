@@ -167,7 +167,10 @@ parse_lookupResultsTable(const char *token, char *line)
                               &StorageTmp->lookupCtlOwnerIndex,
                               &StorageTmp->lookupCtlOwnerIndexLen);
     if (StorageTmp->lookupCtlOwnerIndex == NULL ||
-        StorageTmp->lookupCtlOwnerIndexLen > 32) {
+        StorageTmp->lookupCtlOwnerIndexLen > 32 ||
+        (StorageTmp->lookupCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->lookupCtlOwnerIndex, '\0',
+                StorageTmp->lookupCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for lookupCtlOwnerIndex");
         goto err;
     }
@@ -181,25 +184,25 @@ parse_lookupResultsTable(const char *token, char *line)
                               &StorageTmp->lookupCtlOperationName,
                               &StorageTmp->lookupCtlOperationNameLen);
     if (StorageTmp->lookupCtlOperationName == NULL ||
-        StorageTmp->lookupCtlOperationNameLen > 32) {
+        StorageTmp->lookupCtlOperationNameLen > 32 ||
+        (StorageTmp->lookupCtlOperationNameLen > 0 &&
+         memchr(StorageTmp->lookupCtlOperationName, '\0',
+                StorageTmp->lookupCtlOperationNameLen) != NULL)) {
         config_perror("invalid specification for lookupCtlOperationName");
         goto err;
     }
 
-    if (line == NULL) {
+    if (!lookup_read_ulong_token(&line, &StorageTmp->lookupResultsIndex) ||
+        StorageTmp->lookupResultsIndex == 0) {
         config_perror("invalid specification for lookupResultsIndex");
         goto err;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->lookupResultsIndex);
-    if (line == NULL) {
+    if (!lookup_read_long_token(&line,
+                                &StorageTmp->lookupResultsAddressType) ||
+        !LOOKUP_VALID_ADDR_TYPE(StorageTmp->lookupResultsAddressType)) {
         config_perror("invalid specification for lookupResultsAddressType");
         goto err;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->lookupResultsAddressType);
     if (line == NULL) {
         config_perror("invalid specification for lookupResultsAddress");
         goto err;
@@ -209,7 +212,10 @@ parse_lookupResultsTable(const char *token, char *line)
                               &StorageTmp->lookupResultsAddress,
                               &StorageTmp->lookupResultsAddressLen);
     if (StorageTmp->lookupResultsAddress == NULL ||
-        StorageTmp->lookupResultsAddressLen > 255) {
+        StorageTmp->lookupResultsAddressLen > 255 ||
+        (StorageTmp->lookupResultsAddressLen > 0 &&
+         memchr(StorageTmp->lookupResultsAddress, '\0',
+                StorageTmp->lookupResultsAddressLen) != NULL)) {
         config_perror("invalid specification for lookupResultsAddress");
         goto err;
     }

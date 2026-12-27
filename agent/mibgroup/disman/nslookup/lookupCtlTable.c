@@ -42,18 +42,6 @@ netsnmp_feature_require(header_complex_find_entry);
 #include "lookupResultsTable.h"
 #include "header_complex.h"
 
-#ifndef INETADDRESSTYPE_ENUMS
-#define INETADDRESSTYPE_ENUMS
-
-#define INETADDRESSTYPE_UNKNOWN  0
-#define INETADDRESSTYPE_IPV4     1
-#define INETADDRESSTYPE_IPV6     2
-#define INETADDRESSTYPE_IPV4Z    3
-#define INETADDRESSTYPE_IPV6Z    4
-#define INETADDRESSTYPE_DNS     16
-
-#endif                          /* INETADDRESSTYPE_ENUMS */
-
 /*
  *For discontinuity checking.
  */
@@ -420,7 +408,10 @@ parse_lookupCtlTable(const char *token, char *line)
                               &StorageTmp->lookupCtlOwnerIndex,
                               &StorageTmp->lookupCtlOwnerIndexLen);
     if (StorageTmp->lookupCtlOwnerIndex == NULL ||
-        StorageTmp->lookupCtlOwnerIndexLen > 32) {
+        StorageTmp->lookupCtlOwnerIndexLen > 32 ||
+        (StorageTmp->lookupCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->lookupCtlOwnerIndex, '\0',
+                StorageTmp->lookupCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for lookupCtlOwnerIndex");
         goto err;
     }
@@ -434,18 +425,20 @@ parse_lookupCtlTable(const char *token, char *line)
                               &StorageTmp->lookupCtlOperationName,
                               &StorageTmp->lookupCtlOperationNameLen);
     if (StorageTmp->lookupCtlOperationName == NULL ||
-        StorageTmp->lookupCtlOperationNameLen > 32) {
+        StorageTmp->lookupCtlOperationNameLen > 32 ||
+        (StorageTmp->lookupCtlOperationNameLen > 0 &&
+         memchr(StorageTmp->lookupCtlOperationName, '\0',
+                StorageTmp->lookupCtlOperationNameLen) != NULL)) {
         config_perror("invalid specification for lookupCtlOperationName");
         goto err;
     }
 
-    if (line == NULL) {
+    if (!lookup_read_long_token(&line,
+                                &StorageTmp->lookupCtlTargetAddressType) ||
+        !LOOKUP_VALID_ADDR_TYPE(StorageTmp->lookupCtlTargetAddressType)) {
         config_perror("invalid specification for lookupCtlTargetAddressType");
         goto err;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->lookupCtlTargetAddressType);
 
     if (line == NULL) {
         config_perror("invalid specification for lookupCtlTargetAddress");
@@ -456,39 +449,37 @@ parse_lookupCtlTable(const char *token, char *line)
                               &StorageTmp->lookupCtlTargetAddress,
                               &StorageTmp->lookupCtlTargetAddressLen);
     if (StorageTmp->lookupCtlTargetAddress == NULL ||
-        StorageTmp->lookupCtlTargetAddressLen > 255) {
+        StorageTmp->lookupCtlTargetAddressLen > 255 ||
+        (StorageTmp->lookupCtlTargetAddressLen > 0 &&
+         memchr(StorageTmp->lookupCtlTargetAddress, '\0',
+                StorageTmp->lookupCtlTargetAddressLen) != NULL)) {
         config_perror("invalid specification for lookupCtlTargetAddress");
         goto err;
     }
 
-    if (line == NULL) {
+    if (!lookup_read_long_token(&line, &StorageTmp->lookupCtlOperStatus) ||
+        StorageTmp->lookupCtlOperStatus < 1 ||
+        StorageTmp->lookupCtlOperStatus > 3) {
         config_perror("invalid specification for lookupCtlOperStatus");
         goto err;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->lookupCtlOperStatus);
 
-    if (line == NULL) {
+    if (!lookup_read_ulong_token(&line, &StorageTmp->lookupCtlTime)) {
         config_perror("invalid specification for lookupCtlTime");
         goto err;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->lookupCtlTime);
 
-    if (line == NULL) {
+    if (!lookup_read_long_token(&line, &StorageTmp->lookupCtlRc)) {
         config_perror("invalid specification for lookupCtlRc");
         goto err;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->lookupCtlRc);
 
-    if (line == NULL) {
+    if (!lookup_read_long_token(&line, &StorageTmp->lookupCtlRowStatus) ||
+        StorageTmp->lookupCtlRowStatus < RS_ACTIVE ||
+        StorageTmp->lookupCtlRowStatus > RS_NOTREADY) {
         config_perror("invalid specification for lookupCtlRowStatus");
         goto err;
     }
-    line =
-        read_config_read_data_long(line, &StorageTmp->lookupCtlRowStatus);
 
     StorageTmp->storagetype = ST_NONVOLATILE;
     line = skip_white(line);
@@ -1535,12 +1526,7 @@ _lookup_parse_row_indexes(const oid *name, size_t name_len,
 static int
 _lookup_valid_addr_type(long val)
 {
-    return val == INETADDRESSTYPE_UNKNOWN ||
-           val == INETADDRESSTYPE_IPV4 ||
-           val == INETADDRESSTYPE_IPV6 ||
-           val == INETADDRESSTYPE_IPV4Z ||
-           val == INETADDRESSTYPE_IPV6Z ||
-           val == INETADDRESSTYPE_DNS;
+    return LOOKUP_VALID_ADDR_TYPE(val);
 }
 
 static void

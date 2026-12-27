@@ -21,6 +21,26 @@
 
 config_require(header_complex);
 
+#ifndef INETADDRESSTYPE_ENUMS
+#define INETADDRESSTYPE_ENUMS
+
+#define INETADDRESSTYPE_UNKNOWN  0
+#define INETADDRESSTYPE_IPV4     1
+#define INETADDRESSTYPE_IPV6     2
+#define INETADDRESSTYPE_IPV4Z    3
+#define INETADDRESSTYPE_IPV6Z    4
+#define INETADDRESSTYPE_DNS     16
+
+#endif                          /* INETADDRESSTYPE_ENUMS */
+
+#define LOOKUP_VALID_ADDR_TYPE(val) \
+    ((val) == INETADDRESSTYPE_UNKNOWN || \
+     (val) == INETADDRESSTYPE_IPV4 || \
+     (val) == INETADDRESSTYPE_IPV6 || \
+     (val) == INETADDRESSTYPE_IPV4Z || \
+     (val) == INETADDRESSTYPE_IPV6Z || \
+     (val) == INETADDRESSTYPE_DNS)
+
     /*
      * our storage structure(s) 
      */

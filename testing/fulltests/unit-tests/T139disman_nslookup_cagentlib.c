@@ -1001,8 +1001,8 @@ test_main(void)
         char            r_bad_st1[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" 99";
         char            r_bad_st2[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" abc";
         char            c_bad_st[] = "\"o\" \"n\" 1 \"127.0.0.1\" 3 0 0 1 99";
-        struct lookupTable_data *c_vol, *c_nv, *c_perm;
-        struct lookupResultsTable_data *r_vol, *r_nv, *r_perm;
+        struct lookupTable_data *c_vol, *c_nv, *c_perm, *c_empty;
+        struct lookupResultsTable_data *r_vol, *r_nv, *r_perm, *r_empty;
         FILE           *fp;
         char            line[1024];
         int             saw_c_vol = 0, saw_c_nv = 0, saw_c_perm = 0;
@@ -1031,9 +1031,46 @@ test_main(void)
             netsnmp_log_handler *logh;
             char c_dup[] = "\"dupo\" \"dupn\" 1 \"127.0.0.1\" 3 0 0 1";
             char c_dup2[] = "\"dupo\" \"dupn\" 1 \"127.0.0.2\" 3 0 0 1";
+            char c_bad_at[] = "\"o\" \"badat\" 99 \"127.0.0.1\" 3 0 0 1";
+            char c_bad_at_str[] = "\"o\" \"badats\" foo \"127.0.0.1\" 3 0 0 1";
+            char c_bad_op[] = "\"o\" \"badop\" 1 \"127.0.0.1\" 99 0 0 1";
+            char c_bad_tm_neg[] = "\"o\" \"badtmn\" 1 \"127.0.0.1\" 3 -5 0 1";
+            char c_bad_rc_str[] = "\"o\" \"badrcs\" 1 \"127.0.0.1\" 3 0 abc 1";
+            char c_bad_rs[] = "\"o\" \"badrs\" 1 \"127.0.0.1\" 3 0 0 4";
+            char c_bad_rs_sfx[] = "\"o\" \"badrsx\" 1 \"127.0.0.1\" 3 0 0 1abc";
+            char c_nul_ow[] = "0x610062 \"nulow\" 1 \"127.0.0.1\" 3 0 0 1";
+            char c_nul_nm[] = "\"o\" 0x610062 1 \"127.0.0.1\" 3 0 0 1";
+            char c_nul_ad[] = "\"o\" \"nulad\" 1 0x610062 3 0 0 1";
+            char r_bad_idx[] = "\"o\" \"badidx\" 0 1 \"127.0.0.1\"";
+            char r_bad_idx_neg[] = "\"o\" \"badidxn\" -1 1 \"127.0.0.1\"";
+            char r_bad_idx_str[] = "\"o\" \"badidxs\" foo 1 \"127.0.0.1\"";
+            char r_bad_at[] = "\"o\" \"badat\" 1 -5 \"127.0.0.1\"";
+            char r_bad_at_sfx[] = "\"o\" \"badatx\" 1 1abc \"127.0.0.1\"";
+            char r_nul_ow[] = "0x610062 \"rnul\" 1 1 \"127.0.0.1\"";
+            char r_nul_ad[] = "\"o\" \"rnulad\" 1 1 0x610062";
             char r_dup[] = "\"dupo\" \"dupn\" 1 1 \"127.0.0.1\"";
             char r_dup2[] = "\"dupo\" \"dupn\" 1 1 \"127.0.0.2\"";
 
+            parse_lookupCtlTable("lookupCtlTable", c_bad_at);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_at_str);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_op);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_tm_neg);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_rc_str);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_rs);
+            parse_lookupCtlTable("lookupCtlTable", c_bad_rs_sfx);
+            parse_lookupCtlTable("lookupCtlTable", c_nul_ow);
+            parse_lookupCtlTable("lookupCtlTable", c_nul_nm);
+            parse_lookupCtlTable("lookupCtlTable", c_nul_ad);
+            parse_lookupResultsTable("lookupResultsTable", r_bad_idx);
+            parse_lookupResultsTable("lookupResultsTable", r_bad_idx_neg);
+            parse_lookupResultsTable("lookupResultsTable", r_bad_idx_str);
+            parse_lookupResultsTable("lookupResultsTable", r_bad_at);
+            parse_lookupResultsTable("lookupResultsTable", r_bad_at_sfx);
+            parse_lookupResultsTable("lookupResultsTable", r_nul_ow);
+            parse_lookupResultsTable("lookupResultsTable", r_nul_ad);
+            OK(lookupResultsTableStorage == NULL &&
+               lookupCtlTableStorage == NULL,
+               "parse_lookup*Table reject invalid enums, tokens, index 0, and NUL bytes");
             parse_lookupCtlTable("lookupCtlTable", c_dup);
             parse_lookupResultsTable("lookupResultsTable", r_dup);
             snmp_register_callback(SNMP_CALLBACK_LIBRARY,
@@ -1069,20 +1106,25 @@ test_main(void)
         c_vol = _t139_make_ctl("st_o", "cvol", 1, "127.0.0.1");
         c_nv = _t139_make_ctl("st_o", "cnv", 1, "127.0.0.1");
         c_perm = _t139_make_ctl("st_o", "cperm", 1, "127.0.0.1");
+        c_empty = _t139_make_ctl("st_o", "", 1, "127.0.0.1");
         if (c_vol)
             c_vol->storagetype = ST_VOLATILE;
         if (c_nv)
             c_nv->storagetype = ST_NONVOLATILE;
         if (c_perm)
             c_perm->storagetype = ST_PERMANENT;
+        if (c_empty)
+            c_empty->storagetype = ST_NONVOLATILE;
 
         {
             char r1[] = "\"st_o\" \"rvol\" 1 1 \"127.0.0.1\" 2";
             char r2[] = "\"st_o\" \"rnv\" 1 1 \"127.0.0.2\" 3";
             char r3[] = "\"st_o\" \"rperm\" 1 1 \"127.0.0.3\" 4";
+            char r4[] = "\"st_o\" \"\" 1 1 \"127.0.0.4\" 3";
             parse_lookupResultsTable("lookupResultsTable", r1);
             parse_lookupResultsTable("lookupResultsTable", r2);
             parse_lookupResultsTable("lookupResultsTable", r3);
+            parse_lookupResultsTable("lookupResultsTable", r4);
         }
 
 #ifndef WIN32
@@ -1145,15 +1187,18 @@ test_main(void)
             rmdir(pdir);
 #endif
 
-            c_nv = c_perm = NULL;
+            c_nv = c_perm = c_empty = NULL;
             for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
                 struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
                 if (p && strcmp(p->lookupCtlOperationName, "cnv") == 0)
                     c_nv = p;
                 else if (p && strcmp(p->lookupCtlOperationName, "cperm") == 0)
                     c_perm = p;
+                else if (p && strcmp(p->lookupCtlOwnerIndex, "st_o") == 0 &&
+                         p->lookupCtlOperationNameLen == 0)
+                    c_empty = p;
             }
-            r_vol = r_nv = r_perm = NULL;
+            r_vol = r_nv = r_perm = r_empty = NULL;
             for (hc = lookupResultsTableStorage; hc; hc = hc->next) {
                 struct lookupResultsTable_data *p =
                     (struct lookupResultsTable_data *)hc->data;
@@ -1163,14 +1208,19 @@ test_main(void)
                     r_nv = p;
                 else if (p && strcmp(p->lookupCtlOperationName, "rperm") == 0)
                     r_perm = p;
+                else if (p && strcmp(p->lookupCtlOwnerIndex, "st_o") == 0 &&
+                         p->lookupCtlOperationNameLen == 0)
+                    r_empty = p;
             }
             OK(!saw_c_vol && saw_c_nv && saw_c_perm &&
                !saw_r_vol && saw_r_nv && saw_r_perm &&
                r_vol == NULL &&
                c_nv && c_nv->storagetype == ST_NONVOLATILE &&
                c_perm && c_perm->storagetype == ST_PERMANENT &&
+               c_empty && c_empty->lookupCtlOperationNameLen == 0 &&
                r_nv && r_nv->storagetype == ST_NONVOLATILE &&
-               r_perm && r_perm->storagetype == ST_PERMANENT,
+               r_perm && r_perm->storagetype == ST_PERMANENT &&
+               r_empty && r_empty->lookupCtlOperationNameLen == 0,
                "store_lookup*Table skip ST_VOLATILE and round-trip ST_NONVOLATILE/ST_PERMANENT");
             netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
                                    NETSNMP_DS_LIB_DONT_PERSIST_STATE, 1);
