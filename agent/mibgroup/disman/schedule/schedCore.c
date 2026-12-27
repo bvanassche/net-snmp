@@ -312,6 +312,14 @@ _bit_next_day(const u_char *day_pattern, const u_char *weekday_pattern,
 }
 
 
+static const char *
+_sched_ctime_str(const time_t *tp)
+{
+    const char *s = ctime(tp);
+
+    return s ? s : "(unrepresentable)\n";
+}
+
 /*
  * Return a safe non-overflowing signed integer representation for a wall-clock
  * display timestamp offset by `delay` seconds from `now`.
@@ -495,14 +503,15 @@ _sched_nextTime_at_tv( struct schedTable_entry *entry,
         if (delay == 0)
             delay = 1;
         DEBUGMSGTL(("disman:schedule:time", "periodic: (%ld) %s",
-                    (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
+                    (long) entry->schedNextRun,
+                    _sched_ctime_str(&entry->schedNextRun)));
         break;
 
     case SCHED_TYPE_ONESHOT:
         if ( entry->flags & SCHEDULE_FLAG_DONE ) {
             DEBUGMSGTL(("disman:schedule:time", "one-shot: expired (%ld) %s",
                         (long) entry->schedNextRun,
-                        ctime(&entry->schedNextRun)));
+                        _sched_ctime_str(&entry->schedNextRun)));
             return;
         }
         DEBUGMSGTL(("disman:schedule:time", "one-shot: fallthrough\n"));
@@ -708,7 +717,8 @@ _sched_nextTime_at_tv( struct schedTable_entry *entry,
             return;
         }
         DEBUGMSGTL(("disman:schedule:time", "calendar: (%ld) %s",
-                    (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
+                    (long) entry->schedNextRun,
+                    _sched_ctime_str(&entry->schedNextRun)));
         break;
     }
 

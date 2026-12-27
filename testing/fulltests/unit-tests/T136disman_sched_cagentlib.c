@@ -233,6 +233,20 @@ init_schedTable();
                next_tv.tv_sec > now_tv.tv_sec &&
                (sizeof(time_t) >= 8 || next_tv.tv_sec > 0),
                "sched_nextTime clamps large >=0x80000000 alarm delay safely");
+            {
+                int prev_dbg = snmp_get_do_debugging();
+                time_t max_wall = (sizeof(time_t) >= 8) ?
+                    (time_t)INT64_MAX : (time_t)INT32_MAX;
+
+                debug_register_tokens("disman:schedule:time");
+                snmp_set_do_debugging(1);
+                entry->schedInterval = 60;
+                _sched_nextTime_at(entry, max_wall, 1000);
+                snmp_set_do_debugging(prev_dbg);
+                OK(entry->schedNextRun == max_wall &&
+                   entry->schedCallbackID != 0,
+                   "_sched_nextTime_at guards NULL ctime() on saturated timestamps");
+            }
             snmp_alarm_unregister(entry->schedCallbackID);
             entry->schedCallbackID = 0;
         }
