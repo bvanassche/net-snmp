@@ -2212,9 +2212,40 @@ _traceroute_parse_row_indexes(const oid * name, size_t name_len,
         OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
     netsnmp_variable_list *vars = NULL, *vp;
     char           *owner = NULL, *tname = NULL;
+    size_t          pos, len1, len2, i;
 
     if (name_len <= prefix_len || name_len > MAX_OID_LEN)
         return SNMP_ERR_NOCREATION;
+
+    pos = prefix_len;
+    if (name[pos] > 32)
+        return SNMP_ERR_NOCREATION;
+    len1 = (size_t) name[pos++];
+    if (len1 >= name_len - pos)
+        return SNMP_ERR_NOCREATION;
+    for (i = 0; i < len1; i++) {
+        if (name[pos + i] == 0
+#ifndef EIGHTBIT_SUBIDS
+            || name[pos + i] > 255
+#endif
+            )
+            return SNMP_ERR_NOCREATION;
+    }
+    pos += len1;
+
+    if (name[pos] > 32)
+        return SNMP_ERR_NOCREATION;
+    len2 = (size_t) name[pos++];
+    if (len2 != name_len - pos)
+        return SNMP_ERR_NOCREATION;
+    for (i = 0; i < len2; i++) {
+        if (name[pos + i] == 0
+#ifndef EIGHTBIT_SUBIDS
+            || name[pos + i] > 255
+#endif
+            )
+            return SNMP_ERR_NOCREATION;
+    }
 
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0) ||
         !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, NULL, 0)) {

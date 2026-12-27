@@ -1174,6 +1174,14 @@ test_main(void)
         {
             oid bad_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 3, 'a', 0, 'b', 1, 'x' };
             oid nul_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 3, 'a', 0, 'b', 1, 'x' };
+            oid trail_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'n', 'e', 2, 's', 't', 99 };
+            oid trunc_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'n', 'e', 5, 's', 't' };
+            oid miss2_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'n', 'e' };
+#ifndef EIGHTBIT_SUBIDS
+            oid hi_rs[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'n', 367, 2, 's', 't' };
+            oid hi_tat[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 3, 2, 'n', 'e', 2, 's', 367 };
+            long v_ipv4 = 1;
+#endif
             oid ne_st[]  = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 20, 2, 'n', 'e', 2, 's', 't' };
             long v_perm = ST_PERMANENT, v_ro = ST_READONLY;
             long v_act = RS_ACTIVE, v_pt_new = 40001;
@@ -1191,6 +1199,26 @@ test_main(void)
                    RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
                    NULL, nul_rs, OID_LENGTH(nul_rs)) == SNMP_ERR_NOCREATION,
                "traceRouteCtlStorageType(NULL) rejects permanent/readOnly and RESERVE1 rejects NUL indexes");
+
+            OK(write_traceRouteCtlRowStatus(
+                   RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
+                   NULL, trail_rs, OID_LENGTH(trail_rs)) == SNMP_ERR_NOCREATION &&
+               write_traceRouteCtlRowStatus(
+                   RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
+                   NULL, trunc_rs, OID_LENGTH(trunc_rs)) == SNMP_ERR_NOCREATION &&
+               write_traceRouteCtlRowStatus(
+                   RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
+                   NULL, miss2_rs, OID_LENGTH(miss2_rs)) == SNMP_ERR_NOCREATION,
+               "RESERVE1 rejects trailing, truncated, and missing OID index components");
+#ifndef EIGHTBIT_SUBIDS
+            OK(write_traceRouteCtlRowStatus(
+                   RESERVE1, (u_char *)&v_cw, ASN_INTEGER, sizeof(v_cw),
+                   NULL, hi_rs, OID_LENGTH(hi_rs)) == SNMP_ERR_NOCREATION &&
+               write_traceRouteCtlTargetAddressType(
+                   RESERVE1, (u_char *)&v_ipv4, ASN_INTEGER, sizeof(v_ipv4),
+                   NULL, hi_tat, OID_LENGTH(hi_tat)) == SNMP_ERR_NOSUCHNAME,
+               "RESERVE1 rejects index sub-identifiers above 255");
+#endif
 
             if (r1) {
                 r1->traceRouteCtlRowStatus = RS_NOTINSERVICE;
