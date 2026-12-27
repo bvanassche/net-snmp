@@ -15,6 +15,7 @@
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectTable.h"
 
+netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
 netsnmp_feature_require(table_tdata_delete_table);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -409,7 +410,8 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 if (exp) {
                     netsnmp_iquery_update_pdu_session(request,
                                                       &exp->session,
-                                                      reqinfo->asp->pdu,
+                                                      reqinfo->asp ?
+                                                      reqinfo->asp->pdu : NULL,
                                                       &exp->flags,
                                                       EXP_FLAG_OWN_SESSION,
                                                       EXP_FLAG_NO_OWNER);
@@ -422,12 +424,15 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 memcpy(entry->expObjectID, request->requestvb->val.string,
                                            request->requestvb->val_len);
                 entry->expObjectID_len = request->requestvb->val_len/sizeof(oid);
+                if (entry->flags & EXP_OBJ_FLAG_OWILD)
+                    ret = 1;
                 break;
             case COLUMN_EXPOBJECTIDWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
                     entry->flags |=  EXP_OBJ_FLAG_OWILD;
                 else
                     entry->flags &= ~EXP_OBJ_FLAG_OWILD;
+                ret = 1;
                 break;
             case COLUMN_EXPOBJECTSAMPLETYPE:
                 entry->expObjectSampleType = *request->requestvb->val.integer;
@@ -437,52 +442,13 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 memcpy(entry->expObjDeltaD, request->requestvb->val.string,
                                             request->requestvb->val_len);
                 entry->expObjDeltaD_len = request->requestvb->val_len/sizeof(oid);
-               /* XXX
-                if ( snmp_oid_compare( entry->expObjDeltaD,
-                                       entry->expObjDeltaD_len, 
-                                       sysUpTime_inst,
-                                       sysUpTime_inst_len ) != 0 )
-                    entry->flags |= EXP_OBJ_FLAG_DDISC;
-               */
-
-                /*
-                 * If the OID used for the expExpressionPrefix object
-                 *   has changed, then update the expression structure.
-                 */
-                if ( entry->flags & EXP_OBJ_FLAG_PREFIX ) {
-                    exp = expExpression_getEntry( entry->expOwner,
-                                                  entry->expName );
-                    if (exp) {
-                        memcpy( exp->expPrefix, entry->expObjDeltaD,
-                                MAX_OID_LEN*sizeof(oid));
-                        exp->expPrefix_len = entry->expObjDeltaD_len;
-                    }
-                }
+                expObject_update_ddisc_flag(entry);
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:
-                if (*request->requestvb->val.integer == TV_TRUE) {
-                    /*
-                     * Possible new prefix OID candidate
-                     * Can't set the value here, since the OID
-                     *    assignment might not have been processed yet.
-                     */
-                    exp = expExpression_getEntry( entry->expOwner,
-                                                  entry->expName );
-                    if (exp && exp->expPrefix_len == 0 )
-                        ret = 1;   /* Set the prefix later  */
+                if (*request->requestvb->val.integer == TV_TRUE)
                     entry->flags |=  EXP_OBJ_FLAG_DWILD;
-                } else {
-                    if ( entry->flags & EXP_OBJ_FLAG_PREFIX ) {
-                        exp = expExpression_getEntry( entry->expOwner,
-                                                      entry->expName );
-                        if (exp) {
-                            memset( exp->expPrefix, 0, MAX_OID_LEN*sizeof(oid));
-                            exp->expPrefix_len = 0;
-                        }
-                        ret = 1;   /* Need a new prefix OID */
-                    }
+                else
                     entry->flags &= ~EXP_OBJ_FLAG_DWILD;
-                }
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDTYPE:
                 entry->expObjDiscontinuityType =
@@ -504,79 +470,56 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 switch (*request->requestvb->val.integer) {
                 case RS_ACTIVE:
                     entry->flags |= EXP_OBJ_FLAG_ACTIVE;
+                    ret = 1;
                     break;
                 case RS_NOTINSERVICE:
                     entry->flags &= ~EXP_OBJ_FLAG_ACTIVE;
+                    ret = 1;
                     break;
                 case RS_CREATEANDGO:
                     entry->flags |= EXP_OBJ_FLAG_ACTIVE;
                     entry->flags |= EXP_OBJ_FLAG_VALID;
+                    ret = 1;
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= EXP_OBJ_FLAG_VALID;
                     break;
 
                 case RS_DESTROY:
+                    if (entry->flags & EXP_OBJ_FLAG_PREFIX)
+                        ret = 1;
+                    strlcpy(expOwner, entry->expOwner, sizeof(expOwner));
+                    strlcpy(expName, entry->expName, sizeof(expName));
                     netsnmp_remove_tdata_row(request, row);
                     expObject_removeEntry(row);
+                    expExpression_updatePrefix(expOwner, expName);
+                    entry = NULL;
                 }
             }
         }
 
-        /*
-         * Need to check for changes in expExpressionPrefix handling
-         */
-        for (request = requests; request; request = request->next) {
-            if (request->processed)
-                continue;
-            tinfo = netsnmp_extract_table_info(request);
-            if (!tinfo || !tinfo->indexes)
-                continue;
-            row = netsnmp_tdata_row_get_byidx(expObject_table_data,
-                                              tinfo->indexes);
-            entry = (struct expObject *)netsnmp_tdata_row_entry(row);
-            if (!entry)
-                continue;
-
-            if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
-                *request->requestvb->val.integer != RS_DESTROY) {
-                exp = expExpression_getEntry(entry->expOwner, entry->expName);
-                if (exp) {
-                    netsnmp_iquery_update_pdu_session(request,
-                                                      &exp->session,
-                                                      reqinfo->asp->pdu,
-                                                      &exp->flags,
-                                                      EXP_FLAG_OWN_SESSION,
-                                                      EXP_FLAG_NO_OWNER);
-                }
-            }
-
-            switch (tinfo->colnum) {
-            case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:
-                /*
-                 * If a column has just been marked as wild,
-                 *   then consider using it as the prefix OID
-                 */
-                if (*request->requestvb->val.integer == TV_TRUE) {
-                    exp = expExpression_getEntry( entry->expOwner,
-                                                  entry->expName );
-                    if ( exp && exp->expPrefix_len == 0 ) {
-                        memcpy( exp->expPrefix, entry->expObjDeltaD,
-                                MAX_OID_LEN*sizeof(oid));
-                        exp->expPrefix_len = entry->expObjDeltaD_len;
-                        entry->flags |= EXP_OBJ_FLAG_PREFIX;
-                    }
-                }
-                /*
-                 * If it's just been marked as non-wildcarded
-                 *   then we need to look for a new candidate.
-                 */
-                else {
-
-                }
-                break;
+        if (ret) {
+            for (request = requests; request; request = request->next) {
+                if (request->processed)
+                    continue;
+                tinfo = netsnmp_extract_table_info(request);
+                if (!tinfo || !tinfo->indexes || !tinfo->indexes->next_variable ||
+                    tinfo->indexes->val_len > EXP_STR1_LEN ||
+                    tinfo->indexes->next_variable->val_len > EXP_STR1_LEN)
+                    continue;
+                memset(expOwner, 0, sizeof(expOwner));
+                if (tinfo->indexes->val_len > 0 && tinfo->indexes->val.string)
+                    memcpy(expOwner, tinfo->indexes->val.string,
+                           tinfo->indexes->val_len);
+                memset(expName, 0, sizeof(expName));
+                if (tinfo->indexes->next_variable->val_len > 0 &&
+                    tinfo->indexes->next_variable->val.string)
+                    memcpy(expName, tinfo->indexes->next_variable->val.string,
+                           tinfo->indexes->next_variable->val_len);
+                expExpression_updatePrefix(expOwner, expName);
             }
         }
+        snmp_store_needed(NULL);
         break;
     }
     DEBUGMSGTL(("disman:expr:mib", "Expression Object handler - done \n"));

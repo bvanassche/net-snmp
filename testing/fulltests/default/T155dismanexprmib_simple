@@ -204,6 +204,29 @@ CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."cgo".1 = INTEGER: cre
 capture_snmpget DISMAN-EXPRESSION-MIB::expValueCounter32Val.'"foo"."cgo".0.0.0'
 CHECK '^DISMAN-EXPRESSION-MIB::expValueCounter32Val."foo"."cgo".0.0.0 = Counter32: 1'
 
+# Wildcard expExpressionPrefix tracks expObjectIDWildcard/expObjectID, not delta discont
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expExpression.'"foo"."wpx"' s '$1' \
+    DISMAN-EXPRESSION-MIB::expExpressionValueType.'"foo"."wpx"' = integer32 \
+    DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."wpx"' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."wpx" = INTEGER: createAndGo(4)'
+capture_snmpset \
+    DISMAN-EXPRESSION-MIB::expObjectID.'"foo"."wpx".1' = IF-MIB::ifIndex \
+    DISMAN-EXPRESSION-MIB::expObjectIDWildcard.'"foo"."wpx".1' i 1 \
+    DISMAN-EXPRESSION-MIB::expObjectSampleType.'"foo"."wpx".1' i 2 \
+    DISMAN-EXPRESSION-MIB::expObjectDeltaDiscontinuityID.'"foo"."wpx".1' = IF-MIB::ifLastChange \
+    DISMAN-EXPRESSION-MIB::expObjectDiscontinuityIDWildcard.'"foo"."wpx".1' i 1 \
+    DISMAN-EXPRESSION-MIB::expObjectEntryStatus.'"foo"."wpx".1' i 4
+CHECK '^DISMAN-EXPRESSION-MIB::expObjectEntryStatus."foo"."wpx".1 = INTEGER: createAndGo(4)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expExpressionPrefix.'"foo"."wpx"'
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionPrefix."foo"."wpx" = OID: IF-MIB::ifIndex$'
+
+# Destroying expExpression cleans up child expObjectTable rows
+capture_snmpset DISMAN-EXPRESSION-MIB::expExpressionEntryStatus.'"foo"."cgo"' i $destroy
+CHECK '^DISMAN-EXPRESSION-MIB::expExpressionEntryStatus."foo"."cgo" = INTEGER: destroy(6)'
+capture_snmpget DISMAN-EXPRESSION-MIB::expObjectEntryStatus.'"foo"."cgo".1'
+CHECK "No Such Instance currently exists at this OID"
+
 STOPAGENT
 
 CHECKFILECOUNT "$SNMP_SNMPD_LOG_FILE.stdout" 0 "Sanitizer"

@@ -304,15 +304,29 @@ test_main(void)
         OK(expObject_getFirst("o138", "u32z") == NULL,
            "parse_expOTable rejects zero expObjectIndex");
 
+        strlcpy(line_o, "\"o138\" \"dd\" 1 .1.3.6.1.2.1.1.3.0 2 "
+                ".1.3.6.1.99.1 1 .0.0 0", sizeof(line_o));
+        parse_expOTable("_expOTable", line_o);
+        orow = expObject_getFirst("o138", "dd");
+        obj = orow ? (struct expObject *)orow->data : NULL;
+        OK(obj != NULL && (obj->flags & EXP_OBJ_FLAG_DDISC),
+           "parse_expOTable derives EXP_OBJ_FLAG_DDISC from the OID");
+        if (orow)
+            expObject_removeEntry(orow);
+
 #ifndef NETSNMP_DISABLE_MIB_LOADING
         strlcpy(line_e, "-ts fn_str stringContains(iso.3.6.1.2.1.1.1.0,\"eth\")",
                 sizeof(line_e));
         parse_expression("expression", line_e);
         exp = expExpression_getEntry("snmpd.conf", "fn_str");
+        obj = exp ? (struct expObject *)netsnmp_tdata_row_entry(
+                        expObject_getFirst("snmpd.conf", "fn_str")) : NULL;
         OK(exp != NULL && strcmp(exp->expExpression, "stringContains($1,\"eth\")") == 0 &&
            exp->expValueType == EXPVALTYPE_STRING &&
+           exp->expPrefix_len == 0 &&
+           obj != NULL && !(obj->flags & EXP_OBJ_FLAG_OWILD) &&
            !(exp->flags & EXP_FLAG_OWN_SESSION),
-           "parse_expression preserves function names and string literals");
+           "parse_expression preserves function names and treats .0 scalar non-wildcard");
         if (exp)
             expExpression_disable(exp);
 
@@ -322,6 +336,28 @@ test_main(void)
         exp = expExpression_getEntry("snmpd.conf", "fn_sum");
         OK(exp != NULL && strcmp(exp->expExpression, "sum($1)-$2") == 0,
            "parse_expression tokenizes MIB OIDs delimited by ) and -");
+        if (exp)
+            expExpression_disable(exp);
+#else
+        strlcpy(line_e, "-ts fn_str stringContains(1.3.6.1.2.1.1.1.0,\"eth\\\\\")",
+                sizeof(line_e));
+        parse_expression("expression", line_e);
+        exp = expExpression_getEntry("snmpd.conf", "fn_str");
+        obj = exp ? (struct expObject *)netsnmp_tdata_row_entry(
+                        expObject_getFirst("snmpd.conf", "fn_str")) : NULL;
+        OK(exp != NULL &&
+           strcmp(exp->expExpression, "stringContains($1,\"eth\\\\\")") == 0 &&
+           exp->expPrefix_len == 0 &&
+           obj != NULL && !(obj->flags & EXP_OBJ_FLAG_OWILD),
+           "parse_expression preserves numeric .0 scalar and escaped backslash");
+        if (exp)
+            expExpression_disable(exp);
+#endif
+        strlcpy(line_e, "-ti fn_num 1.3.6.1.2.1.1.3.0+1", sizeof(line_e));
+        parse_expression("expression", line_e);
+        exp = expExpression_getEntry("snmpd.conf", "fn_num");
+        OK(exp != NULL && exp->expPrefix_len == 0,
+           "parse_expression treats numeric .0 OID as non-wildcard scalar");
         if (exp)
             expExpression_disable(exp);
     }
@@ -419,16 +455,138 @@ test_main(void)
             snmp_close(srv);
     }
 
+    /*
+     * expObjectTable MODE_SET_COMMIT must recompute expExpressionPrefix for all
+     * modified expressions in a single multi-varbind SET PDU (and even when an
+     * earlier or later varbind in the same PDU uses RS_DESTROY).
+     */
+    {
+        static const oid dummy_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
+        static const oid pfx1[] = { 1, 3, 6, 1, 2, 1, 2, 2, 1, 1 };
+        static const oid pfx2[] = { 1, 3, 6, 1, 2, 1, 2, 2, 1, 2 };
+        netsnmp_tdata_row *er1, *er2, *or1, *or2;
+        struct expExpression *e1, *e2;
+        struct expObject *o1, *o2;
+        netsnmp_mib_handler *handler;
+        netsnmp_handler_registration *reginfo;
+        netsnmp_agent_request_info *reqinfo;
+        netsnmp_agent_session *asp;
+        netsnmp_request_info *req1, *req2;
+        netsnmp_table_request_info *ti1, *ti2;
+        netsnmp_variable_list vb1, vb2;
+        u_long oidx = 1;
+        long tv_true = TV_TRUE;
+
+        er1 = expExpression_createRow("o138", "m_p1", 0);
+        er2 = expExpression_createRow("o138", "m_p2", 0);
+        or1 = expObject_createRow("o138", "m_p1", 1, 0);
+        or2 = expObject_createRow("o138", "m_p2", 1, 0);
+        e1 = (er1 && er1->data) ? (struct expExpression *)er1->data : NULL;
+        e2 = (er2 && er2->data) ? (struct expExpression *)er2->data : NULL;
+        o1 = (or1 && or1->data) ? (struct expObject *)or1->data : NULL;
+        o2 = (or2 && or2->data) ? (struct expObject *)or2->data : NULL;
+
+        if (e1 && e2 && o1 && o2) {
+            e1->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID | EXP_FLAG_NO_OWNER;
+            e2->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID | EXP_FLAG_NO_OWNER;
+            memcpy(o1->expObjectID, pfx1, sizeof(pfx1));
+            o1->expObjectID_len = OID_LENGTH(pfx1);
+            o1->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+            memcpy(o2->expObjectID, pfx2, sizeof(pfx2));
+            o2->expObjectID_len = OID_LENGTH(pfx2);
+            o2->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+            handler = netsnmp_create_handler("expObjectTable",
+                                             expObjectTable_handler);
+            reginfo = netsnmp_handler_registration_create(
+                "expObjectTable", handler, dummy_oid, OID_LENGTH(dummy_oid),
+                HANDLER_CAN_RWRITE);
+            asp = SNMP_MALLOC_TYPEDEF(netsnmp_agent_session);
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            reqinfo->asp = asp;
+            reqinfo->mode = MODE_SET_COMMIT;
+
+            req1 = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            ti1 = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            ti1->colnum = COLUMN_EXPOBJECTIDWILDCARD;
+            snmp_varlist_add_variable(&ti1->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "o138", 4);
+            snmp_varlist_add_variable(&ti1->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "m_p1", 4);
+            snmp_varlist_add_variable(&ti1->indexes, NULL, 0, ASN_UNSIGNED,
+                                      &oidx, sizeof(oidx));
+            netsnmp_request_add_list_data(
+                req1, netsnmp_create_data_list(TABLE_HANDLER_NAME, ti1, NULL));
+            memset(&vb1, 0, sizeof(vb1));
+            snmp_set_var_typed_integer(&vb1, ASN_INTEGER, tv_true);
+            req1->requestvb = &vb1;
+            req1->agent_req_info = reqinfo;
+
+            req2 = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            ti2 = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            ti2->colnum = COLUMN_EXPOBJECTIDWILDCARD;
+            snmp_varlist_add_variable(&ti2->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "o138", 4);
+            snmp_varlist_add_variable(&ti2->indexes, NULL, 0, ASN_OCTET_STR,
+                                      "m_p2", 4);
+            snmp_varlist_add_variable(&ti2->indexes, NULL, 0, ASN_UNSIGNED,
+                                      &oidx, sizeof(oidx));
+            netsnmp_request_add_list_data(
+                req2, netsnmp_create_data_list(TABLE_HANDLER_NAME, ti2, NULL));
+            memset(&vb2, 0, sizeof(vb2));
+            snmp_set_var_typed_integer(&vb2, ASN_INTEGER, tv_true);
+            req2->requestvb = &vb2;
+            req2->agent_req_info = reqinfo;
+
+            req1->next = req2;
+            expObjectTable_handler(handler, reginfo, reqinfo, req1);
+            OK(e1->expPrefix_len == OID_LENGTH(pfx1) &&
+               e2->expPrefix_len == OID_LENGTH(pfx2),
+               "expObjectTable MODE_SET_COMMIT updates prefix for all modified expressions");
+
+            snmp_reset_var_buffers(&vb1);
+            snmp_reset_var_buffers(&vb2);
+            snmp_free_varbind(ti1->indexes);
+            snmp_free_varbind(ti2->indexes);
+            free(ti1);
+            free(ti2);
+            netsnmp_free_request_data_sets(req1);
+            netsnmp_free_request_data_sets(req2);
+            free(req1);
+            free(req2);
+            free(asp);
+            free(reqinfo);
+            netsnmp_handler_registration_free(reginfo);
+        } else {
+            OK(0, "setup multi-expression prefix COMMIT test");
+        }
+        if (or1)
+            expObject_removeEntry(or1);
+        if (or2)
+            expObject_removeEntry(or2);
+        if (er1)
+            expExpression_removeEntry(er1);
+        if (er2)
+            expExpression_removeEntry(er2);
+    }
+
 #ifndef NETSNMP_NO_WRITE_SUPPORT
     {
         static const oid exp_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
+        static const oid obj_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 3, 1 };
         netsnmp_subtree *exp_sub;
-        netsnmp_mib_handler *exp_h = NULL;
+        netsnmp_mib_handler *exp_h = NULL, *obj_h;
+        netsnmp_handler_registration *obj_reg;
 
         exp_sub = netsnmp_subtree_find(exp_oid, OID_LENGTH(exp_oid), NULL, "");
         if (exp_sub && exp_sub->reginfo)
             exp_h = netsnmp_find_handler_by_name(exp_sub->reginfo,
                                                  "expExpressionTable");
+        obj_h = netsnmp_create_handler("expObjectTable",
+                                       expObjectTable_handler);
+        obj_reg = netsnmp_handler_registration_create(
+            "expObjectTable", obj_h, obj_oid, OID_LENGTH(obj_oid),
+            HANDLER_CAN_RWRITE);
 
         /* RS_DESTROY on expExpression removes child expObjectTable rows */
         {
@@ -476,6 +634,57 @@ test_main(void)
             }
         }
 
+        /* expObjectTable MODE_GET on absoluteValue discontinuity -> NOSUCHINSTANCE;
+         * zeroDotZero clears EXP_OBJ_FLAG_DDISC */
+        {
+            netsnmp_tdata_row *or_abs = expObject_createRow("o138", "abscol", 1, 0);
+            struct expObject *oa = or_abs ? (struct expObject *)or_abs->data : NULL;
+            netsnmp_agent_request_info *reqinfo;
+            netsnmp_request_info *req;
+            netsnmp_table_request_info *tinfo;
+            netsnmp_variable_list vb;
+            static const oid zero_oid[] = { 0, 0 };
+
+            if (oa) {
+                oa->flags |= EXP_OBJ_FLAG_VALID | EXP_OBJ_FLAG_DDISC;
+                oa->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_EXPOBJECTDELTADISCONTINUITYID;
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                  tinfo, NULL));
+                _t138_insert_tdata_row(req, or_abs);
+                memset(&vb, 0, sizeof(vb));
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o138", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "abscol", 6);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_UNSIGNED, &oa->expObjectIndex,
+                                          sizeof(oa->expObjectIndex));
+                snmp_set_var_typed_value(&vb, ASN_OBJECT_ID,
+                                         zero_oid, sizeof(zero_oid));
+                reqinfo->mode = MODE_SET_COMMIT;
+                netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
+                OK(!(oa->flags & EXP_OBJ_FLAG_DDISC),
+                   "expObjectTable COMMIT zeroDotZero clears EXP_OBJ_FLAG_DDISC");
+
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                expObject_removeEntry(or_abs);
+            }
+        }
+
+        netsnmp_handler_registration_free(obj_reg);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
     {
@@ -798,6 +1007,74 @@ test_main(void)
             }
         }
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    /* Out-of-order expObject before expExpression SET syncs expPrefix */
+    {
+        static const oid w_oid[] = { 1, 3, 6, 1, 2, 1, 2, 2, 1, 10 };
+        netsnmp_tdata_row *or_oo = expObject_createRow("o138", "ooo", 1, 0);
+        netsnmp_tdata_row *er_oo = expExpression_createRow("o138", "ooo", 0);
+
+        if (or_oo && or_oo->data && er_oo && er_oo->data) {
+            static const oid exp_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 1 };
+            netsnmp_subtree *exp_sub =
+                netsnmp_subtree_find(exp_tbl_oid, OID_LENGTH(exp_tbl_oid),
+                                     NULL, "");
+            netsnmp_mib_handler *h =
+                (exp_sub && exp_sub->reginfo) ?
+                netsnmp_find_handler_by_name(exp_sub->reginfo,
+                                             "expExpressionTable") : NULL;
+            struct expObject *oo = (struct expObject *)or_oo->data;
+            struct expExpression *ee = (struct expExpression *)er_oo->data;
+            netsnmp_agent_request_info *reqinfo =
+                SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            netsnmp_request_info *req =
+                SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            netsnmp_table_request_info *tinfo =
+                SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            netsnmp_variable_list vb;
+            long val = RS_CREATEANDGO;
+
+            if (h && exp_sub->reginfo) {
+                memcpy(oo->expObjectID, w_oid, sizeof(w_oid));
+                oo->expObjectID_len = OID_LENGTH(w_oid);
+                oo->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                            EXP_OBJ_FLAG_OWILD;
+                tinfo->colnum = COLUMN_EXPEXPRESSIONENTRYSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o138", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "ooo", 3);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo, NULL));
+                _t138_insert_tdata_row(req, er_oo);
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, val);
+                req->requestvb = &vb;
+                req->agent_req_info = reqinfo;
+                reqinfo->mode = MODE_SET_COMMIT;
+                h->access_method(h, exp_sub->reginfo, reqinfo, req);
+
+                OK((oo->flags & EXP_OBJ_FLAG_PREFIX) &&
+                   ee->expPrefix_len == OID_LENGTH(w_oid),
+                   "creating/activating expExpression after expObject syncs expPrefix");
+
+                snmp_reset_var_buffers(&vb);
+            } else {
+                OK(0, "found expExpressionTable handler for prefix sync test");
+            }
+            snmp_free_varbind(tinfo->indexes);
+            free(tinfo);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+            free(reqinfo);
+        }
+        if (or_oo)
+            expObject_removeEntry(or_oo);
+        if (er_oo)
+            expExpression_removeEntry(er_oo);
+    }
+#endif
 
     shutdown_expExpression();
     shutdown_expObject();

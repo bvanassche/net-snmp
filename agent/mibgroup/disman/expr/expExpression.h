@@ -104,5 +104,6 @@ void                  expExpression_release( struct expExpression *);
 
 void                  expExpression_getData(   unsigned int, void *);
 long                  expExpression_getNumEntries(int);
+void                  expExpression_updatePrefix(const char *, const char *);
 
 #endif                          /* EXPEXPRESSIONTABLE_H */

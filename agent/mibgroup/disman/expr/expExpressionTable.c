@@ -431,6 +431,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 switch (*request->requestvb->val.integer) {
                 case RS_ACTIVE:
                     entry->flags |= EXP_FLAG_ACTIVE;
+                    expExpression_updatePrefix(entry->expOwner, entry->expName);
                     expExpression_enable( entry );
                     break;
                 case RS_NOTINSERVICE:
@@ -440,10 +441,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDGO:
                     entry->flags |= EXP_FLAG_ACTIVE;
                     entry->flags |= EXP_FLAG_VALID;
+                    expExpression_updatePrefix(entry->expOwner, entry->expName);
                     expExpression_enable( entry );
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= EXP_FLAG_VALID;
+                    expExpression_updatePrefix(entry->expOwner, entry->expName);
                     break;
 
                 case RS_DESTROY:

@@ -7,10 +7,11 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
-#include <limits.h>
 #include "utilities/iquery.h"
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectConf.h"
+
+#include <limits.h>
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(snmpd_unregister_config_handler);
@@ -106,8 +107,11 @@ _parse_expOCols( char *line, struct expObject *entry )
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= tmp;
+        entry->flags |= (tmp & (EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_DWILD |
+                                EXP_OBJ_FLAG_CWILD | EXP_OBJ_FLAG_PREFIX |
+                                EXP_OBJ_FLAG_ACTIVE));
     }
+    expObject_update_ddisc_flag(entry);
 
     return line;
 }
@@ -124,6 +128,9 @@ parse_expOTable(const char *token, char *line)
     struct expObject *entry;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteObjectTable config...  "));
+
+    if (!line)
+        return;
 
     /*
      * Read in the index information for this entry

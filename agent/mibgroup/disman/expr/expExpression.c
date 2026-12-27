@@ -266,6 +266,69 @@ expExpression_getNextEntry(const  char *owner, const char *name )
     return (struct expExpression *)netsnmp_tdata_row_entry(row);
 }
 
+void
+expExpression_updatePrefix(const char *owner, const char *name)
+{
+    struct expExpression *exp;
+    struct expObject *obj, *chosen = NULL;
+    netsnmp_tdata_row *row;
+
+    exp = expExpression_getEntry(owner, name);
+    if (!exp)
+        return;
+
+    for (row = expObject_getFirst(owner, name);
+         row;
+         row = expObject_getNext(row)) {
+        obj = (struct expObject *)row->data;
+        if (!obj)
+            continue;
+        if ((obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                           EXP_OBJ_FLAG_OWILD)) ==
+            (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID | EXP_OBJ_FLAG_OWILD) &&
+            obj->expObjectID_len > 0) {
+            if (obj->flags & EXP_OBJ_FLAG_PREFIX) {
+                chosen = obj;
+                break;
+            }
+            if (!chosen)
+                chosen = obj;
+        }
+    }
+
+    for (row = expObject_getFirst(owner, name);
+         row;
+         row = expObject_getNext(row)) {
+        obj = (struct expObject *)row->data;
+        if (obj && obj != chosen)
+            obj->flags &= ~EXP_OBJ_FLAG_PREFIX;
+    }
+
+    if (chosen) {
+        chosen->flags |= EXP_OBJ_FLAG_PREFIX;
+        if (exp->expPrefix_len != chosen->expObjectID_len ||
+            snmp_oid_compare(exp->expPrefix, exp->expPrefix_len,
+                             chosen->expObjectID,
+                             chosen->expObjectID_len) != 0) {
+            memset(exp->expPrefix, 0, sizeof(exp->expPrefix));
+            memcpy(exp->expPrefix, chosen->expObjectID,
+                   chosen->expObjectID_len * sizeof(oid));
+            exp->expPrefix_len = chosen->expObjectID_len;
+            if (exp->pvars) {
+                snmp_free_varbind(exp->pvars);
+                exp->pvars = NULL;
+            }
+        }
+    } else {
+        memset(exp->expPrefix, 0, sizeof(exp->expPrefix));
+        exp->expPrefix_len = 0;
+        if (exp->pvars) {
+            snmp_free_varbind(exp->pvars);
+            exp->pvars = NULL;
+        }
+    }
+}
+
 struct expExpression *
 expExpression_getEntry(const char *owner, const char *name )
 {

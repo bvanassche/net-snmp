@@ -343,6 +343,23 @@ _expObject_buildList( oid *root, size_t root_len, size_t prefix_len,
 }
 
 
+/*
+ * Derives EXP_OBJ_FLAG_DDISC from the discontinuity OID.
+ */
+void
+expObject_update_ddisc_flag(struct expObject *entry)
+{
+    if (entry->expObjDeltaD_len > 0 &&
+        !(entry->expObjDeltaD_len == 2 &&
+          entry->expObjDeltaD[0] == 0 && entry->expObjDeltaD[1] == 0) &&
+        snmp_oid_compare(entry->expObjDeltaD, entry->expObjDeltaD_len,
+                         _exp_sysUpTime_inst,
+                         OID_LENGTH(_exp_sysUpTime_inst)) != 0)
+        entry->flags |= EXP_OBJ_FLAG_DDISC;
+    else
+        entry->flags &= ~EXP_OBJ_FLAG_DDISC;
+}
+
 void
 expObject_getData( struct expExpression  *expr, struct expObject  *obj )
 {

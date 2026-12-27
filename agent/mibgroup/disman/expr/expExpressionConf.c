@@ -266,6 +266,24 @@ _copy_expr_oid_token(char *cp, char *buf, size_t buf_size)
     return cp;
 }
 
+static int
+_expr_oid_is_scalar(const oid *name, size_t name_len)
+{
+#ifndef NETSNMP_DISABLE_MIB_LOADING
+    struct tree *tp = get_tree(name, name_len, get_tree_head());
+
+    if (tp && tp->type != TYPE_OTHER) {
+        size_t depth = 0;
+        struct tree *t;
+
+        for (t = tp; t; t = t->parent)
+            depth++;
+        return name_len > depth;
+    }
+#endif
+    return name_len > 1 && name[name_len - 1] == 0;
+}
+
 void
 parse_expression(const char *token, char *line)
 {
@@ -479,16 +497,18 @@ parse_expression(const char *token, char *line)
         memcpy(object->expObjectID, name_buf, name_len * sizeof(oid));
         object->expObjectID_len = name_len;
         object->flags |= EXP_OBJ_FLAG_VALID
-                      |  EXP_OBJ_FLAG_ACTIVE
-                      |  EXP_OBJ_FLAG_OWILD;
-        /*
-         * The first such object can also be used as the
-         * expExpressionPrefix
-         */
-        if (i == 1) {
-            memcpy(entry->expPrefix, name_buf, name_len * sizeof(oid));
-            entry->expPrefix_len = name_len;
-            object->flags |= EXP_OBJ_FLAG_PREFIX;
+                      |  EXP_OBJ_FLAG_ACTIVE;
+        if (!_expr_oid_is_scalar(name_buf, name_len)) {
+            object->flags |= EXP_OBJ_FLAG_OWILD;
+            /*
+             * The first wildcard object can also be used as the
+             * expExpressionPrefix
+             */
+            if (entry->expPrefix_len == 0) {
+                memcpy(entry->expPrefix, name_buf, name_len * sizeof(oid));
+                entry->expPrefix_len = name_len;
+                object->flags |= EXP_OBJ_FLAG_PREFIX;
+            }
         }
         n = snprintf(cp2, (size_t)(end - cp2 + 1), "$%d", i++);
         if (n < 0 || (size_t)n > (size_t)(end - cp2)) {
@@ -537,6 +557,9 @@ parse_expETable(const char *token, char *line)
     struct expExpression *entry;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteExpressionTable config...  "));
+
+    if (!line)
+        return;
 
     /*
      * Read in the index information for this entry
