@@ -1201,6 +1201,33 @@ test_main(void)
                "setting TargetAddress transitions RS_NOTREADY to RS_NOTINSERVICE");
 
             if (r1 && r1->pingResults) {
+                long v_act_idem = RS_ACTIVE;
+                unsigned int saved_tid = r1->timer_id;
+                int rc_idem;
+
+                r1->pingResults->pingResultsSendProbes = 4;
+                rc_idem =
+                    write_pingCtlRowStatus(RESERVE1, (u_char *)&v_act_idem,
+                                           ASN_INTEGER, sizeof(v_act_idem),
+                                           NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc_idem |=
+                    write_pingCtlRowStatus(RESERVE2, (u_char *)&v_act_idem,
+                                           ASN_INTEGER, sizeof(v_act_idem),
+                                           NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc_idem |=
+                    write_pingCtlRowStatus(ACTION, (u_char *)&v_act_idem,
+                                           ASN_INTEGER, sizeof(v_act_idem),
+                                           NULL, r1_rs, OID_LENGTH(r1_rs));
+                rc_idem |=
+                    write_pingCtlRowStatus(COMMIT, (u_char *)&v_act_idem,
+                                           ASN_INTEGER, sizeof(v_act_idem),
+                                           NULL, r1_rs, OID_LENGTH(r1_rs));
+                OK(rc_idem == SNMP_ERR_NOERROR &&
+                   r1->pingCtlRowStatus == RS_ACTIVE &&
+                   r1->pingResults->pingResultsSendProbes == 4 &&
+                   r1->timer_id == saved_tid,
+                   "write_pingCtlRowStatus accepts idempotent RS_ACTIVE SET cleanly");
+
                 r1->pingResults->pingResultsOperStatus = 1;
                 rc_act_nis_busy =
                     write_pingCtlRowStatus(RESERVE1, (u_char *)&v_nis, ASN_INTEGER,

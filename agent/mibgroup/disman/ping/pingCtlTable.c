@@ -4052,7 +4052,7 @@ write_pingCtlRowStatus(int action,
                         (results != NULL &&
                          results->pingResultsOperStatus == 1))
                         return SNMP_ERR_INCONSISTENTVALUE;
-                } else if (set_value != RS_DESTROY) {
+                } else if (set_value != RS_DESTROY && set_value != RS_ACTIVE) {
                     return SNMP_ERR_INCONSISTENTVALUE;
                 }
             }
@@ -4188,6 +4188,8 @@ write_pingCtlRowStatus(int action,
         op = ping_rowstatus_find_op(name, name_len);
         if (op != NULL) {
             int             destroy = op->destroy_pending;
+            int             old_value = op->modified_existing ?
+                op->old_value : 0;
 
             ping_rowstatus_remove_op(op);
             if (destroy) {
@@ -4209,6 +4211,12 @@ write_pingCtlRowStatus(int action,
                         free_pingCtlTable_data(StorageTmp);
                     }
                 }
+                snmp_store_needed(NULL);
+                return SNMP_ERR_NOERROR;
+            }
+            if (StorageTmp != NULL &&
+                StorageTmp->pingCtlRowStatus == RS_ACTIVE &&
+                old_value == RS_ACTIVE) {
                 snmp_store_needed(NULL);
                 return SNMP_ERR_NOERROR;
             }
