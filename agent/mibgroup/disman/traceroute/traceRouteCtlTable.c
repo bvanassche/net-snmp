@@ -1664,6 +1664,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlTargetAddressType;
 
     case COLUMN_TRACEROUTECTLTARGETADDRESS:
+        if (!StorageTmp->traceRouteCtlTargetAddress) {
+            static u_char empty_val[1] = "";
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlTargetAddressLen);
 
         return (u_char *) StorageTmp->traceRouteCtlTargetAddress;
@@ -1709,6 +1715,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlSourceAddressType;
 
     case COLUMN_TRACEROUTECTLSOURCEADDRESS:
+        if (!StorageTmp->traceRouteCtlSourceAddress) {
+            static u_char empty_val[1];
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlSourceAddressLen);
 
         return (u_char *) StorageTmp->traceRouteCtlSourceAddress;
@@ -1719,6 +1731,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlIfIndex;
 
     case COLUMN_TRACEROUTECTLMISCOPTIONS:
+        if (!StorageTmp->traceRouteCtlMiscOptions) {
+            static u_char empty_val[1];
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlMiscOptionsLen);
 
         return (u_char *) StorageTmp->traceRouteCtlMiscOptions;
@@ -1754,6 +1772,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlAdminStatus;
 
     case COLUMN_TRACEROUTECTLDESCR:
+        if (!StorageTmp->traceRouteCtlDescr) {
+            static u_char empty_val[1];
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlDescrLen);
 
         return (u_char *) StorageTmp->traceRouteCtlDescr;
@@ -1764,6 +1788,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlMaxRows;
 
     case COLUMN_TRACEROUTECTLTRAPGENERATION:
+        if (!StorageTmp->traceRouteCtlTrapGeneration) {
+            static u_char empty_val[1];
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlTrapGenerationLen);
 
         return (u_char *) StorageTmp->traceRouteCtlTrapGeneration;
@@ -1774,6 +1804,12 @@ var_traceRouteCtlTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteCtlCreateHopsEntries;
 
     case COLUMN_TRACEROUTECTLTYPE:
+        if (!StorageTmp->traceRouteCtlType) {
+            static u_char empty_val[1];
+
+            *var_len = 0;
+            return empty_val;
+        }
         *var_len = (StorageTmp->traceRouteCtlTypeLen) * sizeof(oid);
 
         return (u_char *) StorageTmp->traceRouteCtlType;

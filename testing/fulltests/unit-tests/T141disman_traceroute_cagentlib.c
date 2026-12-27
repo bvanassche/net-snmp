@@ -2925,6 +2925,15 @@ test_main(void)
                        "empty LastGoodPath and LastGoodProbe return non-NULL empty OCTET STRING");
 
                     {
+                        struct variable vp_htgt = {
+                            COLUMN_TRACEROUTEHOPSIPTGTADDRESS, ASN_OCTET_STR,
+                            NETSNMP_OLDAPI_RONLY, var_traceRouteHopsTable,
+                            11, { 1, 3, 6, 1, 2, 1, 81, 1, 5, 1, 3 }
+                        };
+                        oid g_htgt[MAX_OID_LEN] = {
+                            1, 3, 6, 1, 2, 1, 81, 1, 5, 1, 3,
+                            5, 'o', '1', '4', '1', 'b', 4, 'k', 'e', 'e', 'p', 1
+                        };
                         struct variable vp_cpc = {
                             COLUMN_TRACEROUTERESULTSCURPROBECOUNT, ASN_GAUGE,
                             NETSNMP_OLDAPI_RONLY, var_traceRouteResultsTable,
@@ -2934,10 +2943,16 @@ test_main(void)
                             1, 3, 6, 1, 2, 1, 81, 1, 3, 1, 3,
                             4, 'o', '1', '4', '1', 5, 't', 'r', 'a', 'p', '1'
                         };
+                        size_t l_htgt = 23, vlen_h3 = 99;
                         size_t l_cpc = 22, vlen_cpc = 99;
-                        u_char *cpc_ptr;
+                        u_char *h3, *cpc_ptr;
                         unsigned long cpc0 = 99, cpc3 = 99;
 
+                        free(other_hop->traceRouteHopsIpTgtAddress);
+                        other_hop->traceRouteHopsIpTgtAddress = NULL;
+                        other_hop->traceRouteHopsIpTgtAddressLen = 0;
+                        h3 = var_traceRouteHopsTable(&vp_htgt, g_htgt, &l_htgt,
+                                                     1, &vlen_h3, &wm);
                         cpc_ptr = var_traceRouteResultsTable(&vp_cpc, g_cpc,
                                                              &l_cpc, 1,
                                                              &vlen_cpc, &wm);
@@ -2950,8 +2965,9 @@ test_main(void)
                                                              &vlen_cpc, &wm);
                         if (cpc_ptr && vlen_cpc == sizeof(cpc3))
                             memcpy(&cpc3, cpc_ptr, sizeof(cpc3));
-                        OK(cpc0 == 0 && cpc3 == 3,
-                           "traceRouteResultsCurProbeCount GET reflects active probe");
+                        OK(h3 != NULL && vlen_h3 == 0 &&
+                           cpc0 == 0 && cpc3 == 3,
+                           "NULL traceRouteHopsIpTgtAddress returns empty OCTET STRING and CurProbeCount reflects active probe");
                     }
                 }
                 {

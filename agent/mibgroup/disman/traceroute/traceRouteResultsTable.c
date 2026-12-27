@@ -534,8 +534,12 @@ var_traceRouteResultsTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteResultsIpTgtAddrType;
 
     case COLUMN_TRACEROUTERESULTSIPTGTADDR:
-        *var_len = (StorageTmp->traceRouteResultsIpTgtAddrLen);
-        return (u_char *) StorageTmp->traceRouteResultsIpTgtAddr;
+        if (StorageTmp->traceRouteResultsIpTgtAddr) {
+            *var_len = StorageTmp->traceRouteResultsIpTgtAddrLen;
+            return (u_char *) StorageTmp->traceRouteResultsIpTgtAddr;
+        }
+        *var_len = 0;
+        return empty_str;
 
     case COLUMN_TRACEROUTERESULTSTESTATTEMPTS:
         *var_len = sizeof(StorageTmp->traceRouteResultsTestAttempts);

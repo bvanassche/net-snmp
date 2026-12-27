@@ -538,8 +538,12 @@ var_traceRouteHopsTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteHopsIpTgtAddressType;
 
     case COLUMN_TRACEROUTEHOPSIPTGTADDRESS:
-        *var_len = (StorageTmp->traceRouteHopsIpTgtAddressLen);
-        return (u_char *) StorageTmp->traceRouteHopsIpTgtAddress;
+        if (StorageTmp->traceRouteHopsIpTgtAddress) {
+            *var_len = StorageTmp->traceRouteHopsIpTgtAddressLen;
+            return (u_char *) StorageTmp->traceRouteHopsIpTgtAddress;
+        }
+        *var_len = 0;
+        return empty_str;
 
     case COLUMN_TRACEROUTEHOPSMINRTT:
         *var_len = sizeof(StorageTmp->traceRouteHopsMinRtt);

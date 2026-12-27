@@ -545,8 +545,12 @@ var_traceRouteProbeHistoryTable(struct variable *vp,
         return (u_char *) & StorageTmp->traceRouteProbeHistoryHAddrType;
 
     case COLUMN_TRACEROUTEPROBEHISTORYHADDR:
-        *var_len = (StorageTmp->traceRouteProbeHistoryHAddrLen);
-        return (u_char *) StorageTmp->traceRouteProbeHistoryHAddr;
+        if (StorageTmp->traceRouteProbeHistoryHAddr) {
+            *var_len = StorageTmp->traceRouteProbeHistoryHAddrLen;
+            return (u_char *) StorageTmp->traceRouteProbeHistoryHAddr;
+        }
+        *var_len = 0;
+        return empty_str;
 
     case COLUMN_TRACEROUTEPROBEHISTORYRESPONSE:
         *var_len = sizeof(StorageTmp->traceRouteProbeHistoryResponse);
