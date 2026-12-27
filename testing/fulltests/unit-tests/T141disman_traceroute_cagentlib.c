@@ -1839,6 +1839,10 @@ test_main(void)
         char local_host[] = "localhost";
 #endif
         struct timeval t1, t2;
+        char long_host[80];
+        char bad_host[] = "invalid..host..name";
+        u_char rxbuf[512];
+        int wf_bad, wf_null_tp, wf_v6_bad, wf_closed;
 
         memset(pkt_buf.raw, 0, sizeof(pkt_buf.raw));
         memset(&from4, 0, sizeof(from4));
@@ -2042,8 +2046,13 @@ test_main(void)
         t1.tv_usec = 500000;
         t2.tv_sec = 99;
         t2.tv_usec = 0;
-        OK(deltaT(&t1, &t2) == 0 && deltaT(&t2, &t1) == 1500,
-           "deltaT clamps reverse timestamps without underflow");
+        memset(long_host, 'h', sizeof(long_host) - 1);
+        long_host[sizeof(long_host) - 1] = '\0';
+        OK(deltaT(&t1, &t2) == 0 &&
+           deltaT(&t2, &t1) == 1500 &&
+           gethostinfo(long_host) == NULL &&
+           gethostinfo(bad_host) == NULL,
+           "deltaT clamps reverse timestamps and gethostinfo returns NULL on error");
         {
             struct timeval t3, ta, tb, ts1, ts2;
 
@@ -2062,6 +2071,54 @@ test_main(void)
                deltaT(&ts1, &ts2) == 999,
                "deltaT widens and borrows negative usec without truncation skew");
         }
+
+        netsnmp_get_monotonic_clock(&t1);
+        wf_bad = wait_for_reply(-1, &from4, &t1, rxbuf, 0);
+        wf_null_tp = wait_for_reply(-1, &from4, NULL, rxbuf, 1);
+#ifdef NETSNMP_ENABLE_IPV6
+        wf_v6_bad = wait_for_reply_v6(-1, &from6, 1, 0, -1, rxbuf);
+#else
+        wf_v6_bad = 0;
+#endif
+        wf_closed = 0;
+#if defined(AF_UNIX) && !defined(WIN32)
+        {
+            int sv[2];
+
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
+                static const char msg_data[] = "tr42";
+                static const char late_data[] = "late";
+                int wf_rx = 0, wf_empty, wf_exp = -1, wf_after = 0;
+                int wf_sv_null;
+
+                wf_sv_null = wait_for_reply(sv[0], &from4, NULL, rxbuf, 1);
+                if (send(sv[1], msg_data, 4, 0) == 4) {
+                    netsnmp_get_monotonic_clock(&t1);
+                    wf_rx = wait_for_reply(sv[0], &from4, &t1, rxbuf, 1);
+                }
+                netsnmp_get_monotonic_clock(&t1);
+                wf_empty = wait_for_reply(sv[0], &from4, &t1, rxbuf, 0);
+                if (send(sv[1], late_data, 4, 0) == 4) {
+                    netsnmp_get_monotonic_clock(&t1);
+                    t1.tv_sec -= 1;
+                    wf_exp = wait_for_reply(sv[0], &from4, &t1, rxbuf, 0);
+                    netsnmp_get_monotonic_clock(&t1);
+                    wf_after = wait_for_reply(sv[0], &from4, &t1, rxbuf, 1);
+                }
+                close(sv[1]);
+#ifdef NETSNMP_ENABLE_IPV6
+                wf_closed = wait_for_reply_v6(sv[0], &from6, 1, 1, sv[0], rxbuf);
+#endif
+                close(sv[0]);
+                OK(wf_sv_null == 0 && wf_rx == 4 &&
+                   memcmp(rxbuf, "late", 4) == 0 &&
+                   wf_empty == 0 && wf_exp == 0 && wf_after == 4,
+                   "_traceroute_poll_recv handles NULL deadline, POLLIN, and expired deadline");
+            }
+        }
+#endif
+        OK(wf_bad == 0 && wf_null_tp == 0 && wf_v6_bad == 0 && wf_closed == 0,
+           "wait_for_reply and wait_for_reply_v6 clamp errors and NULL deadlines to 0");
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,

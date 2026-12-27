@@ -23,6 +23,13 @@
 #include <pthread.h>
 #include <math.h>
 #include <stddef.h>
+#ifdef HAVE_POLL
+#ifdef HAVE_SYS_POLL_H
+#include <sys/poll.h>
+#elif defined(HAVE_POLL_H) || defined(HAVE_POLL)
+#include <poll.h>
+#endif
+#endif
 
 netsnmp_feature_require(header_complex_find_entry);
 netsnmp_feature_require(snmpd_unregister_config_handler);
@@ -136,6 +143,7 @@ traceRouteHopsTable_del(struct traceRouteCtlTable_data *thedata);
 
 static int      traceRouteCtl_initialized = 0;
 static volatile int exiting = 0;
+static int      _traceroute_active = 0;
 
 void
 init_traceRouteCtlTable(void)
@@ -3137,6 +3145,103 @@ _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
     return k;
 }
 
+static int
+_traceroute_poll_recv(int sock, struct sockaddr *from, socklen_t fromlen,
+                      const struct timeval *deadline, u_char * packet)
+{
+#ifdef MSG_DONTWAIT
+    const int       flags = MSG_DONTWAIT;
+#elif defined(_AIX) && defined(MSG_NONBLOCK)
+    const int       flags = MSG_NONBLOCK;
+#else
+    const int       flags = 0;
+#endif
+    struct timeval  now, rem;
+    long long       ms;
+    int             rc;
+
+    if (sock < 0 || !deadline || !packet)
+        return 0;
+
+    for (;;) {
+        if (exiting && _traceroute_active > 0)
+            return 0;
+
+        netsnmp_get_monotonic_clock(&now);
+        rem = *deadline;
+        tvsub(&rem, &now);
+        if (rem.tv_sec < 0 || (rem.tv_sec == 0 && rem.tv_usec <= 0))
+            return 0;
+
+        ms = (long long) rem.tv_sec * 1000LL + (rem.tv_usec + 999LL) / 1000LL;
+        if (ms > INT_MAX)
+            ms = INT_MAX;
+
+#ifdef HAVE_POLL
+        {
+            struct pollfd   pfd;
+
+            pfd.fd = sock;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            rc = poll(&pfd, 1, (int) ms);
+            if (rc > 0 && !(pfd.revents & POLLIN))
+                return 0;
+        }
+#else
+        {
+            fd_set          rfds;
+            struct timeval  tv;
+
+            if (sock >= FD_SETSIZE) {
+                errno = EINVAL;
+                return 0;
+            }
+            FD_ZERO(&rfds);
+            FD_SET(sock, &rfds);
+            tv.tv_sec = (long) (ms / 1000LL);
+            tv.tv_usec = (long) ((ms % 1000LL) * 1000LL);
+            rc = select(sock + 1, &rfds, NULL, NULL, &tv);
+            if (rc > 0 && !FD_ISSET(sock, &rfds))
+                return 0;
+        }
+#endif
+        if (rc < 0) {
+            if (errno == EINTR && !(exiting && _traceroute_active > 0))
+                continue;
+            return 0;
+        }
+        if (rc == 0)
+            return 0;
+
+        {
+            socklen_t       flen = fromlen;
+
+            rc = recvfrom(sock, (char *) packet, 512, flags, from,
+                          from ? &flen : NULL);
+        }
+        if (rc < 0 && !(exiting && _traceroute_active > 0) &&
+            (errno == EINTR || errno == EAGAIN
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+             || errno == EWOULDBLOCK
+#endif
+            ))
+            continue;
+        return (rc > 0) ? rc : 0;
+    }
+}
+
+#ifdef NETSNMP_ENABLE_IPV6
+static int
+wait_for_reply_v6_until(int sock, struct sockaddr_in6 *from,
+                        const struct timeval *deadline, u_char * packet)
+{
+    return _traceroute_poll_recv(sock, (struct sockaddr *) from,
+                                 sizeof(*from), deadline, packet);
+}
+#endif /* NETSNMP_ENABLE_IPV6 */
+
+
 static void
 run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
 {
@@ -4626,62 +4731,32 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
 
 int
 wait_for_reply(int sock, struct sockaddr_in *fromp,
-               const struct timeval *tp, u_char * packet,
-               int waittime)
+               const struct timeval *tp, u_char * packet, int waittime)
 {
-    fd_set          fds;
-    struct timeval  now, wait;
-    int    cc = 0;
-    socklen_t       fromlen = sizeof(*fromp);
+    struct timeval  deadline;
 
-    FD_ZERO(&fds);
-    FD_SET(sock, &fds);
-    wait.tv_sec = tp->tv_sec + waittime;
-    wait.tv_usec = tp->tv_usec;
-    netsnmp_get_monotonic_clock(&now);
-    tvsub(&wait, &now);
-    if (select(sock + 1, &fds, NULL, NULL, &wait) > 0)
-        cc = recvfrom(sock, (char *) packet, 512, 0,
-                      (struct sockaddr *) fromp, &fromlen);
-    return (cc);
+    if (!tp)
+        return 0;
+    deadline.tv_sec = tp->tv_sec + waittime;
+    deadline.tv_usec = tp->tv_usec;
+    return _traceroute_poll_recv(sock, (struct sockaddr *) fromp,
+                                 sizeof(*fromp), &deadline, packet);
 }
 
-
+#ifdef NETSNMP_ENABLE_IPV6
 int
 wait_for_reply_v6(int sock, struct sockaddr_in6 *from, int reset_timer,
                   int waittime, int icmp_sock, u_char * packet)
 {
-    fd_set          fds;
-    static struct timeval wait;
-    int             cc = 0;
-    socklen_t       fromlen = sizeof(*from);
+    struct timeval  deadline;
+    int             fd = (icmp_sock >= 0) ? icmp_sock : sock;
 
-    FD_ZERO(&fds);
-    FD_SET(sock, &fds);
-    if (reset_timer) {
-        /*
-         * traceroute could hang if someone else has a ping
-         * running and our ICMP reply gets dropped but we don't
-         * realize it because we keep waking up to handle those
-         * other ICMP packets that keep coming in.  To fix this,
-         * "reset_timer" will only be true if the last packet that
-         * came in was for us or if this is the first time we're
-         * waiting for a reply since sending out a probe.  Note
-         * that this takes advantage of the select() feature on
-         * Linux where the remaining timeout is written to the
-         * struct timeval area.
-         */
-        wait.tv_sec = waittime;
-        wait.tv_usec = 0;
-    }
-
-    if (select(sock + 1, &fds, (fd_set *) 0, (fd_set *) 0, &wait) > 0) {
-        cc = recvfrom(icmp_sock, (char *) packet, 512, 0,
-                      (struct sockaddr *) from, &fromlen);
-    }
-
-    return (cc);
+    (void) reset_timer;
+    netsnmp_get_monotonic_clock(&deadline);
+    deadline.tv_sec += waittime;
+    return wait_for_reply_v6_until(fd, from, &deadline, packet);
 }
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 /*
  * send_probe() uses the BSD-ish udpiphdr.
@@ -5045,53 +5120,48 @@ tvsub(struct timeval *out, struct timeval *in)
 struct hostinfo *
 gethostinfo(char *hostname)
 {
-    int    n;
+    int             n;
     struct hostent *hp = NULL;
     struct hostinfo *hi = NULL;
-    char **p = NULL;
-    u_int32_t addr, *ap = NULL;
+    char          **p = NULL;
+    u_int32_t       addr, *ap = NULL;
 
-    if (strlen(hostname) > 64) {
-        Fprintf(stderr, "%s: hostname \"%.32s...\" is too long\n",
-                "traceroute", hostname);
-        exit(1);
+    if (!hostname || !*hostname || strlen(hostname) > 64) {
+        DEBUGMSGTL(("traceRouteCtlTable", "invalid hostname length\n"));
+        return NULL;
     }
     hi = calloc(1, sizeof(*hi));
-    if (hi == NULL) {
-        Fprintf(stderr, "%s: calloc %s\n", "traceroute", strerror(errno));
-        exit(1);
-    }
+    if (hi == NULL)
+        return NULL;
+
     addr = inet_addr(hostname);
     if ((int32_t) addr != -1) {
         hi->name = strdup(hostname);
         hi->n = 1;
         hi->addrs = calloc(1, sizeof(hi->addrs[0]));
-        if (hi->addrs == NULL) {
-            Fprintf(stderr, "%s: calloc %s\n", "traceroute", strerror(errno));
-            exit(1);
+        if (!hi->name || !hi->addrs) {
+            freehostinfo(hi);
+            return NULL;
         }
         hi->addrs[0] = addr;
         return (hi);
     }
 
     hp = netsnmp_gethostbyname(hostname);
-    if (hp == NULL) {
-        Fprintf(stderr, "%s: unknown host %s\n", "traceroute", hostname);
-        printf("hp=NULL\n");
-        exit(1);
+    if (hp == NULL || hp->h_addrtype != AF_INET || hp->h_length != 4 ||
+        !hp->h_addr_list || !hp->h_addr_list[0]) {
+        DEBUGMSGTL(("traceRouteCtlTable", "unknown/bad host %s\n", hostname));
+        freehostinfo(hi);
+        return NULL;
     }
-    if (hp->h_addrtype != AF_INET || hp->h_length != 4) {
-        Fprintf(stderr, "%s: bad host %s\n", "traceroute", hostname);
-        exit(1);
-    }
-    hi->name = strdup(hp->h_name);
+    hi->name = hp->h_name ? strdup(hp->h_name) : strdup(hostname);
     for (n = 0, p = hp->h_addr_list; *p != NULL; ++n, ++p)
         continue;
     hi->n = n;
     hi->addrs = calloc(n, sizeof(hi->addrs[0]));
-    if (hi->addrs == NULL) {
-        Fprintf(stderr, "%s: calloc %s\n", "traceroute", strerror(errno));
-        exit(1);
+    if (!hi->name || !hi->addrs) {
+        freehostinfo(hi);
+        return NULL;
     }
     for (ap = hi->addrs, p = hp->h_addr_list; *p != NULL; ++ap, ++p)
         memcpy(ap, *p, sizeof(*ap));
@@ -5101,10 +5171,10 @@ gethostinfo(char *hostname)
 void
 freehostinfo(struct hostinfo *hi)
 {
-    if (hi->name != NULL) {
-        free(hi->name);
-        hi->name = NULL;
-    }
+    if (!hi)
+        return;
+    free(hi->name);
+    hi->name = NULL;
     free(hi->addrs);
     free(hi);
 }
@@ -5112,7 +5182,6 @@ freehostinfo(struct hostinfo *hi)
 void
 setsin(struct sockaddr_in *sin, u_int32_t addr)
 {
-
     memset(sin, 0, sizeof(*sin));
 #ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
     sin->sin_len = sizeof(*sin);
@@ -5120,7 +5189,6 @@ setsin(struct sockaddr_in *sin, u_int32_t addr)
     sin->sin_family = AF_INET;
     sin->sin_addr.s_addr = addr;
 }
-
 
 struct addrinfo *
 host_serv_tr(const char *host, const char *serv, int family, int socktype)
