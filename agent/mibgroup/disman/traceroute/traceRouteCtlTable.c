@@ -3635,7 +3635,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     outip->ip_v = IPVERSION;
     if (settos)
         outip->ip_tos = tos;
-#if defined(BYTESWAP_IP_HDR) || defined(__linux__) || defined(__OpenBSD__)
+#if defined(BYTESWAP_IP_HDR) || defined(__linux__) || defined(__OpenBSD__) || defined(__sun)
     outip->ip_len = htons((u_short) packlen);
     outip->ip_off = htons(off);
 #elif defined(__FreeBSD__)
