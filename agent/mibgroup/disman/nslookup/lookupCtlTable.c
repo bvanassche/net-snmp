@@ -776,6 +776,16 @@ _lookup_elapsed_us(const struct timeval *start, const struct timeval *end)
     return us < 0 ? 0 : us;
 }
 
+static void
+_lookup_clear_h_errno(void)
+{
+#ifdef WIN32
+    WSASetLastError(0);
+#elif defined(HAVE_NETDB_H)
+    h_errno = 0;
+#endif
+}
+
 static int
 _lookup_get_h_errno(void)
 {
@@ -881,6 +891,7 @@ run_lookup(struct lookupTable_data *item)
         }
 
         netsnmp_get_monotonic_clock(&tpstart);
+        _lookup_clear_h_errno();
         lookup = netsnmp_gethostbyaddr(&addr_in, sizeof(addr_in), AF_INET);
         netsnmp_get_monotonic_clock(&tpend);
         timeuse = (unsigned long)(_lookup_elapsed_us(&tpstart, &tpend) / 1000LL);
@@ -915,6 +926,7 @@ run_lookup(struct lookupTable_data *item)
 #endif
 
         netsnmp_get_monotonic_clock(&tpstart);
+        _lookup_clear_h_errno();
         lookup = netsnmp_gethostbyname(address);
         netsnmp_get_monotonic_clock(&tpend);
         us4 = _lookup_elapsed_us(&tpstart, &tpend);
@@ -1016,6 +1028,7 @@ run_lookup(struct lookupTable_data *item)
         }
 #elif defined(HAVE_GETHOSTBYNAME2)
         netsnmp_get_monotonic_clock(&tpstart);
+        _lookup_clear_h_errno();
         lookup = gethostbyname2(address, AF_INET6);
         netsnmp_get_monotonic_clock(&tpend);
         us6 = _lookup_elapsed_us(&tpstart, &tpend);
@@ -1099,6 +1112,7 @@ run_lookup(struct lookupTable_data *item)
         }
 
         netsnmp_get_monotonic_clock(&tpstart);
+        _lookup_clear_h_errno();
         lookup = netsnmp_gethostbyaddr(&addr_in6, sizeof(addr_in6), AF_INET6);
         netsnmp_get_monotonic_clock(&tpend);
         timeuse = (unsigned long)(_lookup_elapsed_us(&tpstart, &tpend) / 1000LL);

@@ -19,6 +19,9 @@ return 0;
 #ifdef HAVE_UNISTD_H
 #include <unistd.h>
 #endif
+#ifdef HAVE_NETDB_H
+#include <netdb.h>
+#endif
 #include "header_complex.h"
 #include "disman/nslookup/lookupCtlTable.h"
 #include "disman/nslookup/lookupResultsTable.h"
@@ -901,9 +904,16 @@ test_main(void)
 
     ctl = _t139_make_ctl("o139", "rev4", 1, "127.0.0.1");
     if (ctl) {
+#ifdef HAVE_NETDB_H
+        h_errno = 999;
+#endif
         run_lookup(ctl);
-        OK(ctl->lookupCtlOperStatus == 3 && ctl->ResultsTable == NULL,
-           "run_lookup completes IPv4 reverse lookup cleanly");
+        OK(ctl->lookupCtlOperStatus == 3 && ctl->ResultsTable == NULL &&
+#ifdef HAVE_NETDB_H
+           h_errno != 999 &&
+#endif
+           ctl->lookupCtlRc != 999,
+           "run_lookup clears stale h_errno and completes IPv4 reverse lookup cleanly");
     } else {
         OK(0, "setup IPv4 reverse lookup test");
     }
