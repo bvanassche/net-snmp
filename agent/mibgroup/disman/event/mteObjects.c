@@ -268,6 +268,9 @@ mteObjects_removeEntries( const char *owner, char *oname )
     netsnmp_tdata_row     *row;
     netsnmp_variable_list  owner_var, oname_var;
 
+    if (!objects_table_data || !owner || !oname)
+        return;
+
     memset(&owner_var, 0, sizeof(owner_var));
     memset(&oname_var, 0, sizeof(oname_var));
     snmp_set_var_typed_value( &owner_var, ASN_OCTET_STR,
@@ -330,7 +333,11 @@ mteObjects_vblist( netsnmp_variable_list *vblist,
     while (row && !netsnmp_tdata_compare_subtree_idx( row, &owner_var )) {
         entry = (struct mteObject *)netsnmp_tdata_row_entry(row);
 
-        if (entry->mteObjectID_len > MAX_OID_LEN) {
+        if (!entry ||
+            (entry->flags & (MTE_OBJECT_FLAG_VALID | MTE_OBJECT_FLAG_ACTIVE)) !=
+            (MTE_OBJECT_FLAG_VALID | MTE_OBJECT_FLAG_ACTIVE) ||
+            entry->mteObjectID_len == 0 ||
+            entry->mteObjectID_len > MAX_OID_LEN) {
             row = netsnmp_tdata_row_next( objects_table_data, row );
             continue;
         }
@@ -384,7 +391,7 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
     /*
      * Construct the varbinds for this (internal) event...
      */
-    if (!trigger)
+    if (!vblist || !oname || !trigger || !trigger->mteTriggerFired)
         return 1;
     if (!strcmp(oname, "_triggerFire")) {
 
@@ -410,6 +417,12 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
                               trigger->mteTriggerFired->val.string,
                               trigger->mteTriggerFired->val_len);
     } else if ((!strcmp(oname, "_linkUpDown"  ))) {
+        long if_idx;
+        long oper_val;
+        int fixed_flag;
+
+        if (trigger->mteTriggerFired->name_length <= 10)
+            return 1;
         /*
          * The ifOperStatus varbind that triggered this entry
          *  is held in the trigger->mteTriggerFired field
@@ -423,33 +436,36 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
          *  so we'll need to make another query to retrieve that.
          */
         if_index = trigger->mteTriggerFired->name[10];
+        if_idx   = (long)if_index;
+        oper_val = trigger->mteTriggerFired->val.integer ?
+                   *trigger->mteTriggerFired->val.integer : 0;
+        fixed_flag = (trigger->flags & MTE_TRIGGER_FLAG_FIXED);
         ifIndexOid[    10 ] = if_index;
         ifAdminStatus[ 10 ] = if_index;
         ifOperStatus[  10 ] = if_index;
         snmp_varlist_add_variable( &var,
                ifIndexOid, OID_LENGTH(ifIndexOid),
-               ASN_INTEGER, &if_index, sizeof(if_index));
+               ASN_INTEGER, &if_idx, sizeof(if_idx));
 
                /* Set up a dummy varbind for ifAdminStatus... */
         snmp_varlist_add_variable( &var,
                ifAdminStatus, OID_LENGTH(ifAdminStatus),
-               ASN_INTEGER,
-               trigger->mteTriggerFired->val.integer,
-               trigger->mteTriggerFired->val_len);
+               ASN_INTEGER, &oper_val, sizeof(oper_val));
                /* ... then retrieve the actual value */
-        if (sess || (trigger->flags & MTE_TRIGGER_FLAG_FIXED))
+        if (var && var->next_variable && (sess || fixed_flag))
             netsnmp_query_get( var->next_variable, sess );
 
         snmp_varlist_add_variable( &var,
                ifOperStatus, OID_LENGTH(ifOperStatus),
-               ASN_INTEGER,
-               trigger->mteTriggerFired->val.integer,
-               trigger->mteTriggerFired->val_len);
+               ASN_INTEGER, &oper_val, sizeof(oper_val));
     } else {
         DEBUGMSGTL(("disman:event:objects",
                     "Unknown internal objects tag (%s)\n", oname));
         return 1;
     }
+
+    if (!var)
+        return 1;
 
     /*
      * ... and insert them into the main varbind list

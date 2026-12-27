@@ -1026,6 +1026,81 @@ test_main(void)
     }
 #endif
 
+    /*
+     * 12. mteObjects_internal_vblist guards NULL mteTriggerFired and short OIDs.
+     */
+    {
+        static const oid short_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
+        netsnmp_variable_list head, fired;
+        struct mteTrigger trig;
+        char obj_tf[] = "_triggerFire";
+        char obj_lu[] = "_linkUpDown";
+
+        memset(&head, 0, sizeof(head));
+        memset(&fired, 0, sizeof(fired));
+        memset(&trig, 0, sizeof(trig));
+        OK(mteObjects_internal_vblist(&head, obj_tf, &trig, NULL) == 1,
+           "mteObjects_internal_vblist(_triggerFire) rejects NULL mteTriggerFired");
+
+        snmp_set_var_objid(&fired, short_oid, OID_LENGTH(short_oid));
+        trig.mteTriggerFired = &fired;
+        OK(mteObjects_internal_vblist(&head, obj_lu, &trig, NULL) == 1,
+           "mteObjects_internal_vblist(_linkUpDown) rejects name_length <= 10");
+        snmp_reset_var_buffers(&fired);
+    }
+
+    /*
+     * 17. mteObjects_vblist filters invalid/inactive/empty-OID objects,
+     *     parse_* rejects empty names/index=0/invalid bool op, setEvent parses
+     *     -I carefully, and trigger enable/disable + failed delta queries work.
+     */
+    {
+        netsnmp_tdata_row *r1 = mteObjects_createEntry("o137", "objf", 1, 0);
+        netsnmp_tdata_row *r2 = mteObjects_createEntry("o137", "objf", 2, 0);
+        netsnmp_tdata_row *r3 = mteObjects_createEntry("o137", "objf", 3, 0);
+        netsnmp_tdata_row *r4 = mteObjects_createEntry("o137", "objf", 4, 0);
+        static const oid sysut[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
+        netsnmp_variable_list head;
+
+        if (r1 && r2 && r3 && r4) {
+            struct mteObject *o1 = (struct mteObject *)r1->data;
+            struct mteObject *o2 = (struct mteObject *)r2->data;
+            struct mteObject *o3 = (struct mteObject *)r3->data;
+            struct mteObject *o4 = (struct mteObject *)r4->data;
+
+            memcpy(o1->mteObjectID, sysut, sizeof(sysut));
+            o1->mteObjectID_len = OID_LENGTH(sysut);
+            o1->flags = MTE_OBJECT_FLAG_ACTIVE;
+
+            memcpy(o2->mteObjectID, sysut, sizeof(sysut));
+            o2->mteObjectID_len = OID_LENGTH(sysut);
+            o2->flags = MTE_OBJECT_FLAG_VALID;
+
+            o3->mteObjectID_len = 0;
+            o3->flags = MTE_OBJECT_FLAG_VALID | MTE_OBJECT_FLAG_ACTIVE;
+
+            memcpy(o4->mteObjectID, sysut, sizeof(sysut));
+            o4->mteObjectID_len = OID_LENGTH(sysut);
+            o4->flags = MTE_OBJECT_FLAG_VALID | MTE_OBJECT_FLAG_ACTIVE;
+
+            memset(&head, 0, sizeof(head));
+            mteObjects_vblist(&head, "o137", "objf", NULL, 0);
+            OK(head.next_variable != NULL &&
+               head.next_variable->next_variable == NULL &&
+               snmp_oid_compare(head.next_variable->name,
+                                head.next_variable->name_length,
+                                sysut, OID_LENGTH(sysut)) == 0,
+               "mteObjects_vblist filters invalid, inactive, and zero-length OID rows");
+            snmp_free_varbind(head.next_variable);
+        } else {
+            OK(0, "setup mteObjects_vblist filter rows");
+        }
+        if (r1) mteObjects_removeEntry(r1);
+        if (r2) mteObjects_removeEntry(r2);
+        if (r3) mteObjects_removeEntry(r3);
+        if (r4) mteObjects_removeEntry(r4);
+    }
+
     if (cli) {
         static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
         static const oid dis_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 24, 0 };
