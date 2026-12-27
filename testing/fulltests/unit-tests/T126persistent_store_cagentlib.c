@@ -2383,20 +2383,27 @@ run_t126(void)
         snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
                                  "exstr", 5);
         crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        OK(crow && crow->data &&
-           ((struct mteTrigger *)crow->data)->mteTExTest ==
-           (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT) &&
-           ((struct mteTrigger *)crow->data)->mteTExStartup ==
-           (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT),
-           "parse_mteTExTable preserves Existence defaults on truncated line");
+        {
+            netsnmp_tdata_row *lrow;
+            struct mteTrigger *lt = NULL;
 
-        snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
-                                 "blstr", 5);
-        crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        OK(crow && crow->data &&
-           ((struct mteTrigger *)crow->data)->mteTBoolComparison ==
-           MTE_BOOL_UNEQUAL,
-           "parse_mteTBlTable preserves BoolComparison on truncated line");
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "trleg", 5);
+            lrow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
+            if (lrow && lrow->data)
+                lt = (struct mteTrigger *)lrow->data;
+            OK(crow == NULL && lt != NULL &&
+               lt->mteTExTest == (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT) &&
+               lt->mteTExStartup == (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT),
+               "parse_mteTExTable rejects index-only line and truncated trigger preserves Existence defaults");
+
+            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                     "blstr", 5);
+            crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
+            OK(crow == NULL && lt != NULL &&
+               lt->mteTBoolComparison == MTE_BOOL_UNEQUAL,
+               "parse_mteTBlTable rejects index-only line and truncated trigger preserves BoolComparison");
+        }
 
         while ((crow = netsnmp_tdata_row_first(trigger_table_data)) != NULL) {
             struct mteTrigger *te =

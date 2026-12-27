@@ -312,13 +312,14 @@ parse_setEvent( const char *token, char *line )
     DEBUGMSGTL(("disman:event:conf", "Parsing setEvent config...  "));
 
     memset( ename, 0, sizeof(ename));
-    cp = copy_nword(line, ename,  MTE_STR1_LEN);
+    cp = copy_nword(line, ename, sizeof(ename));
     if (!cp || ename[0] == '\0') {
         config_perror("syntax error: no event name");
         return;
     }
 
-    if (cp && *cp=='-' && *(cp+1)=='I') {
+    if (cp && cp[0] == '-' && cp[1] == 'I' &&
+        (cp[2] == '\0' || isspace((unsigned char)cp[2]))) {
         wild = 0;               /* an instance assignment */
         cp = skip_token( cp );
     }
@@ -326,7 +327,8 @@ parse_setEvent( const char *token, char *line )
     /*
      *  Parse the SET assignment in the form "OID = value"
      */
-    cp = copy_nword(cp, buf,  SPRINT_MAX_LEN);
+    buf[0] = '\0';
+    cp = cp ? copy_nword(cp, buf, sizeof(buf)) : NULL;
     if ( buf[0] == '\0' ) {
         config_perror("syntax error: no set OID");
         return;
@@ -393,10 +395,14 @@ parse_mteETable(const char *token, char *line )
      */
     memset( owner, 0, sizeof(owner));
     memset( ename, 0, sizeof(ename));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = ename;
+    len   = sizeof(ename); vp = ename;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || ename[0] == '\0') {
+        config_perror("missing event name");
+        return;
+    }
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
@@ -420,7 +426,7 @@ parse_mteETable(const char *token, char *line )
     /*
      * Read in the accessible (event-independent) column values.
      */
-    len   = MTE_STR2_LEN; vp = entry->mteEventComment;
+    len   = sizeof(entry->mteEventComment); vp = entry->mteEventComment;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     /*
      * Skip the mteEventAction field, and note that the
@@ -457,10 +463,14 @@ parse_mteENotTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( ename, 0, sizeof(ename));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = ename;
+    len   = sizeof(ename); vp = ename;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || ename[0] == '\0') {
+        config_perror("missing event name");
+        return;
+    }
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
@@ -476,9 +486,9 @@ parse_mteENotTable(const char *token, char *line)
         line  = read_config_read_data(ASN_OBJECT_ID, line, &vp,
                                      &entry->mteNotification_len);
     }
-    len   = MTE_STR1_LEN; vp = entry->mteNotifyOwner;
+    len   = sizeof(entry->mteNotifyOwner); vp = entry->mteNotifyOwner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = entry->mteNotifyObjects;
+    len   = sizeof(entry->mteNotifyObjects); vp = entry->mteNotifyObjects;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
     entry->mteEventActions |= MTE_EVENT_NOTIFICATION;
@@ -508,10 +518,14 @@ parse_mteESetTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( ename, 0, sizeof(ename));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = ename;
+    len   = sizeof(ename); vp = ename;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || ename[0] == '\0') {
+        config_perror("missing event name");
+        return;
+    }
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
@@ -529,9 +543,9 @@ parse_mteESetTable(const char *token, char *line)
     }
     line  = read_config_read_data_long(line, &entry->mteSetValue);
 
-    len   = MTE_STR2_LEN; vp = entry->mteSetTarget;
+    len   = sizeof(entry->mteSetTarget); vp = entry->mteSetTarget;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR2_LEN; vp = entry->mteSetContext;
+    len   = sizeof(entry->mteSetContext); vp = entry->mteSetContext;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
     if (line) {
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);

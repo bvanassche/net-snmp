@@ -62,11 +62,15 @@ parse_mteOTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( oname, 0, sizeof(oname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,    &len);
-    len   = MTE_STR1_LEN; vp = oname;
+    len   = sizeof(oname); vp = oname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,    &len);
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &index);
+    if (oname[0] == '\0' || index == 0) {
+        config_perror("invalid mteObjectsTable index");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s, %lu) ", owner, oname, index));
 

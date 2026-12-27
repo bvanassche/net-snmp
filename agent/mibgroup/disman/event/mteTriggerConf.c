@@ -888,7 +888,7 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     unsigned int tmp = 0;
     size_t len;
 
-    len  = MTE_STR2_LEN; vp = entry->mteTriggerComment;
+    len  = sizeof(entry->mteTriggerComment); vp = entry->mteTriggerComment;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
     if ( bcomp ) {
         /*
@@ -928,9 +928,9 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
                 entry->flags |= MTE_TRIGGER_FLAG_VWILD;
         }
     }
-    len  = MTE_STR2_LEN; vp = entry->mteTriggerTarget;
+    len  = sizeof(entry->mteTriggerTarget); vp = entry->mteTriggerTarget;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR2_LEN; vp = entry->mteTriggerContext;
+    len  = sizeof(entry->mteTriggerContext); vp = entry->mteTriggerContext;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
     if (bcomp) {
         if (line) {
@@ -944,9 +944,9 @@ _parse_mteTCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_ulong(ASN_UNSIGNED, line,
                                       &entry->mteTriggerFrequency);
 
-    len  = MTE_STR1_LEN; vp = entry->mteTriggerOOwner;
+    len  = sizeof(entry->mteTriggerOOwner); vp = entry->mteTriggerOOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN; vp = entry->mteTriggerObjects;
+    len  = sizeof(entry->mteTriggerObjects); vp = entry->mteTriggerObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
     /*
@@ -997,16 +997,21 @@ parse_mteTTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerTable config...\n"));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
@@ -1102,16 +1107,21 @@ parse_mteTDTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerDeltaTable config... "));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
@@ -1157,14 +1167,14 @@ _parse_mteTExCols( char *line, struct mteTrigger *entry, int bcomp )
         }
     }
 
-    len  = MTE_STR1_LEN; vp = entry->mteTExObjOwner;
+    len  = sizeof(entry->mteTExObjOwner); vp = entry->mteTExObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len  = MTE_STR1_LEN; vp = entry->mteTExObjects;
+    len  = sizeof(entry->mteTExObjects); vp = entry->mteTExObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
-    len  = MTE_STR1_LEN; vp = entry->mteTExEvOwner;
+    len  = sizeof(entry->mteTExEvOwner); vp = entry->mteTExEvOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len  = MTE_STR1_LEN; vp = entry->mteTExEvent;
+    len  = sizeof(entry->mteTExEvent); vp = entry->mteTExEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
     return line;
@@ -1181,16 +1191,21 @@ parse_mteTExTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerExistenceTable config...  "));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
@@ -1247,14 +1262,14 @@ _parse_mteTBlCols( char *line, struct mteTrigger *entry, int bcomp )
     }
 
 
-    len  = MTE_STR1_LEN; vp = entry->mteTBoolObjOwner;
+    len  = sizeof(entry->mteTBoolObjOwner); vp = entry->mteTBoolObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len  = MTE_STR1_LEN; vp = entry->mteTBoolObjects;
+    len  = sizeof(entry->mteTBoolObjects); vp = entry->mteTBoolObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
-    len  = MTE_STR1_LEN; vp = entry->mteTBoolEvOwner;
+    len  = sizeof(entry->mteTBoolEvOwner); vp = entry->mteTBoolEvOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len  = MTE_STR1_LEN; vp = entry->mteTBoolEvent;
+    len  = sizeof(entry->mteTBoolEvent); vp = entry->mteTBoolEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
 
     return line;
@@ -1271,16 +1286,21 @@ parse_mteTBlTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerBooleanTable config...  "));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
@@ -1323,27 +1343,27 @@ _parse_mteTThCols( char *line, struct mteTrigger *entry, int bcomp )
     line = read_config_read_data_long(line, &entry->mteTThDRiseValue);
     line = read_config_read_data_long(line, &entry->mteTThDFallValue);
 
-    len  = MTE_STR1_LEN;   vp = entry->mteTThObjOwner;
+    len  = sizeof(entry->mteTThObjOwner);   vp = entry->mteTThObjOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThObjects;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-
-    len  = MTE_STR1_LEN;   vp = entry->mteTThRiseOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThRiseEvent;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThFallOwner;
-    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThFallEvent;
+    len  = sizeof(entry->mteTThObjects);    vp = entry->mteTThObjects;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
 
-    len  = MTE_STR1_LEN;   vp = entry->mteTThDRiseOwner;
+    len  = sizeof(entry->mteTThRiseOwner);  vp = entry->mteTThRiseOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThDRiseEvent;
+    len  = sizeof(entry->mteTThRiseEvent);  vp = entry->mteTThRiseEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThDFallOwner;
+    len  = sizeof(entry->mteTThFallOwner);  vp = entry->mteTThFallOwner;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
-    len  = MTE_STR1_LEN;   vp = entry->mteTThDFallEvent;
+    len  = sizeof(entry->mteTThFallEvent);  vp = entry->mteTThFallEvent;
+    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+
+    len  = sizeof(entry->mteTThDRiseOwner); vp = entry->mteTThDRiseOwner;
+    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    len  = sizeof(entry->mteTThDRiseEvent); vp = entry->mteTThDRiseEvent;
+    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    len  = sizeof(entry->mteTThDFallOwner); vp = entry->mteTThDFallOwner;
+    line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+    len  = sizeof(entry->mteTThDFallEvent); vp = entry->mteTThDFallEvent;
     line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
 
     return line;
@@ -1360,16 +1380,21 @@ parse_mteTThTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteTriggerThresholdTable config...  "));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
@@ -1405,16 +1430,21 @@ parse_mteTriggerTable(const char *token, char *line)
 
     DEBUGMSGTL(("disman:event:conf", "Parsing previous mteTriggerTable config...  "));
 
+    if (!line)
+        return;
+
     /*
      * Read in the index information for this entry
      *  and create a (non-fixed) data structure for it.
      */
     memset( owner, 0, sizeof(owner));
     memset( tname, 0, sizeof(tname));
-    len   = MTE_STR1_LEN; vp = owner;
+    len   = sizeof(owner); vp = owner;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = MTE_STR1_LEN; vp = tname;
+    len   = sizeof(tname); vp = tname;
     line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (!line || tname[0] == '\0')
+        return;
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;

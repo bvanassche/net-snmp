@@ -1075,6 +1075,59 @@ test_main(void)
     }
 
     /*
+     * 14. Persistent parsers preserve full 32-byte names and 255-byte strings.
+     */
+    {
+        char str32[MTE_STR1_LEN + 1];
+        char str255[MTE_STR2_LEN + 1];
+        char linebuf[1024];
+
+        memset(str32, 'a', MTE_STR1_LEN);
+        str32[MTE_STR1_LEN] = '\0';
+        memset(str255, 'b', MTE_STR2_LEN);
+        str255[MTE_STR2_LEN] = '\0';
+
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+        snprintf(linebuf, sizeof(linebuf), "\"%s\" \"%s\" 1 .1.3.6.1 1",
+                 str32, str32);
+        parse_mteOTable("_mteOTable", linebuf);
+        row = netsnmp_tdata_row_first(objects_table_data);
+        OK(row != NULL && row->data != NULL &&
+           strlen(((struct mteObject *)row->data)->mteOwner) == MTE_STR1_LEN &&
+           strlen(((struct mteObject *)row->data)->mteOName) == MTE_STR1_LEN,
+           "parse_mteOTable preserves full 32-byte owner and name");
+        if (row)
+            mteObjects_removeEntry(row);
+#endif
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+        snprintf(linebuf, sizeof(linebuf), "\"%s\" \"%s\" \"%s\" 3",
+                 str32, str32, str255);
+        parse_mteETable("_mteETable", linebuf);
+        row = netsnmp_tdata_row_first(event_table_data);
+        OK(row != NULL && row->data != NULL &&
+           strlen(((struct mteEvent *)row->data)->mteOwner) == MTE_STR1_LEN &&
+           strlen(((struct mteEvent *)row->data)->mteEName) == MTE_STR1_LEN &&
+           strlen(((struct mteEvent *)row->data)->mteEventComment) ==
+           MTE_STR2_LEN,
+           "parse_mteETable preserves 32-byte owner/name and 255-byte comment");
+        if (row)
+            mteEvent_removeEntry(row);
+#endif
+        snprintf(linebuf, sizeof(linebuf), "\"%s\" \"%s\" \"%s\" .1.3.6.1",
+                 str32, str32, str255);
+        parse_mteTTable("_mteTTable", linebuf);
+        row = netsnmp_tdata_row_first(trigger_table_data);
+        OK(row != NULL && row->data != NULL &&
+           strlen(((struct mteTrigger *)row->data)->mteOwner) == MTE_STR1_LEN &&
+           strlen(((struct mteTrigger *)row->data)->mteTName) == MTE_STR1_LEN &&
+           strlen(((struct mteTrigger *)row->data)->mteTriggerComment) ==
+           MTE_STR2_LEN,
+           "parse_mteTTable preserves 32-byte owner/name and 255-byte comment");
+        if (row)
+            mteTrigger_removeEntry(row);
+    }
+
+    /*
      * 17. mteObjects_vblist filters invalid/inactive/empty-OID objects,
      *     parse_* rejects empty names/index=0/invalid bool op, setEvent parses
      *     -I carefully, and trigger enable/disable + failed delta queries work.
@@ -1124,6 +1177,91 @@ test_main(void)
         if (r2) mteObjects_removeEntry(r2);
         if (r3) mteObjects_removeEntry(r3);
         if (r4) mteObjects_removeEntry(r4);
+    }
+
+#ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
+    {
+        char line_trail[] = "ev_trail -I";
+        char line_badflag[] = "ev_badf -Ifoo";
+        char line_inst[] = "ev_inst -I 1.3.6.1.2.1.1.3.0 = 42";
+        char line_empty_ev[] = "0x6f313337 \"\"";
+        netsnmp_variable_list idx_ev;
+        netsnmp_variable_list idx_nm;
+        netsnmp_tdata_row *erow;
+
+        parse_setEvent("setEvent", line_trail);
+        parse_setEvent("setEvent", line_badflag);
+        parse_setEvent("setEvent", line_inst);
+        parse_mteETable("mteEventTable", line_empty_ev);
+
+        memset(&idx_ev, 0, sizeof(idx_ev));
+        memset(&idx_nm, 0, sizeof(idx_nm));
+        snmp_set_var_typed_value(&idx_ev, ASN_OCTET_STR, "snmpd.conf", 10);
+        idx_ev.next_variable = &idx_nm;
+
+        snmp_set_var_typed_value(&idx_nm, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 "ev_trail", 8);
+        OK(netsnmp_tdata_row_get_byidx(event_table_data, &idx_ev) == NULL,
+           "parse_setEvent rejects trailing -I without OID");
+
+        snmp_set_var_typed_value(&idx_nm, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 "ev_badf", 7);
+        OK(netsnmp_tdata_row_get_byidx(event_table_data, &idx_ev) == NULL,
+           "parse_setEvent does not misparse -Ifoo as -I");
+
+        snmp_set_var_typed_value(&idx_nm, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 "ev_inst", 7);
+        erow = netsnmp_tdata_row_get_byidx(event_table_data, &idx_ev);
+        OK(erow != NULL && erow->data != NULL &&
+           !(((struct mteEvent *)erow->data)->flags & MTE_SET_FLAG_OBJWILD),
+           "parse_setEvent handles exact -I option without wildcard");
+        if (erow) mteEvent_removeEntry(erow);
+
+        snmp_set_var_typed_value(&idx_ev, ASN_OCTET_STR, "o137", 4);
+        snmp_set_var_typed_value(&idx_nm, ASN_PRIV_IMPLIED_OCTET_STR, "", 0);
+        OK(netsnmp_tdata_row_get_byidx(event_table_data, &idx_ev) == NULL,
+           "parse_mteETable rejects empty event name");
+
+        snmp_reset_var_buffers(&idx_ev);
+        snmp_reset_var_buffers(&idx_nm);
+    }
+#endif
+
+#ifdef USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE
+    {
+        char line_obj_empty[] = "\"o137\" \"\" 1";
+        char line_obj_zero[] = "\"o137\" \"objz\" 0";
+        size_t before_cnt = CONTAINER_SIZE(objects_table_data->container);
+
+        parse_mteOTable("mteObjectsTable", line_obj_empty);
+        parse_mteOTable("mteObjectsTable", line_obj_zero);
+        OK(CONTAINER_SIZE(objects_table_data->container) == before_cnt,
+           "parse_mteOTable rejects empty object name and index 0");
+    }
+#endif
+
+    {
+        char line_t_empty[] = "\"o137\" \"\"";
+        size_t before_cnt = CONTAINER_SIZE(trigger_table_data->container);
+
+        parse_mteTTable("mteTriggerTable", line_t_empty);
+        {
+            char line_t_trunc[] = "\"o137\" \"trunc_t\"";
+            char line_td_trunc[] = "\"o137\" \"trunc_td\"";
+            char line_tex_trunc[] = "\"o137\" \"trunc_tex\"";
+            char line_tbl_trunc[] = "\"o137\" \"trunc_tbl\"";
+            char line_tth_trunc[] = "\"o137\" \"trunc_tth\"";
+            char line_leg_trunc[] = "\"o137\" \"trunc_leg\"";
+
+            parse_mteTTable("_mteTTable", line_t_trunc);
+            parse_mteTDTable("_mteTDTable", line_td_trunc);
+            parse_mteTExTable("_mteTExTable", line_tex_trunc);
+            parse_mteTBlTable("_mteTBlTable", line_tbl_trunc);
+            parse_mteTThTable("_mteTThTable", line_tth_trunc);
+            parse_mteTriggerTable("mteTriggerTable", line_leg_trunc);
+            OK(CONTAINER_SIZE(trigger_table_data->container) == before_cnt,
+               "parse_mteT* parsers reject empty name and index-only lines");
+        }
     }
 
     if (cli) {
