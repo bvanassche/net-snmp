@@ -146,6 +146,7 @@ shutdown_lookupResultsTable(void)
 void
 parse_lookupResultsTable(const char *token, char *line)
 {
+    int             rc;
     struct lookupResultsTable_data *StorageTmp =
         SNMP_MALLOC_STRUCT(lookupResultsTable_data);
 
@@ -230,7 +231,13 @@ parse_lookupResultsTable(const char *token, char *line)
             goto err;
         }
     }
-    if (lookupResultsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+    rc = lookupResultsTable_inadd(StorageTmp);
+    if (rc > 0) {
+        /* Upon SIGHUP, keep the row that is already present. */
+        DEBUGMSGTL(("lookupResultsTable", "ignoring duplicate row\n"));
+        goto err;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add lookupResultsTable entry");
         goto err;
     }
@@ -353,6 +360,11 @@ lookupResultsTable_inadd(struct lookupResultsTable_data *thedata)
      * add the index variables to the varbind list, which is 
      * used by header_complex to index the data 
      */
+
+    if (header_complex_get(lookupResultsTableStorage, vars_list) != NULL) {
+        snmp_free_varbind(vars_list);
+        return 1;               /* duplicate index */
+    }
 
     if (header_complex_add_data(&lookupResultsTableStorage, vars_list,
                                 thedata) == NULL)

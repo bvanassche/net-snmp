@@ -72,6 +72,16 @@ _t139_count_results(const char *owner, const char *name)
     return count;
 }
 
+static int
+_t139_log_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    (void)majorID;
+    (void)minorID;
+    (void)serverarg;
+    ++*(int *)clientarg;
+    return 0;
+}
+
 int
 test_main(void)
 {
@@ -1016,6 +1026,43 @@ test_main(void)
         parse_lookupResultsTable("lookupResultsTable", r_bad_st1);
         parse_lookupResultsTable("lookupResultsTable", r_bad_st2);
         parse_lookupCtlTable("lookupCtlTable", c_bad_st);
+        {
+            int  log_calls = 0;
+            netsnmp_log_handler *logh;
+            char c_dup[] = "\"dupo\" \"dupn\" 1 \"127.0.0.1\" 3 0 0 1";
+            char c_dup2[] = "\"dupo\" \"dupn\" 1 \"127.0.0.2\" 3 0 0 1";
+            char r_dup[] = "\"dupo\" \"dupn\" 1 1 \"127.0.0.1\"";
+            char r_dup2[] = "\"dupo\" \"dupn\" 1 1 \"127.0.0.2\"";
+
+            parse_lookupCtlTable("lookupCtlTable", c_dup);
+            parse_lookupResultsTable("lookupResultsTable", r_dup);
+            snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                                   SNMP_CALLBACK_LOGGING,
+                                   _t139_log_cb, &log_calls);
+            logh = netsnmp_register_loghandler(NETSNMP_LOGHANDLER_CALLBACK,
+                                               LOG_ERR);
+            if (logh)
+                logh->token = strdup("t139-dup-log");
+            parse_lookupCtlTable("lookupCtlTable", c_dup2);
+            parse_lookupResultsTable("lookupResultsTable", r_dup2);
+            snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                     SNMP_CALLBACK_LOGGING,
+                                     _t139_log_cb, &log_calls, 1);
+            if (logh) {
+                netsnmp_disable_this_loghandler(logh);
+                netsnmp_remove_loghandler(logh);
+            }
+            OK(log_calls == 0,
+               "duplicate rows are ignored without error message");
+            OK(lookupCtlTableStorage != NULL &&
+               lookupCtlTableStorage->next == NULL &&
+               _t139_count_results("dupo", "dupn") == 1,
+               "parse_lookup*Table reject duplicate row indexes");
+            lookupResultsTable_cleaner(lookupResultsTableStorage);
+            lookupResultsTableStorage = NULL;
+            lookupCtlTable_cleaner(lookupCtlTableStorage);
+            lookupCtlTableStorage = NULL;
+        }
         OK(lookupResultsTableStorage == NULL && lookupCtlTableStorage == NULL,
            "parse_lookup*Table reject oversized strings and invalid storageType");
 

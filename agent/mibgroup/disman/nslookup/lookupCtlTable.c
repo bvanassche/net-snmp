@@ -232,6 +232,11 @@ lookupCtlTable_add(struct lookupTable_data *thedata)
         return SNMPERR_GENERR;
     }
 
+    if (header_complex_get(lookupCtlTableStorage, vars) != NULL) {
+        snmp_free_varbind(vars);
+        return 1;               /* duplicate index */
+    }
+
     if (header_complex_add_data(&lookupCtlTableStorage, vars, thedata) ==
         NULL)
         return SNMPERR_GENERR;
@@ -395,6 +400,7 @@ lookup_read_ulong_token(char **linep, u_long *val)
 void
 parse_lookupCtlTable(const char *token, char *line)
 {
+    int             rc;
     struct lookupTable_data *StorageTmp = SNMP_MALLOC_STRUCT(lookupTable_data);
 
     DEBUGMSGTL(("lookupCtlTable", "parsing config...  "));
@@ -501,7 +507,13 @@ parse_lookupCtlTable(const char *token, char *line)
             goto err;
         }
     }
-    if (lookupCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
+    rc = lookupCtlTable_add(StorageTmp);
+    if (rc > 0) {
+        /* Upon SIGHUP, keep the row that is already present. */
+        DEBUGMSGTL(("lookupCtlTable", "ignoring duplicate row\n"));
+        goto err;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add lookupCtlTable entry");
         goto err;
     }
