@@ -185,12 +185,14 @@ shutdown_traceRouteResultsTable(void)
 void
 parse_traceRouteResultsTable(const char *token, char *line)
 {
-    struct traceRouteResultsTable_data *StorageTmp =
-        SNMP_MALLOC_STRUCT(traceRouteResultsTable_data);
+    struct traceRouteResultsTable_data *StorageTmp;
 
     DEBUGMSGTL(("traceRouteResultsTable", "parsing config...  "));
 
+    if (!line)
+        return;
 
+    StorageTmp = SNMP_MALLOC_STRUCT(traceRouteResultsTable_data);
     if (StorageTmp == NULL) {
         config_perror("malloc failure");
         return;
@@ -200,54 +202,90 @@ parse_traceRouteResultsTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteCtlOwnerIndex,
                               &StorageTmp->traceRouteCtlOwnerIndexLen);
-    if (StorageTmp->traceRouteCtlOwnerIndex == NULL) {
+    if (StorageTmp->traceRouteCtlOwnerIndex == NULL ||
+        StorageTmp->traceRouteCtlOwnerIndexLen > 32) {
         config_perror("invalid specification for traceRouteCtlOwnerIndex");
-        free(StorageTmp);
-        return;
+        goto fail;
     }
 
+    if (!line) {
+        config_perror("missing traceRouteCtlTestName");
+        goto fail;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteCtlTestName,
                               &StorageTmp->traceRouteCtlTestNameLen);
-    if (StorageTmp->traceRouteCtlTestName == NULL) {
+    if (StorageTmp->traceRouteCtlTestName == NULL ||
+        StorageTmp->traceRouteCtlTestNameLen > 32) {
         config_perror("invalid specification for traceRouteCtlTestName");
-        free(StorageTmp);
-        return;
+        goto fail;
     }
 
+    if (!line) {
+        config_perror("missing traceRouteResultsOperStatus");
+        goto fail;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->traceRouteResultsOperStatus);
+    if (!line) {
+        config_perror("missing traceRouteResultsCurHopCount");
+        goto fail;
+    }
     line =
         read_config_read_data_ulong(ASN_GAUGE, line,
                                     &StorageTmp->traceRouteResultsCurHopCount);
+    if (!line) {
+        config_perror("missing traceRouteResultsCurProbeCount");
+        goto fail;
+    }
     line =
         read_config_read_data_ulong(ASN_GAUGE, line,
                                     &StorageTmp->
                                     traceRouteResultsCurProbeCount);
+    if (!line) {
+        config_perror("missing traceRouteResultsIpTgtAddrType");
+        goto fail;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->
                                    traceRouteResultsIpTgtAddrType);
+    if (!line) {
+        config_perror("missing traceRouteResultsIpTgtAddr");
+        goto fail;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteResultsIpTgtAddr,
                               &StorageTmp->traceRouteResultsIpTgtAddrLen);
-    if (StorageTmp->traceRouteResultsIpTgtAddr == NULL) {
+    if (StorageTmp->traceRouteResultsIpTgtAddr == NULL ||
+        StorageTmp->traceRouteResultsIpTgtAddrLen > 255) {
         config_perror
             ("invalid specification for traceRouteResultsIpTgtAddr");
-        free(StorageTmp);
-        return;
+        goto fail;
     }
 
+    if (!line) {
+        config_perror("missing traceRouteResultsTestAttempts");
+        goto fail;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->traceRouteResultsTestAttempts);
+    if (!line) {
+        config_perror("missing traceRouteResultsTestSuccesses");
+        goto fail;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->
                                     traceRouteResultsTestSuccesses);
+    if (!line) {
+        config_perror("missing traceRouteResultsLastGoodPath");
+        goto fail;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteResultsLastGoodPath,
@@ -256,16 +294,40 @@ parse_traceRouteResultsTable(const char *token, char *line)
     if (StorageTmp->traceRouteResultsLastGoodPath == NULL) {
         config_perror
             ("invalid specification for traceRouteResultsLastGoodPath!");
-        free(StorageTmp);
-        return;
+        goto fail;
+    }
+
+    StorageTmp->storageType = ST_NONVOLATILE;
+    line = skip_white(line);
+    if (line != NULL) {
+        char           *endp = NULL;
+        long            st;
+
+        errno = 0;
+        st = strtol(line, &endp, 10);
+        if (errno != 0 || endp == line ||
+            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+            st < ST_OTHER || st > ST_READONLY) {
+            config_perror
+                ("invalid specification for traceRouteResultsStorageType");
+            goto fail;
+        }
+        StorageTmp->storageType = (int) st;
     }
 
 
-    traceRouteResultsTable_inadd(StorageTmp);
+    if (traceRouteResultsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+        config_perror("failed to add traceRouteResultsTable entry");
+        goto fail;
+    }
 
     /*     traceRouteResultsTable_cleaner(traceRouteResultsTableStorage); */
 
     DEBUGMSGTL(("traceRouteResultsTable", "done.\n"));
+    return;
+
+fail:
+    free_traceRouteResultsTable_data(StorageTmp);
 }
 
 
@@ -290,12 +352,17 @@ store_traceRouteResultsTable(int majorID, int minorID, void *serverarg,
 
     DEBUGMSGTL(("traceRouteResultsTable", "storing data...  "));
 
+    if (!traceRouteResultsTableStorage)
+        return SNMPERR_SUCCESS;
 
     for (hcindex = traceRouteResultsTableStorage; hcindex != NULL;
          hcindex = hcindex->next) {
         StorageTmp = (struct traceRouteResultsTable_data *) hcindex->data;
+        if (!StorageTmp)
+            continue;
 
-        if (StorageTmp->storageType != ST_READONLY) {
+        if (StorageTmp->storageType == ST_NONVOLATILE ||
+            StorageTmp->storageType == ST_PERMANENT) {
             memset(line, 0, sizeof(line));
             strcat(line, "traceRouteResultsTable ");
             cptr = line + strlen(line);
@@ -355,6 +422,10 @@ store_traceRouteResultsTable(int majorID, int minorID, void *serverarg,
                                         traceRouteResultsLastGoodPath,
                                         &StorageTmp->
                                         traceRouteResultsLastGoodPathLen);
+            if (StorageTmp->storageType != ST_NONVOLATILE)
+                cptr =
+                    read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                                 (long) StorageTmp->storageType);
 
             if (cptr)
                 snmpd_store_config(line);

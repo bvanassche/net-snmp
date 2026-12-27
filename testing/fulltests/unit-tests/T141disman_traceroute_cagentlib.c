@@ -18,6 +18,9 @@ return 0;
     return test_main();
 }
 
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
 #include "header_complex.h"
 #include "disman/traceroute/traceRouteCtlTable.h"
 #include "disman/traceroute/traceRouteResultsTable.h"
@@ -37,6 +40,11 @@ int             traceRouteResultsTable_del(struct traceRouteCtlTable_data *);
 int             traceRouteProbeHistoryTable_del(
                     struct traceRouteCtlTable_data *);
 int             traceRouteHopsTable_del(struct traceRouteCtlTable_data *);
+void            traceRouteCtlTable_cleaner(struct header_complex_index *);
+void            traceRouteResultsTable_cleaner(struct header_complex_index *);
+void            traceRouteProbeHistoryTable_cleaner(
+                    struct header_complex_index *);
+void            traceRouteHopsTable_cleaner(struct header_complex_index *);
 struct traceRouteCtlTable_data *create_traceRouteCtlTable_data(void);
 
 static struct traceRouteCtlTable_data *
@@ -50,8 +58,13 @@ _t141_make_ctl(const char *owner, const char *name)
     ctl->traceRouteCtlOwnerIndexLen = strlen(owner);
     ctl->traceRouteCtlTestName = strdup(name);
     ctl->traceRouteCtlTestNameLen = strlen(name);
+    free(ctl->traceRouteCtlTargetAddress);
+    ctl->traceRouteCtlTargetAddress = strdup("127.0.0.1");
+    ctl->traceRouteCtlTargetAddressLen =
+        ctl->traceRouteCtlTargetAddress ? 9 : 0;
     ctl->traceRouteCtlRowStatus = RS_ACTIVE;
     if (!ctl->traceRouteCtlOwnerIndex || !ctl->traceRouteCtlTestName ||
+        !ctl->traceRouteCtlTargetAddress ||
         traceRouteCtlTable_add(ctl) != SNMPERR_SUCCESS) {
         free(ctl->traceRouteCtlOwnerIndex);
         free(ctl->traceRouteCtlTestName);
@@ -144,8 +157,50 @@ test_main(void)
     init_traceRouteProbeHistoryTable();
     init_traceRouteHopsTable();
 
-    /* Teardown and empty-store guards */
+    /* Parser error paths must free prior fields without leaking */
     {
+        char c_empty[] = "";
+        char c_one[] = "\"o\"";
+        char c_trunc_src[] = "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1";
+        char c_trunc_type[] =
+            "\"o\" \"n\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2";
+        char r_empty[] = "";
+        char r_trunc[] = "\"o\" \"n\" 1 0 0 1";
+        char r_ok[] = "\"o141\" \"t1\" 1 0 0 1 \"127.0.0.1\" 0 0 \"\"";
+        char h_empty[] = "";
+        char h_trunc[] = "\"o\" \"n\" 1 1 1 1 \"127.0.0.1\" 10 1 0";
+        char h_ok[] = "\"o141\" \"t1\" 1 1 1 1 \"127.0.0.1\" 10 1 0 \"\"";
+        char hp_empty[] = "";
+        char hp_trunc[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" 1 2 1 5 1 1";
+        char hp_ok[] = "\"o141\" \"t1\" 1 1 \"127.0.0.1\" 1 2 1 5 1 1 \"\"";
+
+        parse_traceRouteCtlTable("traceRouteCtlTable", NULL);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_empty);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_one);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_trunc_src);
+        parse_traceRouteCtlTable("traceRouteCtlTable", c_trunc_type);
+
+        parse_traceRouteResultsTable("traceRouteResultsTable", NULL);
+        parse_traceRouteResultsTable("traceRouteResultsTable", r_empty);
+        parse_traceRouteResultsTable("traceRouteResultsTable", r_trunc);
+        parse_traceRouteResultsTable("traceRouteResultsTable", r_ok);
+
+        parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", NULL);
+        parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", h_empty);
+        parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", h_trunc);
+        parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", h_ok);
+
+        parse_traceRouteHopsTable("traceRouteHopsTable", NULL);
+        parse_traceRouteHopsTable("traceRouteHopsTable", hp_empty);
+        parse_traceRouteHopsTable("traceRouteHopsTable", hp_trunc);
+        parse_traceRouteHopsTable("traceRouteHopsTable", hp_ok);
+
+        OK(traceRouteCtlTableStorage == NULL &&
+           traceRouteResultsTableStorage != NULL &&
+           traceRouteProbeHistoryTableStorage != NULL &&
+           traceRouteHopsTableStorage != NULL,
+           "parsers reject truncated lines without leaks and accept valid rows");
+
         shutdown_traceRouteCtlTable();
         shutdown_traceRouteCtlTable();
         shutdown_traceRouteResultsTable();
@@ -277,6 +332,208 @@ test_main(void)
            traceRouteHopsTable_count(ctl_short) == 1,
            "del helpers clear parent list pointers and preserve unrelated rows");
 
+        /* ST_VOLATILE skip and ST_PERMANENT round-trip across traceroute tables */
+        if (ctl_short) {
+            struct traceRouteCtlTable_data *st_vol, *st_perm;
+            struct traceRouteProbeHistoryTable_data *h_vol, *h_perm;
+            struct traceRouteHopsTable_data *hp_vol, *hp_perm;
+            char pdir[256];
+            char *res_dir = NULL;
+            const char *saved_pdir;
+            int saved_dont_persist;
+
+            st_vol = _t141_make_ctl("o141vol", "v1");
+            st_perm = _t141_make_ctl("o141perm", "p1");
+            h_vol = _t141_make_hist("o141vol", "v1", 1, (time_t) 100);
+            h_perm = _t141_make_hist("o141perm", "p1", 1, (time_t) 100);
+            hp_vol = _t141_make_hop("o141vol", "v1", 1);
+            hp_perm = _t141_make_hop("o141perm", "p1", 1);
+#ifndef WIN32
+            strlcpy(pdir, "/tmp/netsnmp_t141_XXXXXX", sizeof(pdir));
+            if (st_vol && st_perm && h_vol && h_perm && hp_vol && hp_perm &&
+                mkdtemp(pdir) != NULL) {
+#else
+            snprintf(pdir, sizeof(pdir), "%s\\netsnmp_t141_%lu",
+                     getenv("TEMP") ? getenv("TEMP") : ".",
+                     (unsigned long)GetCurrentProcessId());
+            if (st_vol && st_perm && h_vol && h_perm && hp_vol && hp_perm &&
+                mkdirhier(pdir, 0700, 0) == 0) {
+#endif
+                char pfile[512];
+                FILE *fp;
+
+                res_dir = pdir;
+                st_vol->storageType = ST_VOLATILE;
+                st_vol->traceRouteCtlStorageType = ST_VOLATILE;
+                st_vol->traceRouteCtlAdminStatus = 2;
+                init_trResultsTable(st_vol);
+                h_vol->storageType = ST_VOLATILE;
+                hp_vol->storageType = ST_VOLATILE;
+                h_vol->next = NULL;
+                st_vol->traceRouteProbeHis = h_vol;
+                hp_vol->next = NULL;
+                st_vol->traceRouteHops = hp_vol;
+
+                st_perm->storageType = ST_PERMANENT;
+                st_perm->traceRouteCtlStorageType = ST_PERMANENT;
+                st_perm->traceRouteCtlAdminStatus = 1;
+                init_trResultsTable(st_perm);
+                h_perm->storageType = ST_PERMANENT;
+                hp_perm->storageType = ST_PERMANENT;
+                h_perm->next = NULL;
+                st_perm->traceRouteProbeHis = h_perm;
+                hp_perm->next = NULL;
+                st_perm->traceRouteHops = hp_perm;
+
+                saved_pdir = get_persistent_directory();
+                saved_pdir = saved_pdir ? strdup(saved_pdir) : NULL;
+                saved_dont_persist =
+                    netsnmp_ds_get_boolean(NETSNMP_DS_LIBRARY_ID,
+                                           NETSNMP_DS_LIB_DONT_PERSIST_STATE);
+                netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                       NETSNMP_DS_LIB_DONT_PERSIST_STATE, 0);
+                set_persistent_directory(pdir);
+
+                snprintf(pfile, sizeof(pfile), "%s/T141tr.conf", pdir);
+                unlink(pfile);
+                store_traceRouteCtlTable(0, 0, NULL, NULL);
+                store_traceRouteResultsTable(0, 0, NULL, NULL);
+                store_traceRouteProbeHistoryTable(0, 0, NULL, NULL);
+                store_traceRouteHopsTable(0, 0, NULL, NULL);
+
+                OK(st_perm->traceRouteCtlRowStatus == RS_ACTIVE,
+                   "store_traceRouteCtlTable keeps live RS_ACTIVE unchanged");
+
+                traceRouteHopsTable_cleaner(traceRouteHopsTableStorage);
+                traceRouteHopsTableStorage = NULL;
+                traceRouteProbeHistoryTable_cleaner(
+                    traceRouteProbeHistoryTableStorage);
+                traceRouteProbeHistoryTableStorage = NULL;
+                traceRouteResultsTable_cleaner(traceRouteResultsTableStorage);
+                traceRouteResultsTableStorage = NULL;
+                traceRouteCtlTable_cleaner(traceRouteCtlTableStorage);
+                traceRouteCtlTableStorage = NULL;
+
+                fp = fopen(pfile, "r");
+                OK(fp != NULL, "opened temporary T141 persistent file");
+                if (fp) {
+                    char buf[8192];
+                    int saw_vol = 0, saw_perm = 0;
+                    int saw_res_vol = 0, saw_res_perm = 0;
+                    int saw_his_vol = 0, saw_his_perm = 0;
+                    int saw_hop_vol = 0, saw_hop_perm = 0;
+
+                    while (fgets(buf, sizeof(buf), fp)) {
+                        size_t len = strlen(buf);
+
+                        while (len > 0 && (buf[len - 1] == '\n' ||
+                                           buf[len - 1] == '\r'))
+                            buf[--len] = '\0';
+                        if (strncmp(buf, "traceRouteCtlTable ", 19) == 0) {
+                            if (strstr(buf, "\"o141vol\"") != NULL)
+                                saw_vol = 1;
+                            if (strstr(buf, "\"o141perm\"") != NULL) {
+                                saw_perm = 1;
+                                parse_traceRouteCtlTable("traceRouteCtlTable",
+                                                         skip_white(buf + 19));
+                            }
+                        } else if (strncmp(buf, "traceRouteResultsTable ",
+                                           23) == 0) {
+                            if (strstr(buf, "\"o141vol\"") != NULL)
+                                saw_res_vol = 1;
+                            if (strstr(buf, "\"o141perm\"") != NULL) {
+                                saw_res_perm = 1;
+                                parse_traceRouteResultsTable(
+                                    "traceRouteResultsTable",
+                                    skip_white(buf + 23));
+                            }
+                        } else if (strncmp(buf, "traceRouteProbeHistoryTable ",
+                                           28) == 0) {
+                            if (strstr(buf, "\"o141vol\"") != NULL)
+                                saw_his_vol = 1;
+                            if (strstr(buf, "\"o141perm\"") != NULL) {
+                                saw_his_perm = 1;
+                                parse_traceRouteProbeHistoryTable(
+                                    "traceRouteProbeHistoryTable",
+                                    skip_white(buf + 28));
+                            }
+                        } else if (strncmp(buf, "traceRouteHopsTable ",
+                                           20) == 0) {
+                            if (strstr(buf, "\"o141vol\"") != NULL)
+                                saw_hop_vol = 1;
+                            if (strstr(buf, "\"o141perm\"") != NULL) {
+                                saw_hop_perm = 1;
+                                parse_traceRouteHopsTable(
+                                    "traceRouteHopsTable",
+                                    skip_white(buf + 20));
+                            }
+                        }
+                    }
+                    fclose(fp);
+                    unlink(pfile);
+
+                    {
+                        struct traceRouteCtlTable_data *rc_p =
+                            traceRouteCtlTableStorage ?
+                            (struct traceRouteCtlTable_data *)
+                            traceRouteCtlTableStorage->data : NULL;
+                        struct traceRouteResultsTable_data *rr_p =
+                            traceRouteResultsTableStorage ?
+                            (struct traceRouteResultsTable_data *)
+                            traceRouteResultsTableStorage->data : NULL;
+                        struct traceRouteProbeHistoryTable_data *rh_p =
+                            traceRouteProbeHistoryTableStorage ?
+                            (struct traceRouteProbeHistoryTable_data *)
+                            traceRouteProbeHistoryTableStorage->data : NULL;
+                        struct traceRouteHopsTable_data *rhp_p =
+                            traceRouteHopsTableStorage ?
+                            (struct traceRouteHopsTable_data *)
+                            traceRouteHopsTableStorage->data : NULL;
+
+                        OK(!saw_vol && saw_perm,
+                           "traceRouteCtlTable store skips ST_VOLATILE and persists ST_PERMANENT");
+                        OK(!saw_res_vol && saw_res_perm,
+                           "traceRouteResultsTable store skips ST_VOLATILE and persists ST_PERMANENT");
+                        OK(!saw_his_vol && saw_his_perm,
+                           "traceRouteProbeHistoryTable store skips ST_VOLATILE and persists ST_PERMANENT");
+                        OK(!saw_hop_vol && saw_hop_perm,
+                           "traceRouteHopsTable store skips ST_VOLATILE and persists ST_PERMANENT");
+                        OK(rc_p && rc_p->storageType == ST_PERMANENT &&
+                           rc_p->traceRouteCtlRowStatus == RS_ACTIVE,
+                           "traceRouteCtlTable reloads ST_PERMANENT and RS_ACTIVE");
+                        OK(rr_p && rr_p->storageType == ST_PERMANENT,
+                           "traceRouteResultsTable reloads ST_PERMANENT");
+                        OK(rh_p && rh_p->storageType == ST_PERMANENT,
+                           "traceRouteProbeHistoryTable reloads ST_PERMANENT");
+                        OK(rhp_p && rhp_p->storageType == ST_PERMANENT,
+                           "traceRouteHopsTable reloads ST_PERMANENT");
+                    }
+                }
+                if (saved_pdir) {
+                    set_persistent_directory(saved_pdir);
+                    free((void *)saved_pdir);
+                }
+                netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                       NETSNMP_DS_LIB_DONT_PERSIST_STATE,
+                                       saved_dont_persist);
+                if (res_dir)
+#ifndef WIN32
+                    rmdir(res_dir);
+#else
+                    RemoveDirectory(res_dir);
+#endif
+
+                /* Re-seed child rows for cleaner test below */
+                ctl_short = _t141_make_ctl("o", "t");
+                if (ctl_short) {
+                    _t141_make_hist("o", "t", 1, (time_t) 100);
+                    _t141_make_hop("o", "t", 1);
+                    init_trResultsTable(ctl_short);
+                }
+            }
+        }
+
+
         {
             int n1 = ifaddrlist(&al, errbuf, sizeof(errbuf));
             int n2 = (n1 >= 0) ? ifaddrlist(&al, errbuf, sizeof(errbuf)) : n1;
@@ -298,6 +555,8 @@ test_main(void)
         shutdown_traceRouteResultsTable();
     }
 
+    netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                           NETSNMP_DS_LIB_DONT_PERSIST_STATE, 1);
     snmp_shutdown("T141tr");
     shutdown_agent();
     SOCK_CLEANUP;

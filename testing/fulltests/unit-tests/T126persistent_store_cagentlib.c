@@ -1533,24 +1533,54 @@ run_t126(void)
         tr_big->traceRouteCtlStorageType = ST_NONVOLATILE;
         tr_big->traceRouteCtlDescrLen = 2100;
         tr_big->traceRouteCtlDescr = malloc(tr_big->traceRouteCtlDescrLen);
-        memset(tr_big->traceRouteCtlDescr, '\x0a',
-               tr_big->traceRouteCtlDescrLen);
         tr_big->traceRouteCtlTrapGeneration = strdup("");
         tr_big->traceRouteCtlType = malloc(2 * sizeof(oid));
-        tr_big->traceRouteCtlType[0] = 0;
-        tr_big->traceRouteCtlType[1] = 0;
         tr_big->traceRouteCtlTypeLen = 2;
         tr_big->traceRouteCtlRowStatus = RS_ACTIVE;
         tr_big->storageType = ST_NONVOLATILE;
         tr_big->traceRouteProbeHistoryMaxIndex = 88;
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  tr_big->traceRouteCtlOwnerIndex,
-                                  tr_big->traceRouteCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  tr_big->traceRouteCtlTestName,
-                                  tr_big->traceRouteCtlTestNameLen);
-        if (header_complex_add_data(&traceRouteCtlTableStorage, vars, tr_big) == NULL)
+        if (tr_big->traceRouteCtlOwnerIndex && tr_big->traceRouteCtlTestName &&
+            tr_big->traceRouteCtlTargetAddress &&
+            tr_big->traceRouteCtlSourceAddress &&
+            tr_big->traceRouteCtlMiscOptions &&
+            tr_big->traceRouteCtlDescr && tr_big->traceRouteCtlTrapGeneration &&
+            tr_big->traceRouteCtlType &&
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      tr_big->traceRouteCtlOwnerIndex,
+                                      tr_big->traceRouteCtlOwnerIndexLen) &&
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      tr_big->traceRouteCtlTestName,
+                                      tr_big->traceRouteCtlTestNameLen)) {
+            memset(tr_big->traceRouteCtlDescr, '\x0a',
+                   tr_big->traceRouteCtlDescrLen);
+            tr_big->traceRouteCtlType[0] = 0;
+            tr_big->traceRouteCtlType[1] = 0;
+            if (header_complex_add_data(&traceRouteCtlTableStorage, vars,
+                                        tr_big) == NULL) {
+                free(tr_big->traceRouteCtlOwnerIndex);
+                free(tr_big->traceRouteCtlTestName);
+                free(tr_big->traceRouteCtlTargetAddress);
+                free(tr_big->traceRouteCtlSourceAddress);
+                free(tr_big->traceRouteCtlMiscOptions);
+                free(tr_big->traceRouteCtlDescr);
+                free(tr_big->traceRouteCtlTrapGeneration);
+                free(tr_big->traceRouteCtlType);
+                free(tr_big);
+                tr_big = NULL;
+            }
+        } else {
             snmp_free_varbind(vars);
+            free(tr_big->traceRouteCtlOwnerIndex);
+            free(tr_big->traceRouteCtlTestName);
+            free(tr_big->traceRouteCtlTargetAddress);
+            free(tr_big->traceRouteCtlSourceAddress);
+            free(tr_big->traceRouteCtlMiscOptions);
+            free(tr_big->traceRouteCtlDescr);
+            free(tr_big->traceRouteCtlTrapGeneration);
+            free(tr_big->traceRouteCtlType);
+            free(tr_big);
+            tr_big = NULL;
+        }
     }
     store_traceRouteCtlTable(0, 0, NULL, NULL);
 #endif
@@ -1577,15 +1607,68 @@ run_t126(void)
     {
         char            ok[] =
             "\"lo\" \"tpok\" 11 12 13 1 \"10.0.0.1\" 55 -3 -7 0x07d00102";
-        char           *over =
-            t126_fmt_with_hex("\"lo\" \"tpover\" 1 2 3 1 ", 2100,
-                              " 55 -3 -7 0x07d00102");
+        struct traceRouteProbeHistoryTable_data *tp_big;
 
         parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", ok);
-        if (over) {
-            parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable",
-                                              over);
-            free(over);
+        tp_big =
+            SNMP_MALLOC_TYPEDEF(struct traceRouteProbeHistoryTable_data);
+        if (tp_big) {
+            netsnmp_variable_list *vars = NULL;
+
+            tp_big->traceRouteCtlOwnerIndex = strdup("lo");
+            tp_big->traceRouteCtlOwnerIndexLen = 2;
+            tp_big->traceRouteCtlTestName = strdup("tpover");
+            tp_big->traceRouteCtlTestNameLen = 6;
+            tp_big->traceRouteProbeHistoryIndex = 1;
+            tp_big->traceRouteProbeHistoryHopIndex = 2;
+            tp_big->traceRouteProbeHistoryProbeIndex = 3;
+            tp_big->traceRouteProbeHistoryHAddrType = 1;
+            tp_big->traceRouteProbeHistoryHAddrLen = 2100;
+            tp_big->traceRouteProbeHistoryHAddr =
+                malloc(tp_big->traceRouteProbeHistoryHAddrLen);
+            if (tp_big->traceRouteProbeHistoryHAddr)
+                memset(tp_big->traceRouteProbeHistoryHAddr, '\x0a',
+                       tp_big->traceRouteProbeHistoryHAddrLen);
+            tp_big->traceRouteProbeHistoryResponse = 55;
+            tp_big->traceRouteProbeHistoryStatus = -3;
+            tp_big->traceRouteProbeHistoryLastRC = -7;
+            tp_big->traceRouteProbeHistoryTimeLen = 4;
+            tp_big->traceRouteProbeHistoryTime =
+                malloc(tp_big->traceRouteProbeHistoryTimeLen);
+            if (tp_big->traceRouteProbeHistoryTime)
+                memcpy(tp_big->traceRouteProbeHistoryTime, "\x07\xd0\x01\x02",
+                       4);
+            tp_big->storageType = ST_NONVOLATILE;
+            if (tp_big->traceRouteCtlOwnerIndex &&
+                tp_big->traceRouteCtlTestName &&
+                tp_big->traceRouteProbeHistoryHAddr &&
+                tp_big->traceRouteProbeHistoryTime &&
+                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          tp_big->traceRouteCtlOwnerIndex,
+                                          tp_big->traceRouteCtlOwnerIndexLen) &&
+                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          tp_big->traceRouteCtlTestName,
+                                          tp_big->traceRouteCtlTestNameLen) &&
+                snmp_varlist_add_variable(
+                    &vars, NULL, 0, ASN_UNSIGNED,
+                    &tp_big->traceRouteProbeHistoryIndex,
+                    sizeof(tp_big->traceRouteProbeHistoryIndex)) &&
+                snmp_varlist_add_variable(
+                    &vars, NULL, 0, ASN_UNSIGNED,
+                    &tp_big->traceRouteProbeHistoryHopIndex,
+                    sizeof(tp_big->traceRouteProbeHistoryHopIndex)) &&
+                snmp_varlist_add_variable(
+                    &vars, NULL, 0, ASN_UNSIGNED,
+                    &tp_big->traceRouteProbeHistoryProbeIndex,
+                    sizeof(tp_big->traceRouteProbeHistoryProbeIndex))) {
+                if (header_complex_add_data(
+                        &traceRouteProbeHistoryTableStorage, vars,
+                        tp_big) == NULL)
+                    free_traceRouteProbeHistoryTable_data(tp_big);
+            } else {
+                snmp_free_varbind(vars);
+                free_traceRouteProbeHistoryTable_data(tp_big);
+            }
         }
         store_traceRouteProbeHistoryTable(0, 0, NULL, NULL);
         t126_clear_tr_history();
@@ -1596,14 +1679,59 @@ run_t126(void)
     {
         char            ok[] =
             "\"lo\" \"thok\" 4 1 \"10.0.0.2\" 5 15 10 200 4 3 0x07d00102";
-        char           *over =
-            t126_fmt_with_hex("\"lo\" \"thover\" 1 1 ", 2100,
-                              " 5 15 10 200 4 4 0x07d00102");
+        struct traceRouteHopsTable_data *th_big;
 
         parse_traceRouteHopsTable("traceRouteHopsTable", ok);
-        if (over) {
-            parse_traceRouteHopsTable("traceRouteHopsTable", over);
-            free(over);
+        th_big = SNMP_MALLOC_TYPEDEF(struct traceRouteHopsTable_data);
+        if (th_big) {
+            netsnmp_variable_list *vars = NULL;
+
+            th_big->traceRouteCtlOwnerIndex = strdup("lo");
+            th_big->traceRouteCtlOwnerIndexLen = 2;
+            th_big->traceRouteCtlTestName = strdup("thover");
+            th_big->traceRouteCtlTestNameLen = 6;
+            th_big->traceRouteHopsHopIndex = 1;
+            th_big->traceRouteHopsIpTgtAddressType = 1;
+            th_big->traceRouteHopsIpTgtAddressLen = 2100;
+            th_big->traceRouteHopsIpTgtAddress =
+                malloc(th_big->traceRouteHopsIpTgtAddressLen);
+            if (th_big->traceRouteHopsIpTgtAddress)
+                memset(th_big->traceRouteHopsIpTgtAddress, '\x0a',
+                       th_big->traceRouteHopsIpTgtAddressLen);
+            th_big->traceRouteHopsMinRtt = 5;
+            th_big->traceRouteHopsMaxRtt = 15;
+            th_big->traceRouteHopsAverageRtt = 10;
+            th_big->traceRouteHopsRttSumOfSquares = 200;
+            th_big->traceRouteHopsSentProbes = 4;
+            th_big->traceRouteHopsProbeResponses = 4;
+            th_big->traceRouteHopsLastGoodProbeLen = 4;
+            th_big->traceRouteHopsLastGoodProbe =
+                malloc(th_big->traceRouteHopsLastGoodProbeLen);
+            if (th_big->traceRouteHopsLastGoodProbe)
+                memcpy(th_big->traceRouteHopsLastGoodProbe, "\x07\xd0\x01\x02",
+                       4);
+            th_big->storageType = ST_NONVOLATILE;
+            if (th_big->traceRouteCtlOwnerIndex &&
+                th_big->traceRouteCtlTestName &&
+                th_big->traceRouteHopsIpTgtAddress &&
+                th_big->traceRouteHopsLastGoodProbe &&
+                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          th_big->traceRouteCtlOwnerIndex,
+                                          th_big->traceRouteCtlOwnerIndexLen) &&
+                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                          th_big->traceRouteCtlTestName,
+                                          th_big->traceRouteCtlTestNameLen) &&
+                snmp_varlist_add_variable(
+                    &vars, NULL, 0, ASN_UNSIGNED,
+                    &th_big->traceRouteHopsHopIndex,
+                    sizeof(th_big->traceRouteHopsHopIndex))) {
+                if (header_complex_add_data(&traceRouteHopsTableStorage,
+                                            vars, th_big) == NULL)
+                    free_traceRouteHopsTable_data(th_big);
+            } else {
+                snmp_free_varbind(vars);
+                free_traceRouteHopsTable_data(th_big);
+            }
         }
         store_traceRouteHopsTable(0, 0, NULL, NULL);
         t126_clear_tr_hops();
@@ -2237,6 +2365,9 @@ run_t126(void)
                 t126_find_line_payload(content, "traceRouteCtlTable ", NULL,
                                        &llen);
 
+            OK(tr_big != NULL &&
+               tr_big->traceRouteCtlRowStatus == RS_ACTIVE,
+               "store_traceRouteCtlTable preserves live active row status");
             OK(payload != NULL && llen > SNMP_MAXBUF &&
                strstr(payload, "\"tbig\"") != NULL,
                "store_traceRouteCtlTable persists >4096-byte row cleanly");
@@ -2252,7 +2383,8 @@ run_t126(void)
                    rtr->traceRouteCtlDescr != NULL &&
                    (unsigned char)rtr->traceRouteCtlDescr[0] == '\x0a' &&
                    (unsigned char)rtr->traceRouteCtlDescr[2099] == '\x0a' &&
-                   rtr->traceRouteProbeHistoryMaxIndex == 88,
+                   rtr->traceRouteProbeHistoryMaxIndex == 88 &&
+                   rtr->traceRouteCtlRowStatus == RS_ACTIVE,
                    "parse_traceRouteCtlTable reloads >4096-byte row intact");
                 free(payload);
             }
@@ -2267,7 +2399,7 @@ run_t126(void)
 
             OK(line != NULL && strstr(line, "\"trok\"") != NULL &&
                strstr(content, "trover") == NULL,
-               "store_traceRouteResultsTable persists valid row and drops oversized row");
+               "store_traceRouteResultsTable persists valid row and parse rejects oversized row");
             if (line) {
                 parse_traceRouteResultsTable("traceRouteResultsTable", line);
                 free(line);
