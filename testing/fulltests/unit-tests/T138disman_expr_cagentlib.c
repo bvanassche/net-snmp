@@ -3075,6 +3075,15 @@ test_main(void)
         }
     }
 
+    {
+        netsnmp_tdata_row *or_cd = expObject_createRow("o138", "or_cd", 1, 0);
+        struct expObject *oc = or_cd ? (struct expObject *)or_cd->data : NULL;
+
+        OK(oc != NULL && oc->expObjCond_len == 2 &&
+           oc->expObjCond[0] == 0 && oc->expObjCond[1] == 0,
+           "expObject_createRow initializes expObjConditional to zeroDotZero");
+        expObject_removeEntry(or_cd);
+    }
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();

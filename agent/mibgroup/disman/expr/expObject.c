@@ -143,6 +143,9 @@ expObject_createRow( const char *expOwner, const char *expName, u_long expIndex,
     memcpy(entry->expObjDeltaD, _exp_sysUpTime_inst,
            sizeof(_exp_sysUpTime_inst));
     entry->expObjDeltaD_len        = OID_LENGTH(_exp_sysUpTime_inst);
+    entry->expObjCond[0]           = 0;
+    entry->expObjCond[1]           = 0;
+    entry->expObjCond_len          = 2;
     entry->expObjectSampleType     = 1;  /* absoluteValue */
     entry->expObjDiscontinuityType = 1;  /* timeTicks     */
     if (fixed)
