@@ -1640,6 +1640,121 @@ init_schedTable();
             }
         }
 
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+        {
+            netsnmp_session *before_ss;
+            netsnmp_tdata_row *co_row;
+            struct schedTable_entry *co_entry;
+            netsnmp_agent_session asp;
+            netsnmp_pdu *pdu;
+            netsnmp_request_info *req1, *req2;
+            netsnmp_table_request_info *ti1, *ti2;
+            netsnmp_variable_list vb1, vb2;
+            int before_port;
+
+            before_ss = netsnmp_callback_open(0, NULL, NULL, NULL);
+            before_port = before_ss ? before_ss->local_port : 0;
+            if (before_ss)
+                snmp_close(before_ss);
+
+            co_row = schedTable_createEntry("o136", "coalesce");
+            co_entry = (co_row && co_row->data) ?
+                (struct schedTable_entry *)co_row->data : NULL;
+            pdu = snmp_pdu_create(SNMP_MSG_SET);
+            reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            req1 = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            req2 = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            ti1 = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            ti2 = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+            if (before_port > 0 && co_entry && pdu && reqinfo &&
+                req1 && req2 && ti1 && ti2) {
+                co_entry->schedStorageType = ST_VOLATILE;
+                co_entry->flags = SCHEDULE_FLAG_VALID;
+#ifndef NETSNMP_DISABLE_SNMPV3
+                pdu->version = SNMP_VERSION_3;
+                pdu->securityModel = SNMP_SEC_MODEL_USM;
+                pdu->securityLevel = SNMP_SEC_LEVEL_AUTHNOPRIV;
+                pdu->securityName = strdup("initial");
+                pdu->securityNameLen = pdu->securityName ?
+                    strlen(pdu->securityName) : 0;
+#elif !defined(NETSNMP_DISABLE_SNMPV2C)
+                pdu->version = SNMP_VERSION_2c;
+                pdu->community = (u_char *)strdup("priv");
+                pdu->community_len = pdu->community ? 4 : 0;
+#else
+                pdu->version = SNMP_VERSION_1;
+                pdu->community = (u_char *)strdup("priv");
+                pdu->community_len = pdu->community ? 4 : 0;
+#endif
+                memset(&asp, 0, sizeof(asp));
+                asp.pdu = pdu;
+                reqinfo->asp = &asp;
+                reqinfo->mode = MODE_SET_COMMIT;
+
+                ti1->colnum = COLUMN_SCHEDDESCR;
+                snmp_varlist_add_variable(&ti1->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&ti1->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "coalesce", 8);
+                netsnmp_request_add_list_data(
+                    req1, netsnmp_create_data_list(TABLE_HANDLER_NAME, ti1,
+                                                   NULL));
+                netsnmp_insert_tdata_row(req1, co_row);
+                memset(&vb1, 0, sizeof(vb1));
+                snmp_set_var_typed_value(&vb1, ASN_OCTET_STR, "d1", 2);
+                req1->requestvb = &vb1;
+
+                ti2->colnum = COLUMN_SCHEDCONTEXTNAME;
+                snmp_varlist_add_variable(&ti2->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&ti2->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "coalesce", 8);
+                netsnmp_request_add_list_data(
+                    req2, netsnmp_create_data_list(TABLE_HANDLER_NAME, ti2,
+                                                   NULL));
+                netsnmp_insert_tdata_row(req2, co_row);
+                memset(&vb2, 0, sizeof(vb2));
+                snmp_set_var_typed_value(&vb2, ASN_OCTET_STR, "c1", 2);
+                req2->requestvb = &vb2;
+                req1->next = req2;
+
+                schedTable_handler(handler, reginfo, reqinfo, req1);
+                OK(co_entry->session != NULL &&
+                   (co_entry->flags & SCHEDULE_FLAG_OWN_SESSION) != 0 &&
+                   co_entry->session->local_port == before_port + 1 &&
+                   strcmp(co_entry->schedDescr, "d1") == 0 &&
+                   strcmp(co_entry->schedContextName, "c1") == 0,
+                   "schedTable_handler COMMIT updates owner session once per entry per PDU");
+
+                snmp_reset_var_buffers(&vb1);
+                snmp_reset_var_buffers(&vb2);
+            } else {
+                OK(0, "setup coalesced COMMIT session update test");
+            }
+            if (ti1) {
+                snmp_free_varbind(ti1->indexes);
+                free(ti1);
+            }
+            if (ti2) {
+                snmp_free_varbind(ti2->indexes);
+                free(ti2);
+            }
+            if (req1) {
+                netsnmp_free_request_data_sets(req1);
+                free(req1);
+            }
+            if (req2) {
+                netsnmp_free_request_data_sets(req2);
+                free(req2);
+            }
+            free(reqinfo);
+            if (pdu)
+                snmp_free_pdu(pdu);
+            if (co_row)
+                schedTable_removeEntry(co_row);
+        }
+#endif
+
         netsnmp_handler_registration_free(reginfo);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
@@ -1692,6 +1807,51 @@ init_schedTable();
             snmp_close(srv_own);
     }
 #endif
+
+    {
+        static oid          sched_oid[] = { 1, 3, 6, 1, 2, 1, 63, 1, 2 };
+        netsnmp_handler_registration *ro_reg;
+        netsnmp_tdata_row  *mt_row;
+        struct schedTable_entry *mte;
+        netsnmp_agent_request_info *get_ri;
+        netsnmp_request_info *get_req;
+        netsnmp_variable_list get_vb;
+
+        ro_reg = netsnmp_create_handler_registration("schedTable",
+                                                     schedTable_handler,
+                                                     sched_oid,
+                                                     OID_LENGTH(sched_oid),
+                                                     HANDLER_CAN_RONLY);
+        mt_row = schedTable_createEntry("o136", "missing_tinfo");
+        mte = (mt_row && mt_row->data) ?
+            (struct schedTable_entry *)mt_row->data : NULL;
+        get_ri = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+        get_req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+        if (ro_reg && mte && get_ri && get_req) {
+            mte->flags = SCHEDULE_FLAG_VALID;
+            memset(&get_vb, 0, sizeof(get_vb));
+            get_req->requestvb = &get_vb;
+            netsnmp_request_add_list_data(
+                get_req, netsnmp_create_data_list(TABLE_CONTAINER_ROW, mt_row,
+                                                  NULL));
+            get_ri->mode = MODE_GET;
+            schedTable_handler(ro_reg->handler, ro_reg, get_ri, get_req);
+            OK(get_req->status == SNMP_ERR_GENERR,
+               "schedTable_handler MODE_GET returns GENERR when table info is NULL");
+            snmp_reset_var_buffers(&get_vb);
+        } else {
+            OK(0, "setup MODE_GET missing tinfo test");
+        }
+        if (get_req) {
+            netsnmp_free_request_data_sets(get_req);
+            free(get_req);
+        }
+        free(get_ri);
+        if (mt_row)
+            schedTable_removeEntry(mt_row);
+        if (ro_reg)
+            netsnmp_handler_registration_free(ro_reg);
+    }
 
     shutdown_schedConf();
     OK(schedule_table != NULL,
