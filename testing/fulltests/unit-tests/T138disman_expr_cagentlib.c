@@ -2802,6 +2802,31 @@ test_main(void)
            "parse_expression rejects expression without body");
     }
 
+#ifndef NETSNMP_DISABLE_MIB_LOADING
+    {
+        oid probe_oid[MAX_OID_LEN];
+        size_t probe_len = MAX_OID_LEN;
+
+        if (snmp_parse_oid("SNMPv2-MIB::sysUpTime.0", probe_oid, &probe_len)) {
+            char e_submod[] = "exp_submod sysUpTime.0-SNMPv2-MIB::sysUpTime.0";
+            struct expExpression *es;
+            netsnmp_tdata_row *rs;
+
+            parse_expression("expression", e_submod);
+            es = expExpression_getEntry("snmpd.conf", "exp_submod");
+            OK(es != NULL && strcmp(es->expExpression, "$1-$2") == 0,
+               "parse_expression splits oid.0-MODULE::oid cleanly");
+            for (rs = netsnmp_tdata_row_first(expr_table_data); rs;
+                 rs = netsnmp_tdata_row_next(expr_table_data, rs)) {
+                if (rs->data == es) {
+                    expExpression_removeEntry(rs);
+                    break;
+                }
+            }
+        }
+    }
+#endif
+
 #ifndef NETSNMP_NO_WRITE_SUPPORT
     /* Out-of-order expObject before expExpression SET syncs expPrefix */
     {

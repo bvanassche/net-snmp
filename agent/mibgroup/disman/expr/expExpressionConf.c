@@ -239,12 +239,14 @@ _copy_expr_oid_token(char *cp, char *buf, size_t buf_size)
     for (p = cp; *p; p++) {
         unsigned char c = (unsigned char)*p;
 
-        if (isspace(c) || strchr("(),;\"+*/%&|^~!=<>", c))
+        if (isspace(c) || strchr("(),;\"+*/%&|^~!=<>.[]'", c))
             break;
-        if (p[0] == ':' && p[1] == ':') {
+        if (c == ':' && p[1] == ':') {
             allow_dash = 1;
             break;
         }
+        if (c == ':')
+            break;
     }
 
     while (*cp) {
