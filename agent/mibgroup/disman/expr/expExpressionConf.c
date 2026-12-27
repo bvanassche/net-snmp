@@ -368,6 +368,10 @@ parse_expression(const char *token, char *line)
         config_perror("expression name too long");
         goto err;
     }
+    if (!cp || *skip_white_const(cp) == '\0') {
+        config_perror("missing expression");
+        goto err;
+    }
     if (!expr_table_data)
         init_expr_table_data();
     if (!expObject_table_data)

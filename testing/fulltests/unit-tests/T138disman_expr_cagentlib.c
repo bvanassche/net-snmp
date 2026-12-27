@@ -2776,6 +2776,15 @@ test_main(void)
         OK(el != NULL &&
            strcmp(el->expExpression, "0x1f + '\"' + 'a'") == 0,
            "parse_expression preserves 0x hex and char constants cleanly");
+        if (el) {
+            netsnmp_variable_list *res;
+
+            strlcpy(el->expExpression, "   ", sizeof(el->expExpression));
+            res = expValue_evaluateExpression(el, NULL, 0);
+            OK(res == NULL && el->expErrorCode == EXPERRCODE_SYNTAX,
+               "expValue reports EXPERRCODE_SYNTAX for whitespace-only expression");
+            snmp_free_varbind(res);
+        }
         for (rl = netsnmp_tdata_row_first(expr_table_data); rl;
              rl = netsnmp_tdata_row_next(expr_table_data, rl)) {
             if (rl->data == el) {
@@ -2783,6 +2792,14 @@ test_main(void)
                 break;
             }
         }
+    }
+
+    {
+        char e_nobody[] = "exp_nobody   ";
+
+        parse_expression("expression", e_nobody);
+        OK(expExpression_getEntry("snmpd.conf", "exp_nobody") == NULL,
+           "parse_expression rejects expression without body");
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT

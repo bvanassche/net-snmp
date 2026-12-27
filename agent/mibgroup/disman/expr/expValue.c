@@ -2680,6 +2680,9 @@ DIGIT:
      *   expression, in the usual manner.
      */
     *exprEnd = cp1;
+    if (!exprAlDente)
+        return _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                  EXP_ERR_POS(exprRaw, cp1));
     var = _expValue_evalExpr2( exprAlDente );
     DEBUGMSGTL(( "disman:expr:eval1", "Evaluated to "));
     DEBUGMSGVAR(("disman:expr:eval1", var));
