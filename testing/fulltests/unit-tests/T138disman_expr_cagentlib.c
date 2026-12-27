@@ -2990,6 +2990,46 @@ test_main(void)
     OK(expr_table_data != NULL && expObject_table_data != NULL,
        "core shutdown preserves expression and object containers while tables hold refs");
 
+    {
+        netsnmp_tdata_row *er_err = expExpression_createRow("o138", "er_tinfo", 0);
+        struct expExpression *ee = er_err ? (struct expExpression *)er_err->data : NULL;
+
+        if (ee) {
+            static const oid err_tbl_oid[] = { 1, 3, 6, 1, 2, 1, 90, 1, 2, 2 };
+            netsnmp_subtree *err_sub =
+                netsnmp_subtree_find(err_tbl_oid, OID_LENGTH(err_tbl_oid),
+                                     NULL, "");
+            netsnmp_mib_handler *h =
+                (err_sub && err_sub->reginfo) ?
+                netsnmp_find_handler_by_name(err_sub->reginfo,
+                                             "expErrorTable") : NULL;
+            netsnmp_agent_request_info *reqinfo =
+                SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+            netsnmp_request_info *req =
+                SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+            netsnmp_variable_list vb;
+
+            ee->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            ee->expErrorCount = 1;
+            memset(&vb, 0, sizeof(vb));
+            req->requestvb = &vb;
+            req->agent_req_info = reqinfo;
+            reqinfo->mode = MODE_GET;
+            netsnmp_request_add_list_data(
+                req, netsnmp_create_data_list(TABLE_CONTAINER_ROW,
+                                              er_err, NULL));
+            if (h && err_sub->reginfo)
+                h->access_method(h, err_sub->reginfo, reqinfo, req);
+            OK(h != NULL && req->status == SNMP_ERR_GENERR && req->processed,
+               "expErrorTable_handler guards NULL table info cleanly");
+            snmp_reset_var_buffers(&vb);
+            netsnmp_free_request_data_sets(req);
+            free(req);
+            free(reqinfo);
+            expExpression_removeEntry(er_err);
+        }
+    }
+
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();

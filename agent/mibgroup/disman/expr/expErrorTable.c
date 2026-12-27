@@ -120,6 +120,10 @@ expErrorTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!tinfo) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_GENERR);
+                continue;
+            }
             if (!entry || !(entry->flags & EXP_FLAG_VALID)) {
                 netsnmp_set_request_error(reqinfo, request, SNMP_NOSUCHINSTANCE);
                 continue;
