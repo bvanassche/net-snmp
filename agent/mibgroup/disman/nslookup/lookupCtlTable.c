@@ -721,6 +721,11 @@ add_result(struct lookupTable_data *item, int index,
     temp->lookupCtlOperationName[item->lookupCtlOperationNameLen] = '\0';
     temp->lookupCtlOperationNameLen = item->lookupCtlOperationNameLen;
 
+    if (data_len > 0 && !data)
+        data_len = 0;
+    if (data_len > 255)
+        data_len = 255;
+
     temp->lookupResultsAddressType = iatype;
     temp->lookupResultsAddress = malloc(data_len + 1);
     if (temp->lookupResultsAddress == NULL) {
