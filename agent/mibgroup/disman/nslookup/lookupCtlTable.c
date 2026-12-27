@@ -108,6 +108,10 @@ int modify_lookupCtlRc(struct lookupTable_data *thedata, long val);
 
 static int      lookupCtl_initialized;
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+static void     lookup_cleanup_pending_ops(void);
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
+
 void
 init_lookupCtlTable(void)
 {
@@ -141,6 +145,9 @@ init_lookupCtlTable(void)
 void
 shutdown_lookupCtlTable(void)
 {
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    lookup_cleanup_pending_ops();
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
     if (lookupCtl_initialized) {
         snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
                                  SNMP_CALLBACK_STORE_DATA,
@@ -178,13 +185,13 @@ create_lookupTable_data(void)
     StorageNew = SNMP_MALLOC_STRUCT(lookupTable_data);
     if (StorageNew == NULL) {
         snmp_log(LOG_ERR, "Out of memory in nslookup-mib/create_lookupTable_data\n");
-        exit(1);
+        return NULL;
     }
     StorageNew->lookupCtlTargetAddress = strdup("");
     if (StorageNew->lookupCtlTargetAddress == NULL) {
         free(StorageNew);
         snmp_log(LOG_ERR, "Out of memory in nslookup-mib/create_lookupTable_data\n");
-        exit(1);
+        return NULL;
     }
     StorageNew->lookupCtlTargetAddressLen = 0;
     StorageNew->lookupCtlOperStatus = 2L;
@@ -601,8 +608,10 @@ var_lookupCtlTable(struct variable *vp,
     if ((StorageTmp =
          header_complex(lookupCtlTableStorage, vp, name, length, exact,
                         var_len, write_method)) == NULL) {
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         if (vp->magic == COLUMN_LOOKUPCTLROWSTATUS)
             *write_method = write_lookupCtlRowStatus;
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
         return NULL;
     }
 
@@ -1156,196 +1165,6 @@ lookupResultsTable_del(struct lookupTable_data *thedata)
 
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-int
-write_lookupCtlTargetAddressType(int action,
-                                 u_char * var_val,
-                                 u_char var_val_type,
-                                 size_t var_val_len,
-                                 u_char * statP, oid * name,
-                                 size_t name_len)
-{
-    static size_t   tmpvar;
-    struct lookupTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(lookupCtlTable_variables_oid) +
-                    3 - 1);
-
-    if ((StorageTmp =
-         header_complex(lookupCtlTableStorage, NULL,
-                        &name[sizeof(lookupCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;     /* remove if you support creation here */
-    }
-
-    if (StorageTmp && StorageTmp->storagetype == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->lookupCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_INTEGER) {
-            snmp_log(LOG_ERR,
-                     "write to lookupCtlTargetAddressType not ASN_INTEGER\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-    case ACTION:
-        /*
-         * The variable has been stored in objid for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case
-         */
-        tmpvar = StorageTmp->lookupCtlTargetAddressType;
-        StorageTmp->lookupCtlTargetAddressType = *((long *) var_val);
-        break;
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        StorageTmp->lookupCtlTargetAddressType = tmpvar;
-        break;
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-
-        /** set up to save persistent store */
-        snmp_store_needed(NULL);
-
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
-int
-write_lookupCtlTargetAddress(int action,
-                             u_char * var_val,
-                             u_char var_val_type,
-                             size_t var_val_len,
-                             u_char * statP, oid * name, size_t name_len)
-{
-    static char    *tmpvar = NULL;
-    static size_t   tmplen;
-    struct lookupTable_data *StorageTmp = NULL;
-    size_t          newlen =
-        name_len - (OID_LENGTH(lookupCtlTable_variables_oid) +
-                    3 - 1);
-    if ((StorageTmp =
-         header_complex(lookupCtlTableStorage, NULL,
-                        &name[sizeof(lookupCtlTable_variables_oid) /
-                              sizeof(oid) + 3 - 1], &newlen, 1, NULL,
-                        NULL)) == NULL) {
-        if (action == COMMIT) {
-            SNMP_FREE(tmpvar);
-            return SNMP_ERR_NOERROR;
-        }
-        return SNMP_ERR_NOSUCHNAME;     /* remove if you support creation here */
-    }
-
-    if (StorageTmp && StorageTmp->storagetype == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    if (StorageTmp && StorageTmp->lookupCtlRowStatus == RS_ACTIVE) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    switch (action) {
-    case RESERVE1:
-        if (var_val_type != ASN_OCTET_STR) {
-            snmp_log(LOG_ERR,
-                     "write to lookupCtlTargetAddress not ASN_OCTET_STR\n");
-            return SNMP_ERR_WRONGTYPE;
-        }
-        break;
-
-    case RESERVE2:
-        /*
-         * memory reservation, final preparation... 
-         */
-        break;
-
-    case FREE:
-        /*
-         * Release any resources that have been allocated 
-         */
-        break;
-
-    case ACTION:
-        /*
-         * The variable has been stored in long_ret for
-         * you to use, and you have just been asked to do something with
-         * it.  Note that anything done here must be reversible in the UNDO case
-         */
-        tmpvar = StorageTmp->lookupCtlTargetAddress;
-        tmplen = StorageTmp->lookupCtlTargetAddressLen;
-
-        if ((StorageTmp->lookupCtlTargetAddress =
-             (char *) malloc(var_val_len + 1)) == NULL) {
-            snmp_log(LOG_ERR, "Out of memory in nslookup-mib/write_lookupCtlTargetAddress\n");
-            exit(1);
-        }
-        memcpy(StorageTmp->lookupCtlTargetAddress, var_val, var_val_len);
-        StorageTmp->lookupCtlTargetAddress[var_val_len] = '\0';
-        StorageTmp->lookupCtlTargetAddressLen = var_val_len;
-
-        break;
-
-    case UNDO:
-        /*
-         * Back out any changes made in the ACTION case 
-         */
-        free(StorageTmp->lookupCtlTargetAddress);
-        StorageTmp->lookupCtlTargetAddress = NULL;
-        StorageTmp->lookupCtlTargetAddress = tmpvar;
-        StorageTmp->lookupCtlTargetAddressLen = tmplen;
-
-        break;
-
-    case COMMIT:
-        /*
-         * Things are working well, so it's now safe to make the change
-         * permanently.  Make sure that anything done here can't fail! 
-         */
-
-        free(tmpvar);
-        tmpvar = NULL;
-
-        /** set up to save persistent store */
-        snmp_store_needed(NULL);
-
-        break;
-    }
-    return SNMP_ERR_NOERROR;
-}
-
-
-
 struct lookup_rowstatus_op {
     oid             name[MAX_OID_LEN];
     size_t          name_len;
@@ -1357,8 +1176,22 @@ struct lookup_rowstatus_op {
     struct lookup_rowstatus_op *next;
 };
 
-static struct lookup_rowstatus_op *lookup_rowstatus_ops;
+struct lookup_col_op {
+    oid             name[MAX_OID_LEN];
+    size_t          name_len;
+    unsigned int    colnum;
+    long            old_addr_type;
+    long            new_addr_type;
+    char           *old_addr;
+    size_t          old_addr_len;
+    char           *new_addr;
+    size_t          new_addr_len;
+    int             modified_existing;
+    struct lookup_col_op *next;
+};
 
+static struct lookup_rowstatus_op *lookup_rowstatus_ops;
+static struct lookup_col_op *lookup_col_ops;
 
 static struct lookup_rowstatus_op *
 lookup_rowstatus_find_op(const oid * name, size_t name_len)
@@ -1386,6 +1219,226 @@ lookup_rowstatus_remove_op(struct lookup_rowstatus_op *target)
             return;
         }
     }
+}
+
+static struct lookup_col_op *
+lookup_col_find_op(const oid *name, size_t name_len)
+{
+    struct lookup_col_op *cop;
+
+    for (cop = lookup_col_ops; cop != NULL; cop = cop->next) {
+        if (cop->name_len == name_len &&
+            snmp_oid_compare(cop->name, cop->name_len, name, name_len) == 0)
+            return cop;
+    }
+    return NULL;
+}
+
+static void
+lookup_col_remove_op(struct lookup_col_op *target)
+{
+    struct lookup_col_op **pp;
+
+    for (pp = &lookup_col_ops; *pp != NULL; pp = &(*pp)->next) {
+        if (*pp == target) {
+            *pp = target->next;
+            SNMP_FREE(target->old_addr);
+            SNMP_FREE(target->new_addr);
+            free(target);
+            return;
+        }
+    }
+}
+
+static void
+lookup_cleanup_pending_ops(void)
+{
+    while (lookup_rowstatus_ops != NULL) {
+        struct lookup_rowstatus_op *op = lookup_rowstatus_ops;
+
+        lookup_rowstatus_ops = op->next;
+        if (op->storage_new != NULL && !op->added_to_table)
+            free_lookupTable_data(op->storage_new);
+        free(op);
+    }
+    while (lookup_col_ops != NULL)
+        lookup_col_remove_op(lookup_col_ops);
+}
+
+int
+write_lookupCtlTargetAddressType(int action,
+                                 u_char * var_val,
+                                 u_char var_val_type,
+                                 size_t var_val_len,
+                                 u_char * statP, oid * name,
+                                 size_t name_len)
+{
+    struct lookupTable_data *StorageTmp = NULL;
+    struct lookup_col_op *cop;
+    size_t          pfx_len = OID_LENGTH(lookupCtlTable_variables_oid) + 2;
+    size_t          newlen;
+
+    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+        return SNMP_ERR_NOSUCHNAME;
+
+    newlen = name_len - pfx_len;
+    StorageTmp = header_complex(lookupCtlTableStorage, NULL,
+                                &name[pfx_len], &newlen, 1, NULL, NULL);
+
+    if (action == FREE || action == UNDO || action == COMMIT) {
+        cop = lookup_col_find_op(name, name_len);
+        if (action == UNDO && cop && cop->modified_existing &&
+            StorageTmp != NULL) {
+            StorageTmp->lookupCtlTargetAddressType = cop->old_addr_type;
+        }
+        if (cop)
+            lookup_col_remove_op(cop);
+        if (action == COMMIT && StorageTmp != NULL)
+            snmp_store_needed(NULL);
+        return SNMP_ERR_NOERROR;
+    }
+
+    if (StorageTmp && StorageTmp->storagetype == ST_READONLY)
+        return SNMP_ERR_NOTWRITABLE;
+    if (StorageTmp && StorageTmp->lookupCtlRowStatus == RS_ACTIVE &&
+        action == RESERVE1)
+        return SNMP_ERR_NOTWRITABLE;
+
+    switch (action) {
+    case RESERVE1:
+        if (StorageTmp == NULL)
+            return SNMP_ERR_NOSUCHNAME;
+        if (var_val_type != ASN_INTEGER || var_val == NULL ||
+            var_val_len != sizeof(long)) {
+            snmp_log(LOG_ERR,
+                     "write to lookupCtlTargetAddressType not ASN_INTEGER\n");
+            return SNMP_ERR_WRONGTYPE;
+        }
+        break;
+
+    case RESERVE2:
+        if (lookup_col_find_op(name, name_len) != NULL)
+            return SNMP_ERR_INCONSISTENTVALUE;
+        cop = calloc(1, sizeof(*cop));
+        if (!cop)
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        memcpy(cop->name, name, name_len * sizeof(oid));
+        cop->name_len = name_len;
+        cop->colnum = COLUMN_LOOKUPCTLTARGETADDRESSTYPE;
+        memcpy(&cop->new_addr_type, var_val, sizeof(cop->new_addr_type));
+        cop->next = lookup_col_ops;
+        lookup_col_ops = cop;
+        break;
+
+    case ACTION:
+        cop = lookup_col_find_op(name, name_len);
+        if (!cop)
+            return SNMP_ERR_GENERR;
+        if (StorageTmp == NULL)
+            return SNMP_ERR_NOCREATION;
+        if (StorageTmp->lookupCtlRowStatus == RS_ACTIVE)
+            return SNMP_ERR_NOTWRITABLE;
+        cop->old_addr_type = StorageTmp->lookupCtlTargetAddressType;
+        cop->modified_existing = 1;
+        StorageTmp->lookupCtlTargetAddressType = cop->new_addr_type;
+        break;
+    }
+    return SNMP_ERR_NOERROR;
+}
+
+int
+write_lookupCtlTargetAddress(int action,
+                             u_char * var_val,
+                             u_char var_val_type,
+                             size_t var_val_len,
+                             u_char * statP, oid * name, size_t name_len)
+{
+    struct lookupTable_data *StorageTmp = NULL;
+    struct lookup_col_op *cop;
+    size_t          pfx_len = OID_LENGTH(lookupCtlTable_variables_oid) + 2;
+    size_t          newlen;
+
+    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+        return SNMP_ERR_NOSUCHNAME;
+
+    newlen = name_len - pfx_len;
+    StorageTmp = header_complex(lookupCtlTableStorage, NULL,
+                                &name[pfx_len], &newlen, 1, NULL, NULL);
+
+    if (action == FREE || action == UNDO || action == COMMIT) {
+        cop = lookup_col_find_op(name, name_len);
+        if (action == UNDO && cop && cop->modified_existing &&
+            StorageTmp != NULL) {
+            free(StorageTmp->lookupCtlTargetAddress);
+            StorageTmp->lookupCtlTargetAddress = cop->old_addr;
+            StorageTmp->lookupCtlTargetAddressLen = cop->old_addr_len;
+            cop->old_addr = NULL;
+        }
+        if (cop)
+            lookup_col_remove_op(cop);
+        if (action == COMMIT && StorageTmp != NULL)
+            snmp_store_needed(NULL);
+        return SNMP_ERR_NOERROR;
+    }
+
+    if (StorageTmp && StorageTmp->storagetype == ST_READONLY)
+        return SNMP_ERR_NOTWRITABLE;
+    if (StorageTmp && StorageTmp->lookupCtlRowStatus == RS_ACTIVE &&
+        action == RESERVE1)
+        return SNMP_ERR_NOTWRITABLE;
+
+    switch (action) {
+    case RESERVE1:
+        if (StorageTmp == NULL)
+            return SNMP_ERR_NOSUCHNAME;
+        if (var_val_type != ASN_OCTET_STR) {
+            snmp_log(LOG_ERR,
+                     "write to lookupCtlTargetAddress not ASN_OCTET_STR\n");
+            return SNMP_ERR_WRONGTYPE;
+        }
+        if (var_val_len > 0 && var_val == NULL)
+            return SNMP_ERR_WRONGLENGTH;
+        break;
+
+    case RESERVE2:
+        if (lookup_col_find_op(name, name_len) != NULL)
+            return SNMP_ERR_INCONSISTENTVALUE;
+        cop = calloc(1, sizeof(*cop));
+        if (!cop)
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        cop->new_addr = malloc(var_val_len + 1);
+        if (!cop->new_addr) {
+            free(cop);
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
+        }
+        if (var_val_len > 0)
+            memcpy(cop->new_addr, var_val, var_val_len);
+        cop->new_addr[var_val_len] = '\0';
+        cop->new_addr_len = var_val_len;
+        memcpy(cop->name, name, name_len * sizeof(oid));
+        cop->name_len = name_len;
+        cop->colnum = COLUMN_LOOKUPCTLTARGETADDRESS;
+        cop->next = lookup_col_ops;
+        lookup_col_ops = cop;
+        break;
+
+    case ACTION:
+        cop = lookup_col_find_op(name, name_len);
+        if (!cop)
+            return SNMP_ERR_GENERR;
+        if (StorageTmp == NULL)
+            return SNMP_ERR_NOCREATION;
+        if (StorageTmp->lookupCtlRowStatus == RS_ACTIVE)
+            return SNMP_ERR_NOTWRITABLE;
+        cop->old_addr = StorageTmp->lookupCtlTargetAddress;
+        cop->old_addr_len = StorageTmp->lookupCtlTargetAddressLen;
+        cop->modified_existing = 1;
+        StorageTmp->lookupCtlTargetAddress = cop->new_addr;
+        StorageTmp->lookupCtlTargetAddressLen = cop->new_addr_len;
+        cop->new_addr = NULL;
+        break;
+    }
+    return SNMP_ERR_NOERROR;
 }
 
 int
@@ -1503,7 +1556,7 @@ write_lookupCtlRowStatus(int action,
         }
         op = calloc(1, sizeof(*op));
         if (!op) {
-            return SNMP_ERR_GENERR;
+            return SNMP_ERR_RESOURCEUNAVAILABLE;
         }
         memcpy(op->name, name, name_len * sizeof(oid));
         op->name_len = name_len;
@@ -1539,14 +1592,14 @@ write_lookupCtlRowStatus(int action,
             if (!StorageNew) {
                 snmp_free_varbind(vars);
                 free(op);
-                return SNMP_ERR_GENERR;
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
             }
             StorageNew->lookupCtlOwnerIndex = malloc(vp->val_len + 1);
             if (!StorageNew->lookupCtlOwnerIndex) {
                 free_lookupTable_data(StorageNew);
                 snmp_free_varbind(vars);
                 free(op);
-                return SNMP_ERR_GENERR;
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
             }
             memcpy(StorageNew->lookupCtlOwnerIndex, vp->val.string,
                    vp->val_len);
@@ -1559,7 +1612,7 @@ write_lookupCtlRowStatus(int action,
                 free_lookupTable_data(StorageNew);
                 snmp_free_varbind(vars);
                 free(op);
-                return SNMP_ERR_GENERR;
+                return SNMP_ERR_RESOURCEUNAVAILABLE;
             }
             memcpy(StorageNew->lookupCtlOperationName, vp->val.string,
                    vp->val_len);

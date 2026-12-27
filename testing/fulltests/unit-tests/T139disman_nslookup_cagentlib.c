@@ -262,10 +262,123 @@ test_main(void)
                 OK(0, "allocate lookupTable_data");
             }
         }
-
-        shutdown_lookupResultsTable();
-        shutdown_lookupCtlTable();
     }
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+    {
+        /* Multi-row TargetAddress SET+UNDO without static buffer aliasing */
+        oid u1_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'u', '0', 2, 'u', '1' };
+        oid u1_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'u', '0', 2, 'u', '1' };
+        oid u1_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'u', '0', 2, 'u', '1' };
+        oid u2_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'u', '0', 2, 'u', '2' };
+        oid u2_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'u', '0', 2, 'u', '2' };
+        oid u2_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'u', '0', 2, 'u', '2' };
+        long val_cw = RS_CREATEANDWAIT;
+        long at_ipv4 = 1, at_dns = 16, at_ipv6 = 2;
+        struct lookupTable_data *d1 = NULL, *d2 = NULL;
+        struct header_complex_index *hc;
+        int rc;
+
+        rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                      sizeof(val_cw), NULL, u1_rs, OID_LENGTH(u1_rs));
+        rc |= write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u2_rs, OID_LENGTH(u2_rs));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u1_rs, OID_LENGTH(u1_rs));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u2_rs, OID_LENGTH(u2_rs));
+        rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u1_rs, OID_LENGTH(u1_rs));
+        rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u2_rs, OID_LENGTH(u2_rs));
+        rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u1_rs, OID_LENGTH(u1_rs));
+        rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, u2_rs, OID_LENGTH(u2_rs));
+
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, u2_ta, OID_LENGTH(u2_ta));
+
+        rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&at_ipv4, ASN_INTEGER,
+                                               sizeof(at_ipv4), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&at_dns, ASN_INTEGER,
+                                               sizeof(at_dns), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&at_ipv4, ASN_INTEGER,
+                                               sizeof(at_ipv4), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&at_dns, ASN_INTEGER,
+                                               sizeof(at_dns), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&at_ipv4, ASN_INTEGER,
+                                               sizeof(at_ipv4), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&at_dns, ASN_INTEGER,
+                                               sizeof(at_dns), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&at_ipv4, ASN_INTEGER,
+                                               sizeof(at_ipv4), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&at_dns, ASN_INTEGER,
+                                               sizeof(at_dns), NULL, u2_at, OID_LENGTH(u2_at));
+
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"new1", ASN_OCTET_STR,
+                                           4, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"new2", ASN_OCTET_STR,
+                                           4, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"new1", ASN_OCTET_STR,
+                                           4, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"new2", ASN_OCTET_STR,
+                                           4, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"new1", ASN_OCTET_STR,
+                                           4, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"new2", ASN_OCTET_STR,
+                                           4, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u2_at, OID_LENGTH(u2_at));
+        rc |= write_lookupCtlTargetAddress(UNDO, (u_char *)"new1", ASN_OCTET_STR,
+                                           4, NULL, u1_ta, OID_LENGTH(u1_ta));
+        rc |= write_lookupCtlTargetAddress(UNDO, (u_char *)"new2", ASN_OCTET_STR,
+                                           4, NULL, u2_ta, OID_LENGTH(u2_ta));
+        rc |= write_lookupCtlTargetAddressType(UNDO, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u1_at, OID_LENGTH(u1_at));
+        rc |= write_lookupCtlTargetAddressType(UNDO, (u_char *)&at_ipv6, ASN_INTEGER,
+                                               sizeof(at_ipv6), NULL, u2_at, OID_LENGTH(u2_at));
+
+        for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
+            struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
+            if (p && strcmp(p->lookupCtlOperationName, "u1") == 0)
+                d1 = p;
+            else if (p && strcmp(p->lookupCtlOperationName, "u2") == 0)
+                d2 = p;
+        }
+        OK(rc == SNMP_ERR_NOERROR && d1 != NULL && d2 != NULL &&
+           strcmp(d1->lookupCtlTargetAddress, "orig1") == 0 &&
+           strcmp(d2->lookupCtlTargetAddress, "orig2") == 0 &&
+           d1->lookupCtlTargetAddressType == 1 &&
+           d2->lookupCtlTargetAddressType == 16 &&
+           d1->lookupCtlTargetAddress != d2->lookupCtlTargetAddress,
+           "multi-row write_lookupCtlTargetAddress/Type UNDO restores distinct values");
+    }
+#endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 
     /*
@@ -445,6 +558,9 @@ test_main(void)
             OK(1, "skip T139 persistent round-trip without temp dir");
         }
     }
+
+    shutdown_lookupResultsTable();
+    shutdown_lookupCtlTable();
 
     (void)ctl;
     snmp_shutdown("T139nslookup");
