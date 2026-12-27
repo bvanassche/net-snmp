@@ -22,6 +22,7 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 
+netsnmp_feature_require(date_n_time);
 netsnmp_feature_require(header_complex_find_entry);
 netsnmp_feature_require(snmpd_unregister_config_handler);
 
