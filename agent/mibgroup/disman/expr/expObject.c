@@ -4,6 +4,7 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <ctype.h>
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
@@ -600,4 +601,29 @@ out:
     snmp_free_varbind(new_dvars);
     snmp_free_varbind(new_cvars);
     expObject_release(obj);
+}
+
+/*
+ * Reads one persistent string token into buf. Returns 1 upon success, 0 if
+ * there is no token and -1 if the token is invalid, does not fit in buf or
+ * includes a NUL byte.
+ */
+int
+expObject_read_str(char **linep, char *buf, size_t buf_size)
+{
+    const char *tok = *linep ? skip_white_const(*linep) : NULL;
+    u_char     *str = NULL;
+    size_t      len = 0;
+    int         ret = -1;
+
+    if (!tok || !*tok)
+        return 0;
+    *linep = read_config_read_octet_string(tok, &str, &len);
+    if (str && len < buf_size && !memchr(str, '\0', len)) {
+        memcpy(buf, str, len);
+        buf[len] = '\0';
+        ret = 1;
+    }
+    free(str);
+    return ret;
 }

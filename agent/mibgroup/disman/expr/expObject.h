@@ -82,4 +82,5 @@ netsnmp_tdata_row * expObject_getNext(  netsnmp_tdata_row * );
 void                expObject_getData( struct expExpression *,
                                        struct expObject * );
 void                expObject_update_ddisc_flag(struct expObject *);
+int                 expObject_read_str(char **linep, char *buf, size_t buf_size);
 #endif                          /* EXPOBJECT_H */

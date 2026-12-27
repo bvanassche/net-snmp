@@ -2593,6 +2593,31 @@ run_t126(void)
            (ee->flags & EXP_FLAG_ACTIVE) == 0,
            "parse_expETable ignores stale tmp on truncated line");
 
+        /* Reject 0x hex overflow on owner, expr, and comment */
+        {
+            char hex_owner[256];
+            char hex_expr[2 * (EXP_STR3_LEN + 8) + 64];
+
+            snprintf(hex_owner, sizeof(hex_owner), "0x");
+            memset(hex_owner + 2, '4', 66); /* 33 bytes > EXP_STR1_LEN */
+            strcpy(hex_owner + 68, " \"hxown\" \"1+1\"");
+            parse_expETable("_expETable", hex_owner);
+            OK(expExpression_getEntry("", "hxown") == NULL,
+               "parse_expETable rejects 0x hex overflow in expExpressionOwner");
+
+            {
+                size_t hlen;
+
+                strcpy(hex_expr, "\"o126\" \"hxexpr\" 0x");
+                hlen = strlen(hex_expr);
+                memset(hex_expr + hlen, '4', 2 * (EXP_STR3_LEN + 1));
+                strcpy(hex_expr + hlen + 2 * (EXP_STR3_LEN + 1), " 1 \"\"");
+            }
+            parse_expETable("_expETable", hex_expr);
+            OK(expExpression_getEntry("o126", "hxexpr") == NULL,
+               "parse_expETable rejects 0x hex overflow in expExpression");
+        }
+
         while (expr_table_data &&
                netsnmp_tdata_row_first(expr_table_data) != NULL)
             expExpression_removeEntry(netsnmp_tdata_row_first(expr_table_data));
@@ -3103,6 +3128,16 @@ run_t126(void)
             OK(expObject_createEntry(long_name, "ok", 1, 0) == NULL &&
                expObject_createEntry("ok", long_name, 1, 0) == NULL,
                "expObject_createEntry rejects owner/name longer than EXP_STR1_LEN");
+        }
+        {
+            char hex_obj[256];
+
+            strcpy(hex_obj, "0x");
+            memset(hex_obj + 2, '4', 66); /* 33 bytes > EXP_STR1_LEN */
+            strcpy(hex_obj + 68, " \"hxobj\" 1 .1.3.6.1");
+            parse_expOTable("_expOTable", hex_obj);
+            OK(netsnmp_tdata_row_first(expObject_table_data) == NULL,
+               "parse_expOTable rejects 0x hex overflow in expObjectOwner");
         }
 #ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
         netsnmp_tdata_delete_table(expObject_table_data);

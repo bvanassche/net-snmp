@@ -148,16 +148,21 @@ shutdown_expExpressionConf(void)
  *
  * ================================================ */
 
-char *
-_parse_expECols( char *line, struct expExpression *entry )
+static char *
+_parse_expECols_checked(char *line, struct expExpression *entry, int *errp)
 {
     void  *vp;
     unsigned int tmp = 0;
-    size_t len;
 
+    if (errp)
+        *errp = 0;
     if (line) {
-        len  = sizeof(entry->expExpression); vp = entry->expExpression;
-        line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+        if (expObject_read_str(&line, entry->expExpression,
+                               sizeof(entry->expExpression)) < 0) {
+            if (errp)
+                *errp = 1;
+            return NULL;
+        }
     }
 
     if (line) {
@@ -170,8 +175,12 @@ _parse_expECols( char *line, struct expExpression *entry )
     }
 
     if (line) {
-        len  = sizeof(entry->expComment); vp = entry->expComment;
-        line = read_config_read_data(ASN_OCTET_STR, line, &vp, &len);
+        if (expObject_read_str(&line, entry->expComment,
+                               sizeof(entry->expComment)) < 0) {
+            if (errp)
+                *errp = 1;
+            return NULL;
+        }
     }
 
     if (line) {
@@ -549,9 +558,9 @@ parse_expETable(const char *token, char *line)
 {
     char   owner[EXP_STR1_LEN+1];
     char   ename[EXP_STR1_LEN+1];
-    void  *vp;
-    size_t len;
+    netsnmp_tdata_row *row;
     struct expExpression *entry;
+    int err = 0;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteExpressionTable config...  "));
 
@@ -564,22 +573,26 @@ parse_expETable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( ename, 0, sizeof(ename));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(ename); vp = ename;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    if (!line || ename[0] == '\0')
+    if (expObject_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        expObject_read_str(&line, ename, sizeof(ename)) <= 0 ||
+        !line || ename[0] == '\0')
         return;
-    entry = expExpression_createEntry( owner, ename, 0 );
-    if (!entry)
+    row = expExpression_createRow( owner, ename, 0 );
+    if (!row || !row->data)
         return;
+    entry = (struct expExpression *)row->data;
 
     DEBUGMSG(("disman:expr:conf", "(%s, %s) ", owner, ename));
     
     /*
      * Read in the accessible column values.
      */
-    line = _parse_expECols( line, entry );
+    line = _parse_expECols_checked(line, entry, &err);
+    if (err) {
+        config_perror("invalid or oversized hex string in _expETable");
+        expExpression_removeEntry(row);
+        return;
+    }
     netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
                                  EXP_FLAG_OWN_SESSION, EXP_FLAG_NO_OWNER);
     entry->flags |= EXP_FLAG_VALID;

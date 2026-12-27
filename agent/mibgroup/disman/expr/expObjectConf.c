@@ -123,8 +123,6 @@ parse_expOTable(const char *token, char *line)
     char   owner[EXP_STR1_LEN+1];
     char   oname[EXP_STR1_LEN+1];
     u_long idx = 0;
-    void  *vp;
-    size_t len;
     struct expObject *entry;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteObjectTable config...  "));
@@ -138,12 +136,12 @@ parse_expOTable(const char *token, char *line)
      */
     memset( owner, 0, sizeof(owner));
     memset( oname, 0, sizeof(oname));
-    len   = sizeof(owner); vp = owner;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
-    len   = sizeof(oname); vp = oname;
-    line  = read_config_read_data(ASN_OCTET_STR, line, &vp,  &len);
+    if (expObject_read_str(&line, owner, sizeof(owner)) <= 0 ||
+        expObject_read_str(&line, oname, sizeof(oname)) <= 0 ||
+        !line || oname[0] == '\0')
+        return;
     line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &idx);
-    if (!line || oname[0] == '\0' || idx < 1
+    if (!line || idx < 1
 #if ULONG_MAX > 0xffffffffUL
         || idx > 0xffffffffUL
 #endif
