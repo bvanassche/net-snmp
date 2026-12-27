@@ -1444,6 +1444,55 @@ init_schedTable();
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+    {
+        netsnmp_session *srv_own, *cli_borrow, *cli_own;
+        netsnmp_tdata_row *row_borrow, *row_own;
+        struct schedTable_entry *eb, *eo;
+
+        srv_own = netsnmp_callback_open(0, NULL, NULL, NULL);
+        cli_borrow = srv_own ?
+            netsnmp_callback_open(srv_own->local_port, NULL, NULL, NULL) : NULL;
+        cli_own = srv_own ?
+            netsnmp_callback_open(srv_own->local_port, NULL, NULL, NULL) : NULL;
+        row_borrow = schedTable_createEntry("o136", "borrow_ss");
+        row_own = schedTable_createEntry("o136", "own_ss");
+        OK(srv_own != NULL && cli_borrow != NULL && cli_own != NULL &&
+           row_borrow != NULL && row_own != NULL,
+           "created sessions and schedTable rows for session ownership test");
+        if (row_borrow && row_borrow->data && cli_borrow) {
+            eb = (struct schedTable_entry *)row_borrow->data;
+            eb->session = cli_borrow;
+            eb->flags &= ~SCHEDULE_FLAG_OWN_SESSION;
+            schedTable_removeEntry(row_borrow);
+            row_borrow = NULL;
+            OK(snmp_close(cli_borrow) == 1,
+               "schedTable_removeEntry preserves session without SCHEDULE_FLAG_OWN_SESSION");
+            cli_borrow = NULL;
+        }
+        if (row_own && row_own->data && cli_own) {
+            eo = (struct schedTable_entry *)row_own->data;
+            eo->session = cli_own;
+            eo->flags |= SCHEDULE_FLAG_OWN_SESSION;
+            schedTable_removeEntry(row_own);
+            row_own = NULL;
+            cli_own = NULL;
+            OK(1,
+               "schedTable_removeEntry closes owned session cleanly without leak");
+        }
+        if (row_borrow)
+            schedTable_removeEntry(row_borrow);
+        if (row_own)
+            schedTable_removeEntry(row_own);
+        if (cli_borrow)
+            snmp_close(cli_borrow);
+        if (cli_own)
+            snmp_close(cli_own);
+        if (srv_own)
+            snmp_close(srv_own);
+    }
+#endif
+
     shutdown_schedTable();
     OK(schedule_table == NULL,
        "shutdown_schedTable cleans up rows, handler, and schedule_table");

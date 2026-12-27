@@ -81,7 +81,10 @@ _schedTable_freeEntry(struct schedTable_entry *entry)
         snmp_alarm_unregister(entry->schedCallbackID);
         entry->schedCallbackID = 0;
     }
-    netsnmp_iquery_close_session(&entry->session);
+    if (entry->flags & SCHEDULE_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
     SNMP_FREE(entry);
 }
 

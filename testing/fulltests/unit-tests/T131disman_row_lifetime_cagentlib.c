@@ -2488,7 +2488,7 @@ test_main(void)
             sched->schedInterval = 60;
             sched->session = cli_ss;
             sched->flags |= SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
-                            SCHEDULE_FLAG_VALID;
+                            SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_OWN_SESSION;
             sched_nextTime(sched);
             saved_alarm = sched->schedCallbackID;
             schedTable_removeEntry(srow);
@@ -2521,7 +2521,7 @@ test_main(void)
             sched->schedValue = 9;
             sched->session = cli_ss;
             sched->flags |= SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
-                            SCHEDULE_FLAG_VALID;
+                            SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_OWN_SESSION;
             sched_nextTime(sched);
             saved_alarm = sched->schedCallbackID;
 
