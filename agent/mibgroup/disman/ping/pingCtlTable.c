@@ -5530,6 +5530,19 @@ send_v6(int icmp_sock, int cmsglen, char *cmsgbuf,
     return (cc == i ? 0 : i);
 }
 
+static int
+_ping_valid_v6_seq(uint16_t seq, const long *ntransmitted)
+{
+    uint16_t diff;
+
+    if (!ntransmitted || *ntransmitted <= 0)
+        return 0;
+    diff = (uint16_t) ((uint16_t) (*ntransmitted) - seq);
+    if (*ntransmitted <= 0x7FFF)
+        return diff < (uint16_t) (*ntransmitted);
+    return diff <= 0x7FFF;
+}
+
 /*
  * parse_reply --
  *      Print out the packet, if it came from us.  This logic is necessary
@@ -5598,7 +5611,8 @@ parse_reply(int *series, struct pingCtlTable_data *item,
     memcpy(&icmph_buf, buf, sizeof(icmph_buf));
     icmph = &icmph_buf;
     if (icmph->icmp6_type == ICMP6_ECHO_REPLY) {
-        if (icmph->icmp6_id != *ident)
+        if (icmph->icmp6_id != *ident ||
+            !_ping_valid_v6_seq(icmph->icmp6_seq, ntransmitted))
             return 1;
         if (gather_statistics(series, item, buf + sizeof(struct icmp6_hdr), cc,
                               icmph->icmp6_seq,
@@ -5643,7 +5657,8 @@ parse_reply(int *series, struct pingCtlTable_data *item,
         if (nexthdr == IPPROTO_ICMPV6) {
             memcpy(&icmph1, inner, sizeof(icmph1));
             if (icmph1.icmp6_type != ICMP6_ECHO_REQUEST ||
-                icmph1.icmp6_id != *ident)
+                icmph1.icmp6_id != *ident ||
+                !_ping_valid_v6_seq(icmph1.icmp6_seq, ntransmitted))
                 return 1;
             acknowledge(icmph1.icmp6_seq, acked, ntransmitted,
                         pipesize);

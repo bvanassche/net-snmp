@@ -2221,6 +2221,7 @@ test_main(void)
             init_resultsTable(ctl6);
             memset(outpack, 0, sizeof(outpack));
             netsnmp_get_monotonic_clock(&tvrecv);
+            ntransmitted = 5;
             memset(pktbuf, 0, sizeof(pktbuf));
             rc_gs1 = gather_statistics(&series, ctl6, pktbuf, 8 + 16, 1, 64, 0,
                                        &tvrecv, (time_t)2000, &rtt_addend, 1,
@@ -2339,6 +2340,7 @@ test_main(void)
             from6.sin6_addr = in6addr_loopback;
             whereto6 = from6;
             memset(&msg, 0, sizeof(msg));
+            ntransmitted = 5;
             memset(pktbuf, 0, sizeof(pktbuf));
             ic6 = (struct icmp6_hdr *)pktbuf;
             ic6->icmp6_type = ICMP6_TIME_EXCEEDED;
@@ -2359,6 +2361,7 @@ test_main(void)
                                  &tmax, &tsum, &tsum2, &confirm_flag, &confirm,
                                  &pipesize);
 
+            ntransmitted = 5;
             memset(pktbuf, 0, sizeof(pktbuf));
             ic6->icmp6_type = ICMP6_ECHO_REPLY;
             ic6->icmp6_id = ident;
@@ -2431,6 +2434,44 @@ test_main(void)
                        (unsigned char)small_out[0] == 0x5a &&
                        (unsigned char)small_out[7] == 0x5a,
                        "send_v6 validates bounds before writing to outpack");
+                }
+
+                {
+                    int rc_seq0, rc_seqhi, rc_seq_zero_tx;
+                    long zero_tx = 0;
+
+                    ic6->icmp6_seq = 0;
+                    rc_seq0 = parse_reply(&series, ctl6, &msg,
+                                          8 + (int)sizeof(tvsend),
+                                          &short_ss, &tvrecv, (time_t)2005, 1,
+                                          &whereto6, &rtt_addend, F_QUIET, 1,
+                                          (int)sizeof(tvsend), 1, 1, outpack,
+                                          &rtt, &ident, &acked, &nreceived,
+                                          &nrepeats, &ntransmitted, &nchecksum,
+                                          &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                          &confirm_flag, &confirm, &pipesize);
+                    ic6->icmp6_seq = 6;
+                    rc_seqhi = parse_reply(&series, ctl6, &msg,
+                                           8 + (int)sizeof(tvsend),
+                                           &short_ss, &tvrecv, (time_t)2005, 1,
+                                           &whereto6, &rtt_addend, F_QUIET, 1,
+                                           (int)sizeof(tvsend), 1, 1, outpack,
+                                           &rtt, &ident, &acked, &nreceived,
+                                           &nrepeats, &ntransmitted, &nchecksum,
+                                           &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                           &confirm_flag, &confirm, &pipesize);
+                    ic6->icmp6_seq = 1;
+                    rc_seq_zero_tx = parse_reply(&series, ctl6, &msg,
+                                                 8 + (int)sizeof(tvsend),
+                                                 &short_ss, &tvrecv, (time_t)2005, 1,
+                                                 &whereto6, &rtt_addend, F_QUIET, 1,
+                                                 (int)sizeof(tvsend), 1, 1, outpack,
+                                                 &rtt, &ident, &acked, &nreceived,
+                                                 &nrepeats, &zero_tx, &nchecksum,
+                                                 &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                                 &confirm_flag, &confirm, &pipesize);
+                    OK(rc_seq0 == 1 && rc_seqhi == 1 && rc_seq_zero_tx == 1,
+                       "parse_reply rejects out-of-window icmp6_seq replies");
                 }
             }
             /* main_loop() poll() timeout accounting (F_FLOOD_POLL + not_ours) */
