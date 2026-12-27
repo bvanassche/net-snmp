@@ -4590,8 +4590,8 @@ sock_setbufs(int icmp_sock, int alloc, int preload)
     if (getsockopt
         (icmp_sock, SOL_SOCKET, SO_RCVBUF, (char *) &hold, &tmplen) == 0) {
         if (hold < rcvbuf)
-            fprintf(stderr,
-                    "WARNING: probably, rcvbuf is not enough to hold preload.\n");
+            snmp_log(LOG_WARNING,
+                     "WARNING: probably, rcvbuf is not enough to hold preload.\n");
     }
 }
 
@@ -4611,14 +4611,14 @@ setup(int icmp_sock, int options, int uid, int timeout, int preload,
         interval = 0;
 
     if (uid && interval < MINUSERINTERVAL) {
-        fprintf(stderr,
-                "ping: cannot flood; minimal interval, allowed for user, is %dms\n",
-                MINUSERINTERVAL);
+        snmp_log(LOG_ERR,
+                 "ping: cannot flood; minimal interval, allowed for user, is %dms\n",
+                 MINUSERINTERVAL);
         return;
     }
 
     if (interval >= INT_MAX / preload) {
-        fprintf(stderr, "ping: illegal preload and/or interval\n");
+        snmp_log(LOG_ERR, "ping: illegal preload and/or interval\n");
         return;
     }
 
