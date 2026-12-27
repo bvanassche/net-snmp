@@ -3891,6 +3891,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                     usleep(pausemsecs * 1000);
                 memset(&wherefrom, 0, sizeof(wherefrom));
                 netsnmp_get_monotonic_clock(&t1);
+                StorageResults->traceRouteResultsCurProbeCount = probe + 1;
                 send_probe(to, ++seq, (int) ttl, &t1, outip, outudp, packlen,
                            optlen, hostname, ident, sndsock, port, outdata);
                 ++sentfirst;
@@ -3932,7 +3933,6 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                     sumOfSquare =
                         _traceroute_add_sum_of_squares(sumOfSquare, Rtt);
 
-                    StorageResults->traceRouteResultsCurProbeCount = probe + 1;
                     if (i == -2 || i - 1 == ICMP_UNREACH_PORT ||
                         i - 1 == ICMP_UNREACH_PROTOCOL) {
                         ++got_there;
@@ -4297,6 +4297,7 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 netsnmp_get_monotonic_clock(&t1);
                 deadline.tv_sec = t1.tv_sec + waittime;
                 deadline.tv_usec = t1.tv_usec;
+                StorageResults->traceRouteResultsCurProbeCount = probe + 1;
                 send_probe_v6(++seq, (int) ttl, sendbuff, ident, NULL, sndsock,
                               datalen, &whereto, hostname);
 
@@ -4339,7 +4340,6 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                     sumOfSquare =
                         _traceroute_add_sum_of_squares(sumOfSquare, Rtt);
 
-                    StorageResults->traceRouteResultsCurProbeCount = probe + 1;
                     if (i - 1 == ICMP6_DST_UNREACH_NOPORT) {
                         ++got_there;
                     } else if (i != -1) {
