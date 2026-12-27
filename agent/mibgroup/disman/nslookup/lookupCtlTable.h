@@ -76,6 +76,8 @@ int             lookupResultsTable_add(struct lookupTable_data *thedata);
 int             lookupResultsTable_del(struct lookupTable_data *thedata);
 void            run_lookup(struct lookupTable_data *item);
 void            lookupCtlTable_cleaner(struct header_complex_index *thestuff);
+int             lookup_read_long_token(char **linep, long *val);
+int             lookup_read_ulong_token(char **linep, u_long *val);
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT 
 WriteMethod     write_lookupCtlTargetAddressType;

@@ -16,6 +16,9 @@ return 0;
     return test_main();
 }
 
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
 #include "header_complex.h"
 #include "disman/nslookup/lookupCtlTable.h"
 #include "disman/nslookup/lookupResultsTable.h"
@@ -158,6 +161,48 @@ test_main(void)
 
         init_lookupCtlTable();
         init_lookupResultsTable();
+    }
+
+    /* Parser error paths must free prior fields without leaking */
+    {
+        char c_empty[] = "";
+        char c_one[] = "\"o\"";
+        char c_long[] = "\"012345678901234567890123456789012\" \"n\" 1 \"localhost\" 2 0 0 1";
+        char c_trunc_addr[] = "\"o\" \"n\" 1";
+        char c_trunc_tail[] = "\"o\" \"n\" 1 \"localhost\" 2 0";
+        char c_ok[] = "\"o_ok\" \"n_ok\" 1 \"127.0.0.1\" 3 10 0 1";
+        char r_empty[] = "";
+        char r_two[] = "\"o\" \"n\"";
+        char r_trunc[] = "\"o\" \"n\" 1 1";
+        char r_st[] = "\"o_st\" \"ab\" 1 1 \"127.0.0.1\"";
+        struct lookupResultsTable_data *d_res;
+
+        parse_lookupCtlTable("lookupCtlTable", NULL);
+        parse_lookupCtlTable("lookupCtlTable", c_empty);
+        parse_lookupCtlTable("lookupCtlTable", c_one);
+        parse_lookupCtlTable("lookupCtlTable", c_long);
+        parse_lookupCtlTable("lookupCtlTable", c_trunc_addr);
+        parse_lookupCtlTable("lookupCtlTable", c_trunc_tail);
+        OK(lookupCtlTableStorage == NULL,
+           "parse_lookupCtlTable rejects malformed/truncated lines without leaks");
+
+        parse_lookupCtlTable("lookupCtlTable", c_ok);
+        OK(lookupCtlTableStorage != NULL,
+           "parse_lookupCtlTable accepts well-formed line");
+
+        parse_lookupResultsTable("lookupResultsTable", NULL);
+        parse_lookupResultsTable("lookupResultsTable", r_empty);
+        parse_lookupResultsTable("lookupResultsTable", r_two);
+        parse_lookupResultsTable("lookupResultsTable", r_trunc);
+        OK(lookupResultsTableStorage == NULL,
+           "parse_lookupResultsTable rejects malformed/truncated lines without leaks");
+
+        parse_lookupResultsTable("lookupResultsTable", r_st);
+        d_res = lookupResultsTableStorage ?
+            (struct lookupResultsTable_data *)lookupResultsTableStorage->data : NULL;
+        OK(d_res != NULL && d_res->storagetype == ST_NONVOLATILE,
+           "parse_lookupResultsTable initializes storagetype to ST_NONVOLATILE");
+
         shutdown_lookupResultsTable();
         shutdown_lookupCtlTable();
     }
@@ -188,6 +233,157 @@ test_main(void)
            "lookupCtlTable_cleaner removes child lookupResultsTable entries cleanly");
         lookupResultsTable_cleaner(lookupResultsTableStorage);
         lookupResultsTableStorage = NULL;
+    }
+
+
+    /* ST_VOLATILE skip, ST_PERMANENT round-trip, and parse bounds validation */
+    {
+        char            pdir[128], pfile[256];
+        char            bad_ow[40], bad_ad[265];
+        char            r_bad_ow[80], r_bad_ad[300];
+        char            r_bad_st1[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" 99";
+        char            r_bad_st2[] = "\"o\" \"n\" 1 1 \"127.0.0.1\" abc";
+        char            c_bad_st[] = "\"o\" \"n\" 1 \"127.0.0.1\" 3 0 0 1 99";
+        struct lookupTable_data *c_vol, *c_nv, *c_perm;
+        struct lookupResultsTable_data *r_vol, *r_nv, *r_perm;
+        FILE           *fp;
+        char            line[1024];
+        int             saw_c_vol = 0, saw_c_nv = 0, saw_c_perm = 0;
+        int             saw_r_vol = 0, saw_r_nv = 0, saw_r_perm = 0;
+        struct header_complex_index *hc;
+
+        lookupResultsTable_cleaner(lookupResultsTableStorage);
+        lookupResultsTableStorage = NULL;
+        lookupCtlTable_cleaner(lookupCtlTableStorage);
+        lookupCtlTableStorage = NULL;
+
+        memset(bad_ow, 'x', 33);
+        bad_ow[33] = '\0';
+        memset(bad_ad, 'y', 256);
+        bad_ad[256] = '\0';
+        snprintf(r_bad_ow, sizeof(r_bad_ow), "\"%s\" \"n\" 1 1 \"127.0.0.1\"",
+                 bad_ow);
+        snprintf(r_bad_ad, sizeof(r_bad_ad), "\"o\" \"n\" 1 1 \"%s\"", bad_ad);
+        parse_lookupResultsTable("lookupResultsTable", r_bad_ow);
+        parse_lookupResultsTable("lookupResultsTable", r_bad_ad);
+        parse_lookupResultsTable("lookupResultsTable", r_bad_st1);
+        parse_lookupResultsTable("lookupResultsTable", r_bad_st2);
+        parse_lookupCtlTable("lookupCtlTable", c_bad_st);
+        OK(lookupResultsTableStorage == NULL && lookupCtlTableStorage == NULL,
+           "parse_lookup*Table reject oversized strings and invalid storageType");
+
+        c_vol = _t139_make_ctl("st_o", "cvol", 1, "127.0.0.1");
+        c_nv = _t139_make_ctl("st_o", "cnv", 1, "127.0.0.1");
+        c_perm = _t139_make_ctl("st_o", "cperm", 1, "127.0.0.1");
+        if (c_vol)
+            c_vol->storagetype = ST_VOLATILE;
+        if (c_nv)
+            c_nv->storagetype = ST_NONVOLATILE;
+        if (c_perm)
+            c_perm->storagetype = ST_PERMANENT;
+
+        {
+            char r1[] = "\"st_o\" \"rvol\" 1 1 \"127.0.0.1\" 2";
+            char r2[] = "\"st_o\" \"rnv\" 1 1 \"127.0.0.2\" 3";
+            char r3[] = "\"st_o\" \"rperm\" 1 1 \"127.0.0.3\" 4";
+            parse_lookupResultsTable("lookupResultsTable", r1);
+            parse_lookupResultsTable("lookupResultsTable", r2);
+            parse_lookupResultsTable("lookupResultsTable", r3);
+        }
+
+#ifndef WIN32
+        strlcpy(pdir, "/tmp/netsnmp_t139_XXXXXX", sizeof(pdir));
+        if (mkdtemp(pdir) != NULL) {
+#else
+        snprintf(pdir, sizeof(pdir), "%s\\netsnmp_t139_%lu",
+                 getenv("TEMP") ? getenv("TEMP") : ".",
+                 (unsigned long)GetCurrentProcessId());
+        if (mkdirhier(pdir, 0700, 0) == 0) {
+#endif
+            snprintf(pfile, sizeof(pfile), "%s/T139nslookup.conf", pdir);
+            unlink(pfile);
+            set_persistent_directory(pdir);
+            netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                   NETSNMP_DS_LIB_DONT_PERSIST_STATE, 0);
+            store_lookupCtlTable(0, 0, NULL, NULL);
+            store_lookupResultsTable(0, 0, NULL, NULL);
+
+            lookupResultsTable_cleaner(lookupResultsTableStorage);
+            lookupResultsTableStorage = NULL;
+            lookupCtlTable_cleaner(lookupCtlTableStorage);
+            lookupCtlTableStorage = NULL;
+
+            fp = fopen(pfile, "r");
+            OK(fp != NULL, "opened temporary T139 persistent file");
+            if (fp) {
+                while (fgets(line, sizeof(line), fp) != NULL) {
+                    char *nl = strchr(line, '\n');
+                    if (nl)
+                        *nl = '\0';
+                    if (strncmp(line, "lookupCtlTable ", 15) == 0) {
+                        char *payload = skip_white(line + 15);
+                        if (payload && strstr(payload, "\"cvol\""))
+                            saw_c_vol = 1;
+                        if (payload && strstr(payload, "\"cnv\""))
+                            saw_c_nv = 1;
+                        if (payload && strstr(payload, "\"cperm\""))
+                            saw_c_perm = 1;
+                        if (payload)
+                            parse_lookupCtlTable("lookupCtlTable", payload);
+                    } else if (strncmp(line, "lookupResultsTable ", 19) == 0) {
+                        char *payload = skip_white(line + 19);
+                        if (payload && strstr(payload, "\"rvol\""))
+                            saw_r_vol = 1;
+                        if (payload && strstr(payload, "\"rnv\""))
+                            saw_r_nv = 1;
+                        if (payload && strstr(payload, "\"rperm\""))
+                            saw_r_perm = 1;
+                        if (payload)
+                            parse_lookupResultsTable("lookupResultsTable", payload);
+                    }
+                }
+                fclose(fp);
+            }
+            unlink(pfile);
+#ifdef WIN32
+            RemoveDirectory(pdir);
+#else
+            rmdir(pdir);
+#endif
+
+            c_nv = c_perm = NULL;
+            for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
+                struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
+                if (p && strcmp(p->lookupCtlOperationName, "cnv") == 0)
+                    c_nv = p;
+                else if (p && strcmp(p->lookupCtlOperationName, "cperm") == 0)
+                    c_perm = p;
+            }
+            r_vol = r_nv = r_perm = NULL;
+            for (hc = lookupResultsTableStorage; hc; hc = hc->next) {
+                struct lookupResultsTable_data *p =
+                    (struct lookupResultsTable_data *)hc->data;
+                if (p && strcmp(p->lookupCtlOperationName, "rvol") == 0)
+                    r_vol = p;
+                else if (p && strcmp(p->lookupCtlOperationName, "rnv") == 0)
+                    r_nv = p;
+                else if (p && strcmp(p->lookupCtlOperationName, "rperm") == 0)
+                    r_perm = p;
+            }
+            OK(!saw_c_vol && saw_c_nv && saw_c_perm &&
+               !saw_r_vol && saw_r_nv && saw_r_perm &&
+               r_vol == NULL &&
+               c_nv && c_nv->storagetype == ST_NONVOLATILE &&
+               c_perm && c_perm->storagetype == ST_PERMANENT &&
+               r_nv && r_nv->storagetype == ST_NONVOLATILE &&
+               r_perm && r_perm->storagetype == ST_PERMANENT,
+               "store_lookup*Table skip ST_VOLATILE and round-trip ST_NONVOLATILE/ST_PERMANENT");
+            netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
+                                   NETSNMP_DS_LIB_DONT_PERSIST_STATE, 1);
+        } else {
+            OK(1, "skip temporary T139 persistent directory setup");
+            OK(1, "skip T139 persistent round-trip without temp dir");
+        }
     }
 
     (void)ctl;

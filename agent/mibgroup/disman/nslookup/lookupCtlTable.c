@@ -27,6 +27,9 @@ netsnmp_feature_require(header_complex_find_entry);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 
 #include "lookupCtlTable.h"
@@ -306,6 +309,52 @@ lookupCtlTable_cleaner(struct header_complex_index *thestuff)
     }
 }
 
+int
+lookup_read_long_token(char **linep, long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    long            parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok)
+        return 0;
+    errno = 0;
+    parsed = strtol(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed < INT_MIN || parsed > INT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+int
+lookup_read_ulong_token(char **linep, u_long *val)
+{
+    char           *tok;
+    char           *endp = NULL;
+    unsigned long   parsed;
+
+    if (!linep || !*linep || !val)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok || *tok == '-')
+        return 0;
+    errno = 0;
+    parsed = strtoul(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char) *endp)) ||
+        parsed > UINT_MAX)
+        return 0;
+    *val = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
 /*
  * parse_lookupCtlTable():
  *   parses .conf file entries needed to configure the mib.
@@ -323,60 +372,113 @@ parse_lookupCtlTable(const char *token, char *line)
         return;
     }
 
-
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlOwnerIndex");
+        goto err;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->lookupCtlOwnerIndex,
                               &StorageTmp->lookupCtlOwnerIndexLen);
-    if (StorageTmp->lookupCtlOwnerIndex == NULL) {
+    if (StorageTmp->lookupCtlOwnerIndex == NULL ||
+        StorageTmp->lookupCtlOwnerIndexLen > 32) {
         config_perror("invalid specification for lookupCtlOwnerIndex");
-        free(StorageTmp);
-        return;
+        goto err;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlOperationName");
+        goto err;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->lookupCtlOperationName,
                               &StorageTmp->lookupCtlOperationNameLen);
-    if (StorageTmp->lookupCtlOperationName == NULL) {
+    if (StorageTmp->lookupCtlOperationName == NULL ||
+        StorageTmp->lookupCtlOperationNameLen > 32) {
         config_perror("invalid specification for lookupCtlOperationName");
-        free(StorageTmp);
-        return;
+        goto err;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlTargetAddressType");
+        goto err;
+    }
     line =
         read_config_read_data_long(line,
                                    &StorageTmp->lookupCtlTargetAddressType);
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlTargetAddress");
+        goto err;
+    }
     line =
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->lookupCtlTargetAddress,
                               &StorageTmp->lookupCtlTargetAddressLen);
-    if (StorageTmp->lookupCtlTargetAddress == NULL) {
+    if (StorageTmp->lookupCtlTargetAddress == NULL ||
+        StorageTmp->lookupCtlTargetAddressLen > 255) {
         config_perror("invalid specification for lookupCtlTargetAddress");
-        free(StorageTmp);
-        return;
+        goto err;
     }
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlOperStatus");
+        goto err;
+    }
     line =
         read_config_read_data_long(line, &StorageTmp->lookupCtlOperStatus);
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlTime");
+        goto err;
+    }
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->lookupCtlTime);
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlRc");
+        goto err;
+    }
     line =
         read_config_read_data_long(line, &StorageTmp->lookupCtlRc);
 
+    if (line == NULL) {
+        config_perror("invalid specification for lookupCtlRowStatus");
+        goto err;
+    }
     line =
         read_config_read_data_long(line, &StorageTmp->lookupCtlRowStatus);
 
 
     StorageTmp->storagetype = ST_NONVOLATILE;
-    lookupCtlTable_add(StorageTmp);
-    /* lookupCtlTable_cleaner(lookupCtlTableStorage); */
+    line = skip_white(line);
+    if (line != NULL) {
+        long st;
+
+        if (!lookup_read_long_token(&line, &st) ||
+            st < ST_OTHER || st > ST_READONLY) {
+            config_perror("invalid specification for lookupCtlStorageType");
+            goto err;
+        }
+        StorageTmp->storagetype = (int) st;
+        if (line != NULL && (line = skip_white(line)) != NULL &&
+            *line != '\0') {
+            config_perror("unexpected trailing data in lookupCtlTable");
+            goto err;
+        }
+    }
+    if (lookupCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
+        config_perror("failed to add lookupCtlTable entry");
+        goto err;
+    }
 
     DEBUGMSGTL(("lookupCtlTable", "done.\n"));
+    return;
+
+err:
+    free_lookupTable_data(StorageTmp);
 }
 
 
@@ -404,7 +506,8 @@ store_lookupCtlTable(int majorID, int minorID, void *serverarg,
          hcindex = hcindex->next) {
         StorageTmp = (struct lookupTable_data *) hcindex->data;
 
-        if (StorageTmp->storagetype != ST_READONLY) {
+        if (StorageTmp->storagetype == ST_NONVOLATILE ||
+            StorageTmp->storagetype == ST_PERMANENT) {
             memset(line, 0, sizeof(line));
             strcat(line, "lookupCtlTable ");
             cptr = line + strlen(line);
@@ -444,6 +547,11 @@ store_lookupCtlTable(int majorID, int minorID, void *serverarg,
             cptr =
                 read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
                                              StorageTmp->lookupCtlRowStatus);
+            if (StorageTmp->storagetype != ST_NONVOLATILE)
+                cptr =
+                    read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                                 (long) StorageTmp->
+                                                 storagetype);
             if (cptr)
                 snmpd_store_config(line);
             else

@@ -1211,13 +1211,50 @@ run_t126(void)
 #ifdef USING_DISMAN_NSLOOKUP_LOOKUPRESULTSTABLE_MODULE
     {
         char            ok[] = "\"lo\" \"lrok\" 2 -5 0x61620a63";
-        char           *over = t126_fmt_with_hex("\"lo\" \"lrover\" 1 1 ",
-                                                 2100, "");
+        struct lookupResultsTable_data *lr_big;
 
         parse_lookupResultsTable("lookupResultsTable", ok);
-        if (over) {
-            parse_lookupResultsTable("lookupResultsTable", over);
-            free(over);
+        lr_big = SNMP_MALLOC_TYPEDEF(struct lookupResultsTable_data);
+        if (lr_big) {
+            netsnmp_variable_list *vars = NULL;
+
+            lr_big->lookupCtlOwnerIndex = strdup("lo");
+            lr_big->lookupCtlOwnerIndexLen = 2;
+            lr_big->lookupCtlOperationName = strdup("lrover");
+            lr_big->lookupCtlOperationNameLen = 6;
+            lr_big->lookupResultsIndex = 1;
+            lr_big->lookupResultsAddressType = 1;
+            lr_big->lookupResultsAddressLen = 2100;
+            lr_big->lookupResultsAddress =
+                malloc(lr_big->lookupResultsAddressLen);
+            if (lr_big->lookupResultsAddress)
+                memset(lr_big->lookupResultsAddress, '\x0a',
+                       lr_big->lookupResultsAddressLen);
+            lr_big->storagetype = ST_NONVOLATILE;
+            if (!lr_big->lookupCtlOwnerIndex ||
+                !lr_big->lookupCtlOperationName ||
+                !lr_big->lookupResultsAddress ||
+                !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                           lr_big->lookupCtlOwnerIndex,
+                                           lr_big->lookupCtlOwnerIndexLen) ||
+                !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                           lr_big->lookupCtlOperationName,
+                                           lr_big->lookupCtlOperationNameLen) ||
+                !snmp_varlist_add_variable(&vars, NULL, 0, ASN_UNSIGNED,
+                                           &lr_big->lookupResultsIndex,
+                                           sizeof(lr_big->lookupResultsIndex))) {
+                snmp_free_varbind(vars);
+                free(lr_big->lookupCtlOwnerIndex);
+                free(lr_big->lookupCtlOperationName);
+                free(lr_big->lookupResultsAddress);
+                free(lr_big);
+            } else if (header_complex_add_data(&lookupResultsTableStorage, vars,
+                                               lr_big) == NULL) {
+                free(lr_big->lookupCtlOwnerIndex);
+                free(lr_big->lookupCtlOperationName);
+                free(lr_big->lookupResultsAddress);
+                free(lr_big);
+            }
         }
         store_lookupResultsTable(0, 0, NULL, NULL);
         t126_clear_lookup_results();
