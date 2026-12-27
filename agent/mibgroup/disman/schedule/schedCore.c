@@ -748,6 +748,27 @@ sched_nextRowTime( netsnmp_tdata_row *row )
 }
 #endif /* NETSNMP_FEATURE_REMOVE_SCHED_NEXTROWTIME */
 
+netsnmp_tdata_row *
+schedTable_findEntry(const char *schedOwner, const char *schedName)
+{
+    netsnmp_variable_list *vars = NULL;
+    netsnmp_tdata_row     *row;
+    const char            *owner = schedOwner ? schedOwner : "";
+
+    if (!schedule_table || !schedName)
+        return NULL;
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   owner, strlen(owner)) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   schedName, strlen(schedName))) {
+        snmp_free_varbind(vars);
+        return NULL;
+    }
+    row = netsnmp_tdata_row_get_byidx(schedule_table, vars);
+    snmp_free_varbind(vars);
+    return row;
+}
+
 /*
  * create a new row in the table 
  */

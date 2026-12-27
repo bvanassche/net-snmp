@@ -427,6 +427,11 @@ parse_schedTable( const char *token, char *line )
         config_perror("reserved schedOwner");
         return;
     }
+    if (schedTable_findEntry(owner, name) != NULL) {
+        DEBUGMSGTL(("disman:schedule:conf",
+                    "preserving existing entry (%s, %s)\n", owner, name));
+        return;
+    }
     row  = schedTable_createEntry(owner, name);
     if (!row || !row->data) {
         config_perror("create schedule entry failure");

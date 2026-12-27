@@ -63,6 +63,25 @@ _t136_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
 #endif
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+struct _t136_log_ctx {
+    const char *needle;
+    int         seen;
+};
+
+static int
+_t136_log_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    struct snmp_log_message *slm = (struct snmp_log_message *)serverarg;
+    struct _t136_log_ctx    *ctx = (struct _t136_log_ctx *)clientarg;
+
+    (void)majorID;
+    (void)minorID;
+    if (slm && slm->msg && ctx && ctx->needle &&
+        strstr(slm->msg, ctx->needle) != NULL)
+        ctx->seen++;
+    return 0;
+}
+
 static int
 _t136_call_reserve2(netsnmp_mib_handler *handler,
                     netsnmp_handler_registration *reginfo,
@@ -1078,6 +1097,49 @@ init_schedTable();
             }
             OK(noacc_ok,
                "schedTable_handler rejects snmpd.conf and _snmpd owners with NOACCESS");
+        }
+
+        /* Reloading _schedTable over a live nonVolatile row preserves it cleanly */
+        {
+            netsnmp_tdata_row *nv_row;
+            struct schedTable_entry *nv_entry;
+            char reload_line[] = "\"o136\" \"rel\" \"stale\" 30 0x00000000000000000000000000000000000000000000 \"\" .1.3.6.1.2.1.1.4.0 1 1 3";
+            struct _t136_log_ctx lctx;
+            netsnmp_log_handler *logh;
+
+            nv_row = schedTable_createEntry("o136", "rel");
+            if (nv_row && nv_row->data) {
+                nv_entry = (struct schedTable_entry *)nv_row->data;
+                nv_entry->schedStorageType = ST_NONVOLATILE;
+                strlcpy(nv_entry->schedDescr, "keep",
+                        sizeof(nv_entry->schedDescr));
+
+                lctx.needle = "create schedule entry failure";
+                lctx.seen = 0;
+                logh = netsnmp_register_loghandler(NETSNMP_LOGHANDLER_CALLBACK,
+                                                   LOG_ERR);
+                if (logh) {
+                    logh->token = strdup("t136-reload-log");
+                    snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                                           SNMP_CALLBACK_LOGGING,
+                                           _t136_log_cb, &lctx);
+                }
+                parse_schedTable("_schedTable", reload_line);
+                if (logh) {
+                    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                             SNMP_CALLBACK_LOGGING,
+                                             _t136_log_cb, &lctx, 1);
+                    netsnmp_disable_this_loghandler(logh);
+                    netsnmp_remove_loghandler(logh);
+                }
+                OK(lctx.seen == 0 &&
+                   schedTable_findEntry("o136", "rel") == nv_row &&
+                   strcmp(nv_entry->schedDescr, "keep") == 0,
+                   "parse_schedTable skips live dynamic rows without config_perror");
+                schedTable_removeEntry(nv_row);
+            } else {
+                OK(0, "setup schedule reload test row");
+            }
         }
 
         netsnmp_handler_registration_free(reginfo);
