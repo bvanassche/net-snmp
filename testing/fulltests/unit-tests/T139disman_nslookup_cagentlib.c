@@ -955,10 +955,39 @@ test_main(void)
                                                           sizeof(long),
                                                           NULL, perm_rs,
                                                           OID_LENGTH(perm_rs));
-                            OK(rc == SNMP_ERR_INCONSISTENTVALUE,
+                            OK(rc == SNMP_ERR_WRONGVALUE,
                                "write_lookupCtlRowStatus reads full long before 32-bit cast");
                         }
 #endif
+                        {
+                            oid bad_trunc[] = {
+                                1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 5, 'a'
+                            };
+                            size_t pfx_only_len = 11;
+
+                            OK(write_lookupCtlRowStatus(RESERVE1,
+                                                        (u_char *)&val_del,
+                                                        ASN_INTEGER,
+                                                        sizeof(val_del), NULL,
+                                                        perm_rs, pfx_only_len) ==
+                               SNMP_ERR_NOCREATION &&
+                               write_lookupCtlRowStatus(RESERVE1,
+                                                        (u_char *)&val_del,
+                                                        ASN_INTEGER,
+                                                        sizeof(val_del), NULL,
+                                                        bad_trunc,
+                                                        OID_LENGTH(bad_trunc)) ==
+                               SNMP_ERR_INCONSISTENTNAME &&
+                               write_lookupCtlTargetAddressType(
+                                   RESERVE1, (u_char *)&val_ipv6, ASN_INTEGER,
+                                   sizeof(val_ipv6), NULL, r1_at,
+                                   pfx_only_len) == SNMP_ERR_NOSUCHNAME &&
+                               write_lookupCtlRowStatus(
+                                   FREE, NULL, ASN_OCTET_STR, 0, NULL,
+                                   perm_rs, OID_LENGTH(perm_rs)) ==
+                               SNMP_ERR_NOERROR,
+                               "write_lookupCtl* validate indexes on RS_DESTROY and exempt FREE from var_val checks");
+                        }
                     }
                 }
             } else {

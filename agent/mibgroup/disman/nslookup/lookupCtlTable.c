@@ -493,6 +493,8 @@ parse_lookupCtlTable(const char *token, char *line)
         config_perror("invalid specification for lookupCtlOperStatus");
         goto err;
     }
+    if (StorageTmp->lookupCtlOperStatus == 1L)
+        StorageTmp->lookupCtlOperStatus = 2L;
 
     if (!lookup_read_ulong_token(&line, &StorageTmp->lookupCtlTime)) {
         config_perror("invalid specification for lookupCtlTime");
@@ -1599,7 +1601,7 @@ write_lookupCtlTargetAddressType(int action,
     size_t          newlen;
     long            type_val;
 
-    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+    if (name_len <= pfx_len || name_len > MAX_OID_LEN)
         return SNMP_ERR_NOSUCHNAME;
 
     newlen = name_len - pfx_len;
@@ -1699,7 +1701,7 @@ write_lookupCtlTargetAddress(int action,
     size_t          pfx_len = OID_LENGTH(lookupCtlTable_variables_oid) + 2;
     size_t          newlen;
 
-    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+    if (name_len <= pfx_len || name_len > MAX_OID_LEN)
         return SNMP_ERR_NOSUCHNAME;
 
     newlen = name_len - pfx_len;
@@ -1816,11 +1818,11 @@ write_lookupCtlRowStatus(int action,
     size_t          pfx_len = OID_LENGTH(lookupCtlTable_variables_oid) + 2;
     size_t          newlen;
     long            lval;
-    int             set_value;
+    int             set_value = 0;
     struct header_complex_index *hciptr = NULL;
     struct lookup_rowstatus_op *op = NULL;
 
-    if (name_len < pfx_len || name_len > MAX_OID_LEN)
+    if (name_len <= pfx_len || name_len > MAX_OID_LEN)
         return SNMP_ERR_NOCREATION;
 
     newlen = name_len - pfx_len;
@@ -1828,24 +1830,25 @@ write_lookupCtlRowStatus(int action,
         header_complex(lookupCtlTableStorage, NULL,
                        &name[pfx_len], &newlen, 1, NULL, NULL);
 
-    if (var_val_type != ASN_INTEGER || var_val == NULL ||
-        var_val_len != sizeof(long)) {
-        snmp_log(LOG_ERR, "write to lookupCtlRowStatus not ASN_INTEGER\n");
-        return SNMP_ERR_WRONGTYPE;
+    if (action == RESERVE1 || action == RESERVE2 || action == ACTION) {
+        if (var_val_type != ASN_INTEGER || var_val == NULL ||
+            var_val_len != sizeof(long)) {
+            snmp_log(LOG_ERR, "write to lookupCtlRowStatus not ASN_INTEGER\n");
+            return SNMP_ERR_WRONGTYPE;
+        }
+        if (StorageTmp && StorageTmp->storagetype == ST_READONLY) {
+            return SNMP_ERR_NOTWRITABLE;
+        }
+
+        memcpy(&lval, var_val, sizeof(lval));
+
+        /*
+         * check legal range, and notReady is reserved for us, not a user
+         */
+        if (lval < 1 || lval > 6 || lval == RS_NOTREADY)
+            return SNMP_ERR_WRONGVALUE;
+        set_value = (int) lval;
     }
-    if (StorageTmp && StorageTmp->storagetype == ST_READONLY) {
-        return SNMP_ERR_NOTWRITABLE;
-    }
-
-    memcpy(&lval, var_val, sizeof(lval));
-
-    /*
-     * check legal range, and notReady is reserved for us, not a user 
-     */
-    if (lval < 1 || lval > 6 || lval == RS_NOTREADY)
-        return SNMP_ERR_INCONSISTENTVALUE;
-    set_value = (int) lval;
-
 
     switch (action) {
     case RESERVE1:
@@ -1853,30 +1856,25 @@ write_lookupCtlRowStatus(int action,
          * stage one: test validity 
          */
         if (StorageTmp == NULL) {
+            int rc;
+
             /*
              * create the row now? 
-             */
-
-
-            /*
-             * ditch illegal values now 
              */
             if (set_value == RS_ACTIVE || set_value == RS_NOTINSERVICE) {
                 return SNMP_ERR_INCONSISTENTVALUE;
             }
+
+            rc = _lookup_parse_row_indexes(name, name_len,
+                                           NULL, NULL, NULL, NULL);
+            if (rc != SNMP_ERR_NOERROR)
+                return rc;
 
             /*
              * destroying a non-existent row is actually legal 
              */
             if (set_value == RS_DESTROY) {
                 return SNMP_ERR_NOERROR;
-            }
-
-            {
-                int rc = _lookup_parse_row_indexes(name, name_len,
-                                                   NULL, NULL, NULL, NULL);
-                if (rc != SNMP_ERR_NOERROR)
-                    return rc;
             }
         } else {
             /*
@@ -1903,8 +1901,8 @@ write_lookupCtlRowStatus(int action,
                 }
             }
             if (set_value == RS_DESTROY &&
-                StorageTmp->storagetype != ST_NONVOLATILE &&
-                StorageTmp->storagetype != ST_VOLATILE)
+                (StorageTmp->storagetype == ST_PERMANENT ||
+                 StorageTmp->storagetype == ST_READONLY))
                 return SNMP_ERR_NOTWRITABLE;
         }
         break;
@@ -2126,7 +2124,7 @@ write_lookupCtlRowStatus(int action,
                 StorageTmp->lookupCtlRowStatus = RS_NOTREADY;
                 _lookup_sync_row_readiness(StorageTmp, name, name_len);
             }
-        } else if (set_value == RS_DESTROY) {
+        } else {
             return SNMP_ERR_NOERROR;
         }
         if (StorageTmp && StorageTmp->lookupCtlRowStatus == RS_ACTIVE) {
