@@ -53,6 +53,9 @@ _t138_insert_tdata_row(netsnmp_request_info *req, netsnmp_tdata_row *row)
 static long _t138_inst2 = 20;
 static int _t138_sysut_enabled = 0;
 static u_long _t138_sysut = 1000;
+static int _t138_fail_discont = 0;
+static int _t138_cwild_val = 1;
+static int _t138_v1_eom = 0;
 
 static int
 _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -64,6 +67,9 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
     static const oid inst2_oid[] = { 1, 3, 6, 1, 99, 138, 1, 2 };
     static const oid sysut_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
+    static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
+    static const oid cw_pfx[] = { 1, 3, 6, 1, 99, 138, 4 };
+    static const oid cw_inst[] = { 1, 3, 6, 1, 99, 138, 4, 1 };
 
     (void)reqid;
     (void)magic;
@@ -93,8 +99,24 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                        snmp_oid_compare(vp->name, vp->name_length,
                                         inst2_oid,
                                         OID_LENGTH(inst2_oid)) < 0) {
+                if (_t138_v1_eom) {
+                    resp->errstat = SNMP_ERR_NOSUCHNAME;
+                    resp->errindex = 1;
+                    break;
+                }
                 snmp_set_var_objid(vp, inst2_oid, OID_LENGTH(inst2_oid));
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
+            } else if (snmp_oid_compare(vp->name, vp->name_length,
+                                        cw_pfx, OID_LENGTH(cw_pfx)) >= 0 &&
+                       snmp_oid_compare(vp->name, vp->name_length,
+                                        cw_inst, OID_LENGTH(cw_inst)) < 0) {
+                if (_t138_cwild_val < 0) {
+                    resp->errstat = SNMP_ERR_NOSUCHNAME;
+                    resp->errindex = 1;
+                    break;
+                }
+                snmp_set_var_objid(vp, cw_inst, OID_LENGTH(cw_inst));
+                snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_cwild_val);
             } else {
                 snmp_set_var_typed_value(vp, SNMP_ENDOFMIBVIEW, NULL, 0);
             }
@@ -102,16 +124,30 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     } else if (pdu->command == SNMP_MSG_GET) {
         for (vp = resp->variables; vp; vp = vp->next_variable) {
             if (snmp_oid_compare(vp->name, vp->name_length,
-                                 inst1_oid, OID_LENGTH(inst1_oid)) == 0)
+                                 inst1_oid, OID_LENGTH(inst1_oid)) == 0) {
+                if (_t138_inst1 < 0) {
+                    resp->errstat = SNMP_ERR_NOSUCHNAME;
+                    resp->errindex = 1;
+                    break;
+                }
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst1);
-            else if (snmp_oid_compare(vp->name, vp->name_length,
+            } else if (snmp_oid_compare(vp->name, vp->name_length,
                                       inst2_oid, OID_LENGTH(inst2_oid)) == 0)
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst2);
             else if (_t138_sysut_enabled &&
                      snmp_oid_compare(vp->name, vp->name_length,
                                       sysut_oid, OID_LENGTH(sysut_oid)) == 0)
                 snmp_set_var_typed_integer(vp, ASN_TIMETICKS, _t138_sysut);
-            else
+            else if (snmp_oid_compare(vp->name, vp->name_length,
+                                      dis_oid, OID_LENGTH(dis_oid)) == 0) {
+                if (_t138_fail_discont) {
+                    resp->errstat = (_t138_fail_discont == 2) ?
+                        SNMP_ERR_NOSUCHNAME : SNMP_ERR_GENERR;
+                    resp->errindex = 1;
+                    break;
+                }
+                snmp_set_var_typed_integer(vp, ASN_TIMETICKS, 50);
+            } else
                 snmp_set_var_typed_value(vp, SNMP_NOSUCHINSTANCE, NULL, 0);
         }
     }
@@ -437,6 +473,104 @@ test_main(void)
             snmp_close(cli);
         if (srv)
             snmp_close(srv);
+    }
+    {
+        static const oid dis_oid[] = { 1, 3, 6, 1, 99, 138, 3, 0 };
+        static const oid cw_pfx[]  = { 1, 3, 6, 1, 99, 138, 4 };
+        netsnmp_session *srv = netsnmp_callback_open(0, _t138_srv_cb, NULL, NULL);
+        netsnmp_session *cli = srv ? netsnmp_callback_open(srv->local_port, NULL, NULL, NULL) : NULL;
+        if (cli) { cli->timeout = 50000; cli->retries = 0; }
+
+        /* 2. Atomic expObject_getData on partial dvars failure + CWILD scalar */
+        {
+            struct expExpression *ea = expExpression_createEntry("o138", "atom", 0);
+            struct expObject *oa = expObject_createEntry("o138", "atom", 1, 0);
+            static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+            netsnmp_variable_list *orig_vars;
+
+            if (ea && oa && cli) {
+                ea->session = cli;
+                ea->expValueType = EXPVALTYPE_INTEGER;
+                ea->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                strlcpy(ea->expExpression, "$1", sizeof(ea->expExpression));
+
+                oa->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                             EXP_OBJ_FLAG_DDISC | EXP_OBJ_FLAG_CWILD;
+                oa->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+                memcpy(oa->expObjectID, inst1_oid, sizeof(inst1_oid));
+                oa->expObjectID_len = OID_LENGTH(inst1_oid);
+                memcpy(oa->expObjDeltaD, dis_oid, sizeof(dis_oid));
+                oa->expObjDeltaD_len = OID_LENGTH(dis_oid);
+                memcpy(oa->expObjCond, cw_pfx, sizeof(cw_pfx));
+                oa->expObjCond_len = OID_LENGTH(cw_pfx);
+
+                _t138_fail_discont = 0;
+                _t138_cwild_val = 1;
+                _t138_inst1 = 40;
+                expObject_getData(ea, oa);
+                orig_vars = oa->vars;
+                OK(orig_vars != NULL && oa->dvars != NULL && oa->cvars != NULL &&
+                   oa->cvars->val.integer && *oa->cvars->val.integer == 1,
+                   "expObject_getData succeeds atomically and fetches CWILD scalar via GETNEXT");
+
+                _t138_fail_discont = 1;
+                _t138_inst1 = 99;
+                expObject_getData(ea, oa);
+                _t138_fail_discont = 0;
+                OK(oa->vars == orig_vars && oa->old_vars == NULL &&
+                   oa->dvars != NULL && oa->old_dvars == NULL,
+                   "expObject_getData leaves vars/old_vars untouched when dvars query fails");
+
+                _t138_fail_discont = 2;
+                _t138_cwild_val = -1;
+                _t138_inst1 = 77;
+                expObject_getData(ea, oa);
+                _t138_fail_discont = 0;
+                _t138_cwild_val = 1;
+                OK(oa->vars != orig_vars && oa->old_vars == orig_vars &&
+                   oa->vars->val.integer && *oa->vars->val.integer == 77 &&
+                   oa->dvars == NULL && oa->cvars == NULL,
+                   "expObject_getData ignores SNMP_ERR_NOSUCHNAME on dvars and cvars");
+
+                _t138_inst1 = -1;
+                expObject_getData(ea, oa);
+                _t138_inst1 = 10;
+                OK(oa->vars == NULL && oa->old_vars != NULL &&
+                   oa->old_vars->val.integer &&
+                   *oa->old_vars->val.integer == 77,
+                   "expObject_getData clears vars on SNMP_ERR_NOSUCHNAME");
+
+                {
+                    struct expExpression *ew1 =
+                        expExpression_createEntry("o138", "v1eom", 0);
+                    static const oid pfx_oid[] = { 1, 3, 6, 1, 99, 138, 1 };
+
+                    if (ew1) {
+                        strlcpy(ew1->expExpression, "$1",
+                                sizeof(ew1->expExpression));
+                        memcpy(ew1->expPrefix, pfx_oid, sizeof(pfx_oid));
+                        ew1->expPrefix_len = OID_LENGTH(pfx_oid);
+                        ew1->session = cli;
+                        ew1->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                        _t138_v1_eom = 1;
+                        _t138_inst1 = 42;
+                        expExpression_getData(0, ew1);
+                        _t138_v1_eom = 0;
+                        _t138_inst1 = 10;
+                        OK(ew1->pvars != NULL && ew1->pvars->val.integer &&
+                           *ew1->pvars->val.integer == 42,
+                           "expExpression_getData keeps pvars when GETNEXT ends with NOSUCHNAME");
+                        ew1->session = NULL;
+                    } else {
+                        OK(0, "create v1eom expression");
+                    }
+                }
+                ea->session = NULL;
+            }
+        }
+
+        if (cli) snmp_close(cli);
+        if (srv) snmp_close(srv);
     }
 
     /* store_expETable / store_expOTable skip unvalidated rows */

@@ -394,8 +394,9 @@ expExpression_getData( unsigned int reg, void *clientarg )
             snmp_free_varbind(var);
             goto out;
         }
-        if (ret != SNMP_ERR_NOERROR || !var->type ||
-            var->type == ASN_NULL || var->type >= SNMP_NOSUCHOBJECT) {
+        if ((ret != SNMP_ERR_NOERROR && ret != SNMP_ERR_NOSUCHNAME) ||
+            !var->type || var->type == ASN_NULL ||
+            var->type >= SNMP_NOSUCHOBJECT) {
             snmp_free_varbind(var);
             var = NULL;
         }

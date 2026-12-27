@@ -7,14 +7,17 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
-#include <limits.h>
 #include "disman/expr/expObject.h"
 #include "disman/expr/expExpression.h"
+
+#include <limits.h>
 
 netsnmp_feature_require(table_tdata);
 netsnmp_feature_require(table_tdata_delete_table);
 netsnmp_tdata *expObject_table_data;
 static int     _expObject_table_refs;
+
+static oid _exp_sysUpTime_inst[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
 
     /*
      * Initializes the container for the expression object table,
@@ -137,6 +140,9 @@ expObject_createRow( const char *expOwner, const char *expName, u_long expIndex,
                                &entry->expObjectIndex,
                                sizeof(entry->expObjectIndex));
 
+    memcpy(entry->expObjDeltaD, _exp_sysUpTime_inst,
+           sizeof(_exp_sysUpTime_inst));
+    entry->expObjDeltaD_len        = OID_LENGTH(_exp_sysUpTime_inst);
     entry->expObjectSampleType     = 1;  /* absoluteValue */
     entry->expObjDiscontinuityType = 1;  /* timeTicks     */
     if (fixed)
@@ -329,6 +335,8 @@ _expObject_buildList( oid *root, size_t root_len, size_t prefix_len,
          */
         query_list = (netsnmp_variable_list*)
                                  SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
+        if (!query_list)
+            return NULL;
         snmp_set_var_objid( query_list, root, root_len );
     }
     return query_list;
@@ -338,7 +346,12 @@ _expObject_buildList( oid *root, size_t root_len, size_t prefix_len,
 void
 expObject_getData( struct expExpression  *expr, struct expObject  *obj )
 {
-    netsnmp_variable_list *var;
+    netsnmp_variable_list *new_vars  = NULL;
+    netsnmp_variable_list *new_dvars = NULL;
+    netsnmp_variable_list *new_cvars = NULL;
+    int need_dvars = 0;
+    int need_cvars = 0;
+    int ret;
 
     if (!expr || !obj || expr->deleted || obj->deleted ||
         (!(expr->flags & EXP_FLAG_FIXED) && !expr->session))
@@ -358,15 +371,15 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
          * This also takes care of releasing the prefix list
          *   once the results are no longer needed.
          */
-        var = expr->pvars ? snmp_clone_varbind(expr->pvars) : NULL;
+        new_vars = expr->pvars ? snmp_clone_varbind(expr->pvars) : NULL;
     } else {
         if (!(obj->flags & EXP_OBJ_FLAG_OWILD ))
             /*
              * Set up the request 'list' for an
              *   exact (non-wildcarded) object.
              */
-            var = _expObject_buildList( obj->expObjectID,
-                                        obj->expObjectID_len, 0, NULL );
+            new_vars = _expObject_buildList(obj->expObjectID,
+                                            obj->expObjectID_len, 0, NULL);
         else {
             if ( !expr->expPrefix_len ) {
                 /*
@@ -378,18 +391,124 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
             /*
              * Set up the request list for a wildcarded object
              */
-            var = _expObject_buildList( obj->expObjectID,
-                                        obj->expObjectID_len,
-                                       expr->expPrefix_len,
-                                       expr->pvars );
+            new_vars = _expObject_buildList(obj->expObjectID,
+                                            obj->expObjectID_len,
+                                            expr->expPrefix_len,
+                                            expr->pvars);
         }
-        netsnmp_query_get( var, expr->session );
-        if (obj->deleted || expr->deleted) {
-            snmp_free_varbind(var);
+        if (new_vars) {
+            ret = netsnmp_query_get(new_vars, expr->session);
+            if (ret == SNMP_ERR_NOSUCHNAME) {
+                snmp_free_varbind(new_vars);
+                new_vars = NULL;
+            } else if (ret != SNMP_ERR_NOERROR) {
+                goto out;
+            }
+        }
+        if (obj->deleted || expr->deleted)
             goto out;
-        }
     }
-    
+
+    /*
+     * For Delta samples, there may be a discontinuity marker
+     *   (or set of wildcarded markers) to be sampled as well.
+     *   This necessarily requires storing the previous marker(s).
+     */
+    if ((obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE) &&
+        obj->expObjDeltaD_len > 0 &&
+        !(obj->expObjDeltaD_len == 2 &&
+          obj->expObjDeltaD[0] == 0 && obj->expObjDeltaD[1] == 0) &&
+        ((obj->flags & EXP_OBJ_FLAG_DDISC) ||
+         (obj->expObjDeltaD_len == OID_LENGTH(_exp_sysUpTime_inst) &&
+          snmp_oid_compare(obj->expObjDeltaD, obj->expObjDeltaD_len,
+                           _exp_sysUpTime_inst,
+                           OID_LENGTH(_exp_sysUpTime_inst)) == 0))) {
+        need_dvars = 1;
+        if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
+            if ( !expr->expPrefix_len )
+                goto out;
+            new_dvars = _expObject_buildList(obj->expObjDeltaD,
+                                             obj->expObjDeltaD_len,
+                                             expr->expPrefix_len,
+                                             expr->pvars);
+        } else {
+            new_dvars = _expObject_buildList(obj->expObjDeltaD,
+                                             obj->expObjDeltaD_len, 0, NULL);
+        }
+        if (new_dvars) {
+            ret = netsnmp_query_get(new_dvars, expr->session);
+            if (ret == SNMP_ERR_NOSUCHNAME) {
+                snmp_free_varbind(new_dvars);
+                new_dvars = NULL;
+            } else if (ret != SNMP_ERR_NOERROR) {
+                goto out;
+            }
+        }
+        if (obj->deleted || expr->deleted)
+            goto out;
+    }
+
+    /*
+     * If there's an expObjectConditional value specified
+     *   (or set of wildcarded values) then add these to the
+     *   ever-growing collection of retrieved values.
+     */
+    if (obj->expObjCond_len &&
+        !(obj->expObjCond_len == 2 && obj->expObjCond[0] == 0 &&
+          obj->expObjCond[1] == 0)) {
+        need_cvars = 1;
+        if ( obj->flags & EXP_OBJ_FLAG_CWILD ) {
+            if (expr->expPrefix_len) {
+                new_cvars = _expObject_buildList(obj->expObjCond,
+                                                 obj->expObjCond_len,
+                                                 expr->expPrefix_len,
+                                                 expr->pvars);
+                if (new_cvars) {
+                    ret = netsnmp_query_get(new_cvars, expr->session);
+                    if (ret == SNMP_ERR_NOSUCHNAME) {
+                        snmp_free_varbind(new_cvars);
+                        new_cvars = NULL;
+                    } else if (ret != SNMP_ERR_NOERROR) {
+                        goto out;
+                    }
+                }
+            } else {
+                new_cvars = _expObject_buildList(obj->expObjCond,
+                                                 obj->expObjCond_len, 0, NULL);
+                if (new_cvars) {
+                    ret = netsnmp_query_getnext(new_cvars, expr->session);
+                    if (ret == SNMP_ERR_NOSUCHNAME) {
+                        snmp_free_varbind(new_cvars);
+                        new_cvars = NULL;
+                    } else if (ret != SNMP_ERR_NOERROR) {
+                        goto out;
+                    }
+                }
+                if (new_cvars &&
+                    snmp_oidtree_compare(obj->expObjCond, obj->expObjCond_len,
+                                         new_cvars->name,
+                                         new_cvars->name_length) != 0) {
+                    snmp_free_varbind(new_cvars);
+                    new_cvars = NULL;
+                }
+            }
+        } else {
+            new_cvars = _expObject_buildList(obj->expObjCond,
+                                             obj->expObjCond_len, 0, NULL);
+            if (new_cvars) {
+                ret = netsnmp_query_get(new_cvars, expr->session);
+                if (ret == SNMP_ERR_NOSUCHNAME) {
+                    snmp_free_varbind(new_cvars);
+                    new_cvars = NULL;
+                } else if (ret != SNMP_ERR_NOERROR) {
+                    goto out;
+                }
+            }
+        }
+        if (obj->deleted || expr->deleted)
+            goto out;
+    }
+
     if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE ) {
         /*
          * For Delta (and Changed) samples, we need
@@ -400,66 +519,27 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
         obj->old_vars = obj->vars;
     } else
         snmp_free_varbind( obj->vars );
+    obj->vars = new_vars;
+    new_vars  = NULL;
 
-    obj->vars = var;
-
-
-    /*
-     * For Delta samples, there may be a discontinuity marker
-     *   (or set of wildcarded markers) to be sampled as well.
-     *   This necessarily requires storing the previous marker(s).
-     */
-    if (( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE ) &&
-        ( obj->flags & EXP_OBJ_FLAG_DDISC )) {
-
-        if ( obj->flags & EXP_OBJ_FLAG_DWILD )
-            var = _expObject_buildList( obj->expObjDeltaD,
-                                        obj->expObjDeltaD_len,
-                                       expr->expPrefix_len,
-                                       expr->pvars );
-        else
-            var = _expObject_buildList( obj->expObjDeltaD,
-                                        obj->expObjDeltaD_len, 0, NULL );
-        netsnmp_query_get( var, expr->session );
-        if (obj->deleted || expr->deleted) {
-            snmp_free_varbind(var);
-            goto out;
-        }
+    if (need_dvars) {
         if ( obj->old_dvars )
             snmp_free_varbind( obj->old_dvars );
         obj->old_dvars = obj->dvars;
-        obj->dvars     = var;
+        obj->dvars     = new_dvars;
+        new_dvars      = NULL;
     }
 
-    /*
-     * If there's an expObjectConditional value specified
-     *   (or set of wildcarded values) then add these to the
-     *   ever-growing collection of retrieved values.
-     */
-    if ( obj->expObjCond_len ) {
-        if ( obj->flags & EXP_OBJ_FLAG_CWILD )
-            var = _expObject_buildList( obj->expObjCond,
-                                        obj->expObjCond_len,
-                                       expr->expPrefix_len,
-                                       expr->pvars );
-        else
-            var = _expObject_buildList( obj->expObjCond,
-                                        obj->expObjCond_len, 0, NULL );
-        /*
-         * XXX - Check when to use GetNext
-         *
-         *    (The MIB description seems bogus?)
-         */
-        netsnmp_query_get( var, expr->session );
-        if (obj->deleted || expr->deleted) {
-            snmp_free_varbind(var);
-            goto out;
-        }
+    if (need_cvars) {
         if ( obj->cvars )
             snmp_free_varbind( obj->cvars );
-        obj->cvars = var;
+        obj->cvars = new_cvars;
+        new_cvars  = NULL;
     }
 
 out:
+    snmp_free_varbind(new_vars);
+    snmp_free_varbind(new_dvars);
+    snmp_free_varbind(new_cvars);
     expObject_release(obj);
 }
