@@ -1273,6 +1273,8 @@ run_t126(void)
         p_big->pingCtlTargetAddressType = 1;
         p_big->pingCtlTargetAddress = strdup("127.0.0.1");
         p_big->pingCtlTargetAddressLen = strlen("127.0.0.1");
+        p_big->pingCtlTimeOut = 3;
+        p_big->pingCtlProbeCount = 1;
         p_big->pingCtlDataFillLen = 2100;
         p_big->pingCtlDataFill = malloc(p_big->pingCtlDataFillLen);
         memset(p_big->pingCtlDataFill, '\x0a', p_big->pingCtlDataFillLen);
@@ -1309,6 +1311,8 @@ run_t126(void)
         p_ascii->pingCtlTargetAddressType = 1;
         p_ascii->pingCtlTargetAddress = strdup("127.0.0.1");
         p_ascii->pingCtlTargetAddressLen = strlen("127.0.0.1");
+        p_ascii->pingCtlTimeOut = 3;
+        p_ascii->pingCtlProbeCount = 1;
         p_ascii->pingCtlDataFillLen = 4200;
         p_ascii->pingCtlDataFill = malloc(p_ascii->pingCtlDataFillLen);
         memset(p_ascii->pingCtlDataFill, 'A', p_ascii->pingCtlDataFillLen);

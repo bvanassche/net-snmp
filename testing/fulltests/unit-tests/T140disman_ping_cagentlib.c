@@ -1708,6 +1708,21 @@ test_main(void)
             pingCtlTable_cleaner(pingCtlTableStorage);
             pingCtlTableStorage = NULL;
         }
+        {
+            char to_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 0 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char to_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 61 1 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char pc_zero[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 0 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+            char pc_high[] = "\"o140\" \"n\" 1 \"127.0.0.1\" 56 3 16 2 \"00\" 0 5 3 \"\" 0 0 .0.0 \"\" 1 \"\" 0 0 0 1 1 3";
+
+            parse_pingCtlTable("pingCtlTable", to_zero);
+            parse_pingCtlTable("pingCtlTable", to_high);
+            parse_pingCtlTable("pingCtlTable", pc_zero);
+            parse_pingCtlTable("pingCtlTable", pc_high);
+            OK(pingCtlTableStorage == NULL,
+               "parse_pingCtlTable rejects out-of-range pingCtlTimeOut and pingCtlProbeCount");
+            pingCtlTable_cleaner(pingCtlTableStorage);
+            pingCtlTableStorage = NULL;
+        }
     }
 
     /* init_resultsTable metrics reset, MaxIndex!=0, invalid IPv6 target, traps */

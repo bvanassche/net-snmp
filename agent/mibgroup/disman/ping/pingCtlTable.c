@@ -694,6 +694,10 @@ parse_pingCtlTable(const char *token, char *line)
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingCtlTimeOut);
+    if (StorageTmp->pingCtlTimeOut < 1 || StorageTmp->pingCtlTimeOut > 60) {
+        config_perror("invalid specification for pingCtlTimeOut");
+        goto out;
+    }
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlProbeCount");
@@ -702,6 +706,11 @@ parse_pingCtlTable(const char *token, char *line)
     line =
         read_config_read_data_ulong(ASN_UNSIGNED, line,
                                     &StorageTmp->pingCtlProbeCount);
+    if (StorageTmp->pingCtlProbeCount < 1 ||
+        StorageTmp->pingCtlProbeCount > 15) {
+        config_perror("invalid specification for pingCtlProbeCount");
+        goto out;
+    }
 
     if (line == NULL) {
         config_perror("invalid specification for pingCtlAdminStatus");
