@@ -423,6 +423,10 @@ parse_schedTable( const char *token, char *line )
         config_perror("missing schedule name");
         return;
     }
+    if (strcmp(owner, "snmpd.conf") == 0 || strcmp(owner, "_snmpd") == 0) {
+        config_perror("reserved schedOwner");
+        return;
+    }
     row  = schedTable_createEntry(owner, name);
     if (!row || !row->data) {
         config_perror("create schedule entry failure");

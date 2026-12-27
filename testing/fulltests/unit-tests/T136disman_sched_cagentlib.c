@@ -1035,6 +1035,51 @@ init_schedTable();
             schedTable_removeEntry(created);
         }
 
+        /* Reserved owners ("snmpd.conf", "_snmpd") reject row creation with NOACCESS */
+        {
+            static const char *const reserved[] = { "snmpd.conf", "_snmpd" };
+            size_t ri;
+            int noacc_ok = 1;
+
+            for (ri = 0; ri < sizeof(reserved) / sizeof(reserved[0]); ri++) {
+                long rs_cg = RS_CREATEANDGO;
+                netsnmp_agent_request_info free_reqinfo;
+
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, reserved[ri],
+                                          strlen(reserved[ri]));
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "_res", 4);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs_cg);
+                req->requestvb = &vb;
+                reqinfo->mode = MODE_SET_RESERVE2;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                if (req->status != SNMP_ERR_NOACCESS ||
+                    netsnmp_tdata_row_get_byidx(schedule_table,
+                                                tinfo->indexes) != NULL)
+                    noacc_ok = 0;
+                memset(&free_reqinfo, 0, sizeof(free_reqinfo));
+                free_reqinfo.mode = MODE_SET_FREE;
+                schedTable_handler(handler, reginfo, &free_reqinfo, req);
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+            }
+            OK(noacc_ok,
+               "schedTable_handler rejects snmpd.conf and _snmpd owners with NOACCESS");
+        }
+
         netsnmp_handler_registration_free(reginfo);
     }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */

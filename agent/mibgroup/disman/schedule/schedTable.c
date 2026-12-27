@@ -510,6 +510,12 @@ schedTable_handler(netsnmp_mib_handler *handler,
                                       tinfo->indexes->val_len);
                     memcpy(name,  tinfo->indexes->next_variable->val.string,
                                   tinfo->indexes->next_variable->val_len);
+                    if (strcmp(owner, "snmpd.conf") == 0 ||
+                        strcmp(owner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
                     row = schedTable_createEntry(owner, name);
                     if (!row) {
                         netsnmp_set_request_error(reqinfo, request,
