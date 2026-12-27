@@ -340,8 +340,6 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
 
     StorageTmp->traceRouteResultsLastGoodPathLen = 0;
 
-    item->traceRouteResults = StorageTmp;
-
     snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndexLen); /*  traceRouteCtlOwnerIndex  */
     snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlTestName, item->traceRouteCtlTestNameLen);     /*  traceRouteCtlTestName  */
     if ((header_complex_get(traceRouteResultsTableStorage, vars)) != NULL) {
@@ -349,6 +347,7 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
     }
     snmp_free_varbind(vars);
     vars = NULL;
+    item->traceRouteResults = StorageTmp;
     if (item->traceRouteResults != NULL) {
         if (traceRouteResultsTable_add(item) != SNMPERR_SUCCESS) {
             DEBUGMSGTL(("traceRouteResultsTable",
@@ -450,20 +449,26 @@ traceRouteCtlTable_add(struct traceRouteCtlTable_data *thedata)
 {
     netsnmp_variable_list *vars = NULL;
 
+    if (!thedata)
+        return SNMPERR_GENERR;
 
     DEBUGMSGTL(("traceRouteCtlTable", "adding data...  "));
     /*
-     * add the index variables to the varbind list, which is 
-     * used by header_complex to index the data 
+     * add the index variables to the varbind list, which is
+     * used by header_complex to index the data
      */
-
-
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlOperationName */
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
 
     if (header_complex_add_data(&traceRouteCtlTableStorage, vars, thedata)
         == NULL) {
-        vars = NULL;
         return SNMPERR_GENERR;
     } else {
 
@@ -471,7 +476,6 @@ traceRouteCtlTable_add(struct traceRouteCtlTable_data *thedata)
 
 
         DEBUGMSGTL(("traceRouteCtlTable", "done.\n"));
-        vars = NULL;
         return SNMPERR_SUCCESS;
     }
 }
@@ -480,28 +484,36 @@ int
 traceRouteResultsTable_add(struct traceRouteCtlTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
-    struct traceRouteResultsTable_data *p = NULL;
-    p = thedata->traceRouteResults;
-    if (thedata->traceRouteResults != NULL) {
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlOwnerIndex, p->traceRouteCtlOwnerIndexLen);      /* traceRouteCtlOwnerIndex */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlTestName, p->traceRouteCtlTestNameLen);  /* traceRouteCtlTestName */
-        DEBUGMSGTL(("traceRouteResultsTable", "adding data...  "));
-        /*
-         * add the index variables to the varbind list, which is 
-         * used by header_complex to index the data 
-         */
+    struct traceRouteResultsTable_data *p;
 
-        header_complex_add_data(&traceRouteResultsTableStorage, vars_list,
-                                p);
-        DEBUGMSGTL(("traceRouteResultsTable", "out finished\n"));
-        vars_list = NULL;
-        DEBUGMSGTL(("traceRouteResultsTable", "done.\n"));
-        return SNMPERR_SUCCESS;
-    } else {
-        vars_list = NULL;
+    if (!thedata || !thedata->traceRouteResults) {
         DEBUGMSGTL(("traceRouteResultsTable", "error.\n"));
         return SNMP_ERR_INCONSISTENTNAME;
     }
+
+    p = thedata->traceRouteResults;
+    if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) p->traceRouteCtlOwnerIndex,
+                                   p->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) p->traceRouteCtlTestName,
+                                   p->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
+    }
+
+    DEBUGMSGTL(("traceRouteResultsTable", "adding data...  "));
+    /*
+     * add the index variables to the varbind list, which is
+     * used by header_complex to index the data
+     */
+    if (header_complex_add_data(&traceRouteResultsTableStorage, vars_list, p)
+        == NULL)
+        return SNMPERR_GENERR;
+
+    DEBUGMSGTL(("traceRouteResultsTable", "out finished\n"));
+    DEBUGMSGTL(("traceRouteResultsTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 
@@ -510,89 +522,62 @@ traceRouteProbeHistoryTable_add(struct traceRouteProbeHistoryTable_data
                                 *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
-    if (thedata != NULL) {
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);  /* traceRouteCtlOwnerIndex */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);      /* traceRouteCtlTestName */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryIndex, sizeof(thedata->traceRouteProbeHistoryIndex));     /* traceRouteProbeHistoryIndex */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryHopIndex, sizeof(thedata->traceRouteProbeHistoryHopIndex));       /* traceRouteProbeHistoryHopIndex */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryProbeIndex, sizeof(thedata->traceRouteProbeHistoryProbeIndex));   /* traceRouteProbeHistoryProbeIndex */
 
-        DEBUGMSGTL(("traceRouteProbeHistoryTable", "adding data...  "));
-        /*
-         * add the index variables to the varbind list, which is 
-         * used by header_complex to index the data 
-         */
-
-        if (header_complex_add_data
-            (&traceRouteProbeHistoryTableStorage, vars_list,
-             thedata) == NULL) {
-            vars_list = NULL;
-            return SNMP_ERR_INCONSISTENTNAME;
-        } else {
-            DEBUGMSGTL(("traceRouteProbeHistoryTable", "out finished\n"));
-
-            vars_list = NULL;
-
-            DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
-            return SNMPERR_SUCCESS;
-        }
-    } else {
+    if (!thedata)
         return SNMP_ERR_INCONSISTENTNAME;
+
+    if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryIndex)) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryHopIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryHopIndex)) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryProbeIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryProbeIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
     }
+
+    DEBUGMSGTL(("traceRouteProbeHistoryTable", "adding data...  "));
+    /*
+     * add the index variables to the varbind list, which is
+     * used by header_complex to index the data
+     */
+    if (header_complex_add_data(&traceRouteProbeHistoryTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMP_ERR_INCONSISTENTNAME;
+
+    DEBUGMSGTL(("traceRouteProbeHistoryTable", "out finished\n"));
+    DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 int
 traceRouteProbeHistoryTable_addall(struct traceRouteCtlTable_data *thedata)
 {
-    netsnmp_variable_list *vars_list = NULL;
-    struct traceRouteProbeHistoryTable_data *p = NULL;
-    p = thedata->traceRouteProbeHis;
-    if (thedata->traceRouteProbeHis != NULL)
-        do {
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlOwnerIndex, p->traceRouteCtlOwnerIndexLen);  /* traceRouteCtlOwnerIndex */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlTestName, p->traceRouteCtlTestNameLen);      /* traceRouteCtlTestName */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &p->traceRouteProbeHistoryIndex, sizeof(p->traceRouteProbeHistoryIndex));     /* traceRouteProbeHistoryIndex */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &p->traceRouteProbeHistoryHopIndex, sizeof(p->traceRouteProbeHistoryHopIndex));       /* traceRouteProbeHistoryHopIndex */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &p->traceRouteProbeHistoryProbeIndex, sizeof(p->traceRouteProbeHistoryProbeIndex));   /* traceRouteProbeHistoryProbeIndex */
+    struct traceRouteProbeHistoryTable_data *p;
 
-            DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                        "adding data...  "));
-            /*
-             * add the index variables to the varbind list, which is 
-             * used by header_complex to index the data 
-             */
+    if (!thedata || !thedata->traceRouteProbeHis)
+        return SNMP_ERR_INCONSISTENTNAME;
 
-            if (header_complex_add_data
-                (&traceRouteProbeHistoryTableStorage, vars_list,
-                 p) == NULL) {
-                vars_list = NULL;
-                return SNMP_ERR_INCONSISTENTNAME;
-            } else {
-
-                struct header_complex_index *temp = NULL;
-                temp = traceRouteProbeHistoryTableStorage;
-                if (traceRouteProbeHistoryTableStorage != NULL)
-                    do {
-                        DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                    "adding data,vars_oid="));
-                        DEBUGMSGOID(("traceRouteProbeHistoryTable",
-                                    temp->name, temp->namelen));
-                        DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                    "\n "));
-                        temp = temp->next;
-                    } while (temp != NULL);
-
-                DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                            "out finished\n"));
-                DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
-                vars_list = NULL;
-                return SNMPERR_SUCCESS;
-            }
-
-            p = p->next;
-        } while (p != NULL);
-
-    return SNMP_ERR_INCONSISTENTNAME;
+    for (p = thedata->traceRouteProbeHis; p != NULL; p = p->next) {
+        if (traceRouteProbeHistoryTable_add(p) != SNMPERR_SUCCESS)
+            return SNMP_ERR_INCONSISTENTNAME;
+    }
+    return SNMPERR_SUCCESS;
 }
 
 
@@ -602,80 +587,50 @@ traceRouteHopsTable_add(struct traceRouteHopsTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
 
-    if (thedata != NULL) {
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);  /* traceRouteCtlOwnerIndex */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);      /* traceRouteCtlTestName */
-        snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteHopsHopIndex, sizeof(thedata->traceRouteHopsHopIndex));       /* traceRouteHopsHopIndex */
+    if (!thedata)
+        return SNMPERR_GENERR;
 
-        DEBUGMSGTL(("traceRouteHopsTable", "adding data...  "));
-        /*
-         * add the index variables to the varbind list, which is 
-         * used by header_complex to index the data 
-         */
-
-        if (header_complex_add_data
-            (&traceRouteHopsTableStorage, vars_list, thedata) == NULL) {
-            vars_list = NULL;
-            return SNMP_ERR_INCONSISTENTNAME;
-        } else {
-            DEBUGMSGTL(("traceRouteHopsTable", "out finished\n"));
-            DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
-            vars_list = NULL;
-            return SNMPERR_SUCCESS;
-        }
+    if (!snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->traceRouteHopsHopIndex,
+                                   sizeof(thedata->traceRouteHopsHopIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
     }
-    return SNMPERR_GENERR;
+
+    DEBUGMSGTL(("traceRouteHopsTable", "adding data...  "));
+    /*
+     * add the index variables to the varbind list, which is
+     * used by header_complex to index the data
+     */
+    if (header_complex_add_data(&traceRouteHopsTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMP_ERR_INCONSISTENTNAME;
+
+    DEBUGMSGTL(("traceRouteHopsTable", "out finished\n"));
+    DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 int
 traceRouteHopsTable_addall(struct traceRouteCtlTable_data *thedata)
 {
-    netsnmp_variable_list *vars_list = NULL;
-    struct traceRouteHopsTable_data *p = NULL;
-    vars_list = NULL;
-    p = thedata->traceRouteHops;
-    if (thedata->traceRouteHops != NULL) {
-        do {
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlOwnerIndex, p->traceRouteCtlOwnerIndexLen);  /* traceRouteCtlOwnerIndex */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) p->traceRouteCtlTestName, p->traceRouteCtlTestNameLen);      /* traceRouteCtlTestName */
-            snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &p->traceRouteHopsHopIndex, sizeof(p->traceRouteHopsHopIndex));       /* traceRouteHopsHopIndex */
+    struct traceRouteHopsTable_data *p;
 
-            DEBUGMSGTL(("traceRouteHopsTable", "adding data...  "));
-            /*
-             * add the index variables to the varbind list, which is 
-             * used by header_complex to index the data 
-             */
-
-            if (header_complex_add_data
-                (&traceRouteHopsTableStorage, vars_list, p) == NULL) {
-                vars_list = NULL;
-                return SNMP_ERR_INCONSISTENTNAME;
-            } else {
-
-                struct header_complex_index *temp = NULL;
-                temp = traceRouteHopsTableStorage;
-                if (traceRouteHopsTableStorage != NULL)
-                    do {
-                        DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                    "adding data,vars_oid="));
-                        DEBUGMSGOID(("traceRouteProbeHistoryTable",
-                                    temp->name, temp->namelen));
-                        DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                    "\n "));
-                        temp = temp->next;
-                    } while (temp != NULL);
-                DEBUGMSGTL(("traceRouteHopsTable", "out finished\n"));
-
-                vars_list = NULL;
-            }
-            p = p->next;
-        } while (p != NULL);
-        DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
-        return SNMPERR_SUCCESS;
-    } else {
+    if (!thedata || !thedata->traceRouteHops)
         return SNMP_ERR_INCONSISTENTNAME;
-    }
 
+    for (p = thedata->traceRouteHops; p != NULL; p = p->next) {
+        if (traceRouteHopsTable_add(p) != SNMPERR_SUCCESS)
+            return SNMP_ERR_INCONSISTENTNAME;
+    }
+    DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 
@@ -685,21 +640,31 @@ traceRouteProbeHistoryTable_count(struct traceRouteCtlTable_data *thedata)
     struct header_complex_index *hciptr2 = NULL;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
     unsigned long   count = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlTestName */
+    if (!thedata)
+        return 0;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return 0;
+    }
 
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
-
     snmp_free_varbind(vars);
     vars = NULL;
     if (newoid_len == 0)
         return 0;
     for (hciptr2 = traceRouteProbeHistoryTableStorage; hciptr2 != NULL;
          hciptr2 = hciptr2->next) {
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             count = count + 1;
         }
@@ -715,21 +680,31 @@ traceRouteHopsTable_count(struct traceRouteCtlTable_data *thedata)
     struct header_complex_index *hciptr2 = NULL;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
     unsigned long   count = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlOperationName */
+    if (!thedata)
+        return 0;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return 0;
+    }
 
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
-
     snmp_free_varbind(vars);
     vars = NULL;
     if (newoid_len == 0)
         return 0;
     for (hciptr2 = traceRouteHopsTableStorage; hciptr2 != NULL;
          hciptr2 = hciptr2->next) {
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             count = count + 1;
         }
@@ -1406,26 +1381,38 @@ traceRouteResultsTable_del(struct traceRouteCtlTable_data *thedata)
     oid             newoid[MAX_OID_LEN];
     size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlTestName */
+    if (!thedata)
+        return SNMPERR_SUCCESS;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
 
     memset(newoid, '\0', sizeof(oid) * MAX_OID_LEN);
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
     vars = NULL;
     if (newoid_len == 0)
-        return SNMPERR_SUCCESS;
+        return SNMPERR_GENERR;
+
+    thedata->traceRouteResults = NULL;
 
     for (hciptr2 = traceRouteResultsTableStorage; hciptr2; hciptr2 = nhciptr2) {
         nhciptr2 = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             struct traceRouteResultsTable_data *extracted =
                 header_complex_extract_entry(&traceRouteResultsTableStorage,
                                              hciptr2);
-            if (extracted) {
+            if (extracted)
                 free_traceRouteResultsTable_data(extracted);
-            }
             DEBUGMSGTL(("traceRouteResultsTable", "delete  success!\n"));
 
         }
@@ -1444,8 +1431,18 @@ traceRouteProbeHistoryTable_del(struct traceRouteCtlTable_data *thedata)
     oid             newoid[MAX_OID_LEN];
     size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlOperationName */
+    if (!thedata)
+        return SNMPERR_SUCCESS;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
 
     memset(newoid, '\0', sizeof(oid) * MAX_OID_LEN);
 
@@ -1453,12 +1450,15 @@ traceRouteProbeHistoryTable_del(struct traceRouteCtlTable_data *thedata)
     snmp_free_varbind(vars);
     vars = NULL;
     if (newoid_len == 0)
-        return SNMPERR_SUCCESS;
+        return SNMPERR_GENERR;
+
+    thedata->traceRouteProbeHis = NULL;
 
     for (hciptr2 = traceRouteProbeHistoryTableStorage; hciptr2;
          hciptr2 = nhciptr2) {
         nhciptr2 = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             struct traceRouteProbeHistoryTable_data *extracted =
                 header_complex_extract_entry(&traceRouteProbeHistoryTableStorage,
@@ -1483,8 +1483,18 @@ traceRouteHopsTable_del(struct traceRouteCtlTable_data *thedata)
     oid             newoid[MAX_OID_LEN];
     size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);   /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);       /* traceRouteCtlTestName */
+    if (!thedata)
+        return SNMPERR_SUCCESS;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
 
     memset(newoid, '\0', sizeof(oid) * MAX_OID_LEN);
 
@@ -1492,11 +1502,14 @@ traceRouteHopsTable_del(struct traceRouteCtlTable_data *thedata)
     snmp_free_varbind(vars);
     vars = NULL;
     if (newoid_len == 0)
-        return SNMPERR_SUCCESS;
+        return SNMPERR_GENERR;
+
+    thedata->traceRouteHops = NULL;
 
     for (hciptr2 = traceRouteHopsTableStorage; hciptr2; hciptr2 = nhciptr2) {
         nhciptr2 = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             struct traceRouteHopsTable_data *extracted =
                 header_complex_extract_entry(&traceRouteHopsTableStorage, hciptr2);
@@ -4297,23 +4310,34 @@ _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
     oid                         newoid[MAX_OID_LEN];
     size_t                      newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              (char *) item->traceRouteCtlOwnerIndex,
-                              item->traceRouteCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              (char *) item->traceRouteCtlTestName,
-                              item->traceRouteCtlTestNameLen);
+    if (!item)
+        return 0;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlOwnerIndex,
+                                   item->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlTestName,
+                                   item->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return -1;
+    }
 
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
     snmp_free_varbind(vars);
     vars = NULL;
+    if (newoid_len == 0)
+        return -1;
+
+    item->traceRouteHops = NULL;
 
     for (hciptr2 = traceRouteHopsTableStorage;
          newoid_len > 0 && hciptr2; hciptr2 = nhciptr2) {
         struct traceRouteHopsTable_data *StorageTmp;
 
         nhciptr2 = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name,
+        if (hciptr2->namelen < newoid_len ||
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name,
                              newoid_len) != 0)
             continue;
 

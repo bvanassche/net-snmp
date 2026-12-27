@@ -64,7 +64,7 @@ struct variable2 traceRouteHopsTable_variables[] = {
 };
 
 
-void
+static int
 traceRouteHopsTable_inadd(struct traceRouteHopsTable_data *thedata);
 
 void
@@ -368,14 +368,24 @@ store_traceRouteHopsTable(int majorID, int minorID, void *serverarg,
 }
 
 
-void
+static int
 traceRouteHopsTable_inadd(struct traceRouteHopsTable_data *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
 
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);      /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);  /* traceRouteCtlTestName */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteHopsHopIndex, sizeof(thedata->traceRouteHopsHopIndex));   /* traceRouteHopsHopIndex */
+    if (!thedata ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->traceRouteHopsHopIndex,
+                                   sizeof(thedata->traceRouteHopsHopIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
+    }
 
     DEBUGMSGTL(("traceRouteHopsTable", "adding data...  "));
     /*
@@ -383,12 +393,14 @@ traceRouteHopsTable_inadd(struct traceRouteHopsTable_data *thedata)
      * used by header_complex to index the data 
      */
 
-    header_complex_add_data(&traceRouteHopsTableStorage, vars_list,
-                            thedata);
+    if (header_complex_add_data(&traceRouteHopsTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMPERR_GENERR;
     DEBUGMSGTL(("traceRouteHopsTable", "registered an entry\n"));
 
 
     DEBUGMSGTL(("traceRouteHopsTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 

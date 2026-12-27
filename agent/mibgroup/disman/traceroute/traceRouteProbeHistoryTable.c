@@ -57,7 +57,7 @@ struct variable2 traceRouteProbeHistoryTable_variables[] = {
 };
 
 
-void
+static int
 traceRouteProbeHistoryTable_inadd(struct traceRouteProbeHistoryTable_data
                                   *thedata);
 
@@ -362,25 +362,37 @@ store_traceRouteProbeHistoryTable(int majorID, int minorID,
 }
 
 
-void
+static int
 traceRouteProbeHistoryTable_inadd(struct traceRouteProbeHistoryTable_data
                                   *thedata)
 {
     netsnmp_variable_list *vars_list = NULL;
 
-
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlOwnerIndex, thedata->traceRouteCtlOwnerIndexLen);      /* traceRouteCtlOwnerIndex */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR, (char *) thedata->traceRouteCtlTestName, thedata->traceRouteCtlTestNameLen);  /* traceRouteCtlTestName */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryIndex, sizeof(thedata->traceRouteProbeHistoryIndex)); /* traceRouteProbeHistoryIndex */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryHopIndex, sizeof(thedata->traceRouteProbeHistoryHopIndex));   /* traceRouteProbeHistoryHopIndex */
-    snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED, (char *) &thedata->traceRouteProbeHistoryProbeIndex, sizeof(thedata->traceRouteProbeHistoryProbeIndex));       /* traceRouteProbeHistoryProbeIndex */
-
-
-    /*
-     * XXX: fill in default row values here into StorageNew 
-     * 
-     */
-
+    if (!thedata ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlOwnerIndex,
+                                   thedata->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->traceRouteCtlTestName,
+                                   thedata->traceRouteCtlTestNameLen) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryIndex)) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryHopIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryHopIndex)) ||
+        !snmp_varlist_add_variable(&vars_list, NULL, 0, ASN_UNSIGNED,
+                                   (char *) &thedata->
+                                   traceRouteProbeHistoryProbeIndex,
+                                   sizeof(thedata->
+                                          traceRouteProbeHistoryProbeIndex))) {
+        snmp_free_varbind(vars_list);
+        return SNMPERR_GENERR;
+    }
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "adding data...  "));
     /*
@@ -388,12 +400,14 @@ traceRouteProbeHistoryTable_inadd(struct traceRouteProbeHistoryTable_data
      * used by header_complex to index the data 
      */
 
-    header_complex_add_data(&traceRouteProbeHistoryTableStorage, vars_list,
-                            thedata);
+    if (header_complex_add_data(&traceRouteProbeHistoryTableStorage, vars_list,
+                                thedata) == NULL)
+        return SNMPERR_GENERR;
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "registered an entry\n"));
 
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
+    return SNMPERR_SUCCESS;
 }
 
 

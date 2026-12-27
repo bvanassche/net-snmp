@@ -144,19 +144,6 @@ test_main(void)
     init_traceRouteProbeHistoryTable();
     init_traceRouteHopsTable();
 
-    /* Cleaner removes child Results/ProbeHistory/Hops rows on shutdown */
-    {
-        char rc1[] = "\"o116\" \"c1\" 1 \"127.0.0.1\" 5 30 3 1 33434 15 1 1 0 \"\" 3 1 0 1 1 2 1 \"\" 100 \"\" 2 .0.0 3 0";
-        char rr1[] = "\"o116\" \"c1\" 1 1 \"127.0.0.1\" 0 0 0 0 0x07d00102";
-
-        parse_traceRouteCtlTable("traceRouteCtlTable", rc1);
-        parse_traceRouteResultsTable("traceRouteResultsTable", rr1);
-        shutdown_traceRouteCtlTable();
-        OK(traceRouteCtlTableStorage == NULL &&
-           traceRouteResultsTableStorage == NULL,
-           "traceRouteCtlTable_cleaner deletes child table entries on shutdown");
-    }
-
     /* Teardown and empty-store guards */
     {
         shutdown_traceRouteCtlTable();
@@ -255,6 +242,50 @@ test_main(void)
                    "shutdown_traceRoute*Table cleans storage even when not initialized");
             }
         }
+    }
+
+    /* Short-prefix OID safety and *_del pointer clearing */
+    {
+        struct traceRouteCtlTable_data *ctl_short, *ctl_long;
+        struct traceRouteProbeHistoryTable_data *h_short;
+        struct traceRouteHopsTable_data *hop_short, *hop_long;
+
+        init_traceRouteCtlTable();
+        init_traceRouteResultsTable();
+        init_traceRouteProbeHistoryTable();
+        init_traceRouteHopsTable();
+
+        ctl_short = _t141_make_ctl("o", "t");
+        ctl_long = _t141_make_ctl("o141_long", "long_traceroute_name");
+        h_short = _t141_make_hist("o", "t", 1, (time_t)100);
+        hop_short = _t141_make_hop("o", "t", 1);
+        hop_long = _t141_make_hop("o141_long", "long_traceroute_name", 1);
+        if (ctl_long && hop_long)
+            ctl_long->traceRouteHops = hop_long;
+
+        OK(ctl_short && ctl_long && h_short && hop_short && hop_long &&
+           traceRouteProbeHistoryTable_count(ctl_long) == 0 &&
+           traceRouteHopsTable_count(ctl_long) == 1,
+           "prefix helpers skip shorter-index entries without OOB read");
+
+        traceRouteProbeHistoryTable_del(ctl_long);
+        traceRouteHopsTable_del(ctl_long);
+        OK(ctl_long && ctl_long->traceRouteProbeHis == NULL &&
+           ctl_long->traceRouteHops == NULL &&
+           traceRouteHopsTable_count(ctl_short) == 1,
+           "del helpers clear parent list pointers and preserve unrelated rows");
+
+        /* shutdown_traceRouteCtlTable() -> cleaner must free all child rows */
+        shutdown_traceRouteCtlTable();
+        OK(traceRouteCtlTableStorage == NULL &&
+           traceRouteResultsTableStorage == NULL &&
+           traceRouteProbeHistoryTableStorage == NULL &&
+           traceRouteHopsTableStorage == NULL,
+           "traceRouteCtlTable_cleaner removes child Results/ProbeHistory/Hops rows");
+
+        shutdown_traceRouteHopsTable();
+        shutdown_traceRouteProbeHistoryTable();
+        shutdown_traceRouteResultsTable();
     }
 
     snmp_shutdown("T141tr");
