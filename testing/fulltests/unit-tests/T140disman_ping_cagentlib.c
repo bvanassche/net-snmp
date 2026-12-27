@@ -2783,6 +2783,26 @@ test_main(void)
                            pingProbeHistoryTable_count(ctl6) == before_hist + 1,
                            "IPv6 main_loop normal mode records timeout and sets completed(3) before final trap");
 
+/* A send error must not end the test */
+                        ctl6->pingCtlProbeCount = 3;
+                        ctl6->probe_failed = 0;
+                        ctl6->test_failed = 0;
+                        ctl6->fail_series = 0;
+                        init_resultsTable(ctl6);
+                        res6 = ctl6->pingResults;
+                        before_hist = pingProbeHistoryTable_count(ctl6);
+                        netsnmp_get_monotonic_clock(&tv_start);
+                        /* send_v6() rejects a negative datalen */
+                        main_loop(ctl6, fd_sock, 1, ml_pkt, sizeof(ml_pkt),
+                                  0, NULL, &sink_addr, F_QUIET,
+                                  0, (char *)"loopback", 20, -1, 0, 0,
+                                  outpack, &ident, &tv_start, &sw, &dl);
+                        OKF(res6 && res6->pingResultsSendProbes == 3 &&
+                            pingProbeHistoryTable_count(ctl6) ==
+                            before_hist + 3,
+                            ("IPv6 main_loop continues after a send error: %lu",
+                             res6 ? res6->pingResultsSendProbes : 0));
+
 #if defined(IPV6_RECVERR) && defined(MSG_ERRQUEUE) && defined(SOL_IPV6) && defined(MSG_DONTWAIT) && defined(SO_EE_ORIGIN_ICMP6)
                         {
                             int on = 1;
