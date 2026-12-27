@@ -129,6 +129,8 @@ static void
 free_ifaddrlist(void);
 static void
 free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel);
+static struct traceRouteResultsTable_data *
+_traceRoute_get_results(struct traceRouteCtlTable_data *item);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 static void
 _traceroute_cleanup_pending_ops(void);
@@ -2692,23 +2694,20 @@ _traceroute_write_col_handle(int action,
                 StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
                 if (StorageNew == NULL)
                     init_trResultsTable(StorageTmp);
-                if (StorageTmp->traceRouteResults != NULL) {
-                    StorageTmp->traceRouteResults->
-                        traceRouteResultsOperStatus = 1;
-                    modify_trResultsOper(StorageTmp, 1);
-                }
+                modify_trResultsOper(StorageTmp, 1);
                 if (StorageTmp->timer_id) {
                     snmp_alarm_unregister(StorageTmp->timer_id);
                     StorageTmp->timer_id = 0;
                 }
-                if (StorageTmp->traceRouteCtlFrequency != 0)
+                if (!StorageTmp->in_progress && !exiting) {
+                    unsigned int    delay =
+                        StorageTmp->traceRouteCtlFrequency != 0 ?
+                        (unsigned int) StorageTmp->traceRouteCtlFrequency : 1U;
+
                     StorageTmp->timer_id =
-                        snmp_alarm_register(StorageTmp->traceRouteCtlFrequency,
-                                            SA_REPEAT, run_traceRoute,
+                        snmp_alarm_register(delay, 0, run_traceRoute,
                                             StorageTmp);
-                else
-                    StorageTmp->timer_id =
-                        snmp_alarm_register(1, 0, run_traceRoute, StorageTmp);
+                }
             } else if (StorageTmp->traceRouteCtlAdminStatus == 2 &&
                        StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
                 if (StorageTmp->timer_id) {
@@ -2717,11 +2716,7 @@ _traceroute_write_col_handle(int action,
                 }
                 if (StorageNew == NULL)
                     init_trResultsTable(StorageTmp);
-                if (StorageTmp->traceRouteResults != NULL) {
-                    StorageTmp->traceRouteResults->
-                        traceRouteResultsOperStatus = 2;
-                    modify_trResultsOper(StorageTmp, 2);
-                }
+                modify_trResultsOper(StorageTmp, 2);
             }
         }
         if (StorageTmp)
@@ -2848,10 +2843,14 @@ write_traceRouteCtlRowStatus(int action,
                 return SNMP_ERR_INCONSISTENTVALUE;
             if (StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
                 if (set_value == RS_NOTINSERVICE) {
+                    struct traceRouteResultsTable_data *res =
+                        StorageTmp->traceRouteResults ?
+                        StorageTmp->traceRouteResults :
+                        _traceRoute_get_results(StorageTmp);
+
                     if (StorageTmp->in_progress ||
-                        (StorageTmp->traceRouteResults != NULL &&
-                         StorageTmp->traceRouteResults->
-                         traceRouteResultsOperStatus == 1))
+                        (res != NULL &&
+                         res->traceRouteResultsOperStatus == 1))
                         return SNMP_ERR_INCONSISTENTVALUE;
                 } else if (set_value != RS_DESTROY) {
                     return SNMP_ERR_INCONSISTENTVALUE;
@@ -3027,7 +3026,7 @@ write_traceRouteCtlRowStatus(int action,
                     snmp_alarm_unregister(StorageTmp->timer_id);
                     StorageTmp->timer_id = 0;
                 }
-                if (StorageTmp->traceRouteResults != NULL)
+                if (_traceRoute_get_results(StorageTmp) != NULL)
                     modify_trResultsOper(StorageTmp, 2);
             }
         } else if (set_value == RS_DESTROY) {
@@ -3035,25 +3034,28 @@ write_traceRouteCtlRowStatus(int action,
         }
         if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
             if (StorageTmp->traceRouteCtlAdminStatus == 1) {
-                init_trResultsTable(StorageTmp);
+                if (_traceRoute_get_results(StorageTmp) == NULL)
+                    init_trResultsTable(StorageTmp);
+                modify_trResultsOper(StorageTmp, 1);
                 if (StorageTmp->timer_id) {
                     snmp_alarm_unregister(StorageTmp->timer_id);
                     StorageTmp->timer_id = 0;
                 }
-                if (StorageTmp->traceRouteCtlFrequency != 0)
+                if (!StorageTmp->in_progress && !exiting) {
+                    unsigned int    delay =
+                        StorageTmp->traceRouteCtlFrequency != 0 ?
+                        (unsigned int) StorageTmp->traceRouteCtlFrequency : 1U;
+
                     StorageTmp->timer_id =
-                        snmp_alarm_register(StorageTmp->traceRouteCtlFrequency,
-                                            SA_REPEAT, run_traceRoute,
+                        snmp_alarm_register(delay, 0, run_traceRoute,
                                             StorageTmp);
-                else
-                    StorageTmp->timer_id =
-                        snmp_alarm_register(1, 0, run_traceRoute, StorageTmp);
+                }
             } else if (StorageTmp->traceRouteCtlAdminStatus == 2) {
                 if (StorageTmp->timer_id) {
                     snmp_alarm_unregister(StorageTmp->timer_id);
                     StorageTmp->timer_id = 0;
                 }
-                if (StorageTmp->traceRouteResults == NULL)
+                if (_traceRoute_get_results(StorageTmp) == NULL)
                     init_trResultsTable(StorageTmp);
                 modify_trResultsOper(StorageTmp, 2);
             }
@@ -3065,7 +3067,7 @@ write_traceRouteCtlRowStatus(int action,
 }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
-static int
+int
 _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
                              char **old_HopsAddress, size_t max_hops)
 {
@@ -3077,6 +3079,8 @@ _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
 
     if (!item)
         return 0;
+
+    item->traceRouteHops = NULL;
 
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
                                    (char *) item->traceRouteCtlOwnerIndex,
@@ -3139,6 +3143,211 @@ _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
         k++;
     }
     return k;
+}
+
+static struct traceRouteResultsTable_data *
+_traceRoute_get_results(struct traceRouteCtlTable_data *item)
+{
+    netsnmp_variable_list *vars = NULL;
+    struct traceRouteResultsTable_data *res;
+
+    if (!item)
+        return NULL;
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlOwnerIndex,
+                                   item->traceRouteCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) item->traceRouteCtlTestName,
+                                   item->traceRouteCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return NULL;
+    }
+    res = header_complex_get(traceRouteResultsTableStorage, vars);
+    snmp_free_varbind(vars);
+    return res;
+}
+
+static struct traceRouteHopsTable_data *
+_traceRoute_add_hop(struct traceRouteCtlTable_data *item, unsigned long idx,
+                    struct traceRouteHopsTable_data **tailp)
+{
+    struct traceRouteHopsTable_data *hop;
+
+    hop = SNMP_MALLOC_STRUCT(traceRouteHopsTable_data);
+    if (!hop)
+        return NULL;
+
+    hop->traceRouteCtlOwnerIndex = malloc(item->traceRouteCtlOwnerIndexLen + 1);
+    hop->traceRouteCtlTestName = malloc(item->traceRouteCtlTestNameLen + 1);
+    hop->traceRouteHopsIpTgtAddress = strdup("");
+    if (!hop->traceRouteCtlOwnerIndex || !hop->traceRouteCtlTestName ||
+        !hop->traceRouteHopsIpTgtAddress) {
+        free_traceRouteHopsTable_data(hop);
+        return NULL;
+    }
+    if (item->traceRouteCtlOwnerIndexLen > 0 && item->traceRouteCtlOwnerIndex)
+        memcpy(hop->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndex,
+               item->traceRouteCtlOwnerIndexLen);
+    hop->traceRouteCtlOwnerIndex[item->traceRouteCtlOwnerIndexLen] = '\0';
+    hop->traceRouteCtlOwnerIndexLen = item->traceRouteCtlOwnerIndexLen;
+
+    if (item->traceRouteCtlTestNameLen > 0 && item->traceRouteCtlTestName)
+        memcpy(hop->traceRouteCtlTestName, item->traceRouteCtlTestName,
+               item->traceRouteCtlTestNameLen);
+    hop->traceRouteCtlTestName[item->traceRouteCtlTestNameLen] = '\0';
+    hop->traceRouteCtlTestNameLen = item->traceRouteCtlTestNameLen;
+
+    hop->traceRouteHopsHopIndex = idx;
+    hop->traceRouteHopsIpTgtAddressType = 0;
+    hop->traceRouteHopsIpTgtAddressLen = 0;
+    hop->storageType =
+        (item->storageType >= ST_OTHER && item->storageType <= ST_READONLY) ?
+        item->storageType : ST_NONVOLATILE;
+
+    if (traceRouteHopsTable_add(hop) != SNMPERR_SUCCESS) {
+        DEBUGMSGTL(("traceRouteHopsTable", "registered an entry error\n"));
+        free_traceRouteHopsTable_data(hop);
+        return NULL;
+    }
+
+    hop->next = NULL;
+    if (item->traceRouteHops == NULL)
+        item->traceRouteHops = hop;
+    else if (*tailp)
+        (*tailp)->next = hop;
+    *tailp = hop;
+    return hop;
+}
+
+static void
+_traceRoute_record_probe_history(struct traceRouteCtlTable_data *item,
+                                 unsigned long ttl, unsigned long probe_idx,
+                                 long addr_type, const char *addr,
+                                 unsigned long rtt, long status, long last_rc,
+                                 time_t timep)
+{
+    struct traceRouteProbeHistoryTable_data *temp_his;
+    u_char         *dt;
+
+    if (!item || item->traceRouteCtlMaxRows == 0)
+        return;
+
+    temp_his = SNMP_MALLOC_STRUCT(traceRouteProbeHistoryTable_data);
+    if (!temp_his)
+        return;
+
+    temp_his->traceRouteCtlOwnerIndex =
+        malloc(item->traceRouteCtlOwnerIndexLen + 1);
+    temp_his->traceRouteCtlTestName =
+        malloc(item->traceRouteCtlTestNameLen + 1);
+    temp_his->traceRouteProbeHistoryHAddr = strdup(addr ? addr : "");
+    dt = date_n_time(&timep, &temp_his->traceRouteProbeHistoryTimeLen);
+    temp_his->traceRouteProbeHistoryTime =
+        (dt && temp_his->traceRouteProbeHistoryTimeLen > 0) ?
+        netsnmp_memdup(dt, temp_his->traceRouteProbeHistoryTimeLen) : NULL;
+    if (!temp_his->traceRouteProbeHistoryTime)
+        temp_his->traceRouteProbeHistoryTimeLen = 0;
+
+    if (!temp_his->traceRouteCtlOwnerIndex ||
+        !temp_his->traceRouteCtlTestName ||
+        !temp_his->traceRouteProbeHistoryHAddr ||
+        !temp_his->traceRouteProbeHistoryTime) {
+        free_traceRouteProbeHistoryTable_data(temp_his);
+        return;
+    }
+
+    if (item->traceRouteCtlOwnerIndexLen > 0 && item->traceRouteCtlOwnerIndex)
+        memcpy(temp_his->traceRouteCtlOwnerIndex,
+               item->traceRouteCtlOwnerIndex,
+               item->traceRouteCtlOwnerIndexLen);
+    temp_his->traceRouteCtlOwnerIndex[item->traceRouteCtlOwnerIndexLen] = '\0';
+    temp_his->traceRouteCtlOwnerIndexLen = item->traceRouteCtlOwnerIndexLen;
+
+    if (item->traceRouteCtlTestNameLen > 0 && item->traceRouteCtlTestName)
+        memcpy(temp_his->traceRouteCtlTestName, item->traceRouteCtlTestName,
+               item->traceRouteCtlTestNameLen);
+    temp_his->traceRouteCtlTestName[item->traceRouteCtlTestNameLen] = '\0';
+    temp_his->traceRouteCtlTestNameLen = item->traceRouteCtlTestNameLen;
+
+    if (item->traceRouteProbeHistoryMaxIndex >= 0xffffffffUL)
+        item->traceRouteProbeHistoryMaxIndex = 0;
+    temp_his->traceRouteProbeHistoryIndex =
+        ++(item->traceRouteProbeHistoryMaxIndex);
+    temp_his->traceRouteProbeHistoryHopIndex = ttl;
+    temp_his->traceRouteProbeHistoryProbeIndex = probe_idx;
+    temp_his->traceRouteProbeHistoryHAddrType = addr ? addr_type : 0;
+    temp_his->traceRouteProbeHistoryHAddrLen =
+        strlen(temp_his->traceRouteProbeHistoryHAddr);
+    temp_his->traceRouteProbeHistoryResponse = rtt;
+    temp_his->traceRouteProbeHistoryStatus = status;
+    temp_his->traceRouteProbeHistoryLastRC = last_rc;
+    temp_his->traceRouteProbeHistoryTime_time = timep;
+    temp_his->storageType =
+        (item->storageType >= ST_OTHER && item->storageType <= ST_READONLY) ?
+        item->storageType : ST_NONVOLATILE;
+
+    while (traceRouteProbeHistoryTable_count(item) >=
+           item->traceRouteCtlMaxRows) {
+        unsigned long   before = traceRouteProbeHistoryTable_count(item);
+
+        traceRouteProbeHistoryTable_delLast(item);
+        if (traceRouteProbeHistoryTable_count(item) >= before)
+            break;
+    }
+
+    if (traceRouteProbeHistoryTable_add(temp_his) != SNMPERR_SUCCESS) {
+        DEBUGMSGTL(("traceRouteProbeHistoryTable",
+                    "registered an entry error\n"));
+        free_traceRouteProbeHistoryTable_data(temp_his);
+        return;
+    }
+
+    temp_his->next = item->traceRouteProbeHis;
+    item->traceRouteProbeHis = temp_his;
+}
+
+static unsigned char
+_traceRoute_trap_bits(const struct traceRouteCtlTable_data *item)
+{
+    if (item && item->traceRouteCtlTrapGeneration &&
+        item->traceRouteCtlTrapGenerationLen > 0)
+        return (unsigned char) item->traceRouteCtlTrapGeneration[0];
+    return 0;
+}
+
+static void
+_traceRoute_record_outcome(struct traceRouteCtlTable_data *item,
+                           struct traceRouteResultsTable_data *results,
+                           int got_there, time_t timep)
+{
+    unsigned char   trap_bits = _traceRoute_trap_bits(item);
+    u_char         *dt;
+
+    if (!item || !results)
+        return;
+
+    results->traceRouteResultsTestAttempts++;
+    if (got_there != 0) {
+        results->traceRouteResultsTestSuccesses++;
+        results->traceRouteResultsLastGoodPath_time = timep;
+        SNMP_FREE(results->traceRouteResultsLastGoodPath);
+        dt = date_n_time(&timep, &results->traceRouteResultsLastGoodPathLen);
+        results->traceRouteResultsLastGoodPath =
+            (dt && results->traceRouteResultsLastGoodPathLen > 0) ?
+            netsnmp_memdup(dt, results->traceRouteResultsLastGoodPathLen) : NULL;
+        if (!results->traceRouteResultsLastGoodPath)
+            results->traceRouteResultsLastGoodPathLen = 0;
+
+        if ((trap_bits & TRACEROUTETRAPGENERATION_TESTCOMPLETED) != 0) {
+            DEBUGMSGTL(("traceRouteCtlTable", "TEST completed!\n"));
+            send_traceRoute_trap(item, traceRouteTestCompleted,
+                                 OID_LENGTH(traceRouteTestCompleted));
+        }
+    } else if ((trap_bits & TRACEROUTETRAPGENERATION_TESTFAILED) != 0) {
+        DEBUGMSGTL(("traceRouteCtlTable", "test Failed!\n"));
+        send_traceRoute_trap(item, traceRouteTestFailed,
+                             OID_LENGTH(traceRouteTestFailed));
+    }
 }
 
 static int
@@ -3237,135 +3446,153 @@ wait_for_reply_v6_until(int sock, struct sockaddr_in6 *from,
 }
 #endif /* NETSNMP_ENABLE_IPV6 */
 
+static unsigned long
+_traceroute_add_sum_of_squares(unsigned long cur, unsigned long rtt)
+{
+    uint64_t        sq_sum;
+
+    if (rtt > 0xffffffffULL)
+        return 0xffffffffUL;
+    sq_sum = (uint64_t) cur + (uint64_t) rtt * (uint64_t) rtt;
+    return (unsigned long) (sq_sum > 0xffffffffULL ? 0xffffffffULL : sq_sum);
+}
 
 static void
 run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
 {
-    u_short         port = item->traceRouteCtlPort;     /* start udp dest port # for probe packets */
-    int             waittime = item->traceRouteCtlTimeOut;      /* time to wait for response (in seconds) */
-    int             nprobes = item->traceRouteCtlProbesPerHop;
+    u_short         port;
+    int             waittime;
+    int             nprobes;
     char           *old_HopsAddress[255] = { NULL };
     int             count = 0;
     int             flag = 0;
 
-    int    code, n, k;
-    const    char  *cp;
-    char *err;
-    u_char *outp;
-    u_int32_t *ap;
-    struct sockaddr whereto;        /* Who to try to reach */
-    struct sockaddr wherefrom;      /* Who we are */
+    int             n, k;
+    const char     *cp;
+    char           *err = NULL;
+    u_char         *outp;
+    u_int32_t      *ap;
+    struct sockaddr whereto;
+    struct sockaddr wherefrom;
 
     struct sockaddr_in *from = (struct sockaddr_in *) &wherefrom;
     struct sockaddr_in *to = (struct sockaddr_in *) &whereto;
-    struct hostinfo *hi;
+    struct hostinfo *hi = NULL;
     int             on = 1;
     struct protoent *pe;
-    int    ttl, probe, i;
-    int    seq = 0;
+    unsigned long   ttl;
+    int             probe, i;
+    int             seq = 0;
     int             tos = 0, settos = 0;
-    int    lsrr = 0;
-    u_short off = 0;
+    int             lsrr = 0;
+    u_short         off = 0;
     struct ifaddrlist *al;
     char            errbuf[132];
-    int             minpacket = 0;  /* min ip packet size */
+    int             minpacket = 0;
 
-
-    struct ip      *outip = NULL;   /* last output (udp) packet */
-    struct udphdr  *outudp;         /* last output (udp) packet */
-    int             packlen = 0;    /* total length of packet */
-    int             optlen = 0;     /* length of ip options */
-    int             options = 0;    /* socket options */
-    int             s = -1;         /* receive (icmp) socket file descriptor */
-    int             sndsock = -1;   /* send (udp/icmp) socket file descriptor */
-    int             fd[3] = { -1, -1, -1 };
+    struct ip      *outip = NULL;
+    struct udphdr  *outudp;
+    int             packlen = 0;
+    int             optlen = 0;
+    int             options = 0;
+    int             s = -1;
+    int             sndsock = -1;
 
     u_short         ident;
-    /*
-     * loose source route gateway list (including room for final destination) 
-     */
     u_int32_t       gwlist[NGATEWAYS + 1];
-    static const char devnull[] = "/dev/null";
     char           *device = NULL;
     char           *source = NULL;
-    char           *hostname;
+    char           *hostname = NULL;
     u_int           pausemsecs = 0;
-    u_char          packet[512];    /* last inbound (icmp) packet */
+    u_char          packet[512];
+    int             pmtu = 0;
+    struct outdata *outdata;
 
-    int             pmtu = 0;       /* Path MTU Discovery (RFC1191) */
+    if (!item || !item->traceRouteCtlTargetAddress ||
+        item->traceRouteCtlTargetAddressLen == 0)
+        return;
 
-    struct outdata *outdata;        /* last output (udp) packet */
+    port = (u_short) (item->traceRouteCtlPort ? item->traceRouteCtlPort : 33434);
+    waittime = (int) (item->traceRouteCtlTimeOut ?
+                      item->traceRouteCtlTimeOut : 3);
+    nprobes = (int) item->traceRouteCtlProbesPerHop;
+    if (nprobes <= 0)
+        return;
 
-    minpacket = sizeof(*outip) + sizeof(*outdata) + optlen;
-    minpacket += sizeof(*outudp);
-    packlen = minpacket;    /* minimum sized packet */
+    tos = (int) item->traceRouteCtlDSField;
+    settos = (tos != 0);
+    if (item->traceRouteCtlDontFragment == 1)
+        off = IP_DF;
+    if (item->traceRouteCtlByPassRouteTable == 1)
+        options |= SO_DONTROUTE;
+
+    minpacket = (int) (sizeof(*outip) + sizeof(*outudp) + sizeof(*outdata) +
+                       optlen);
+    if (item->traceRouteCtlDataSize > (unsigned long) (MAXPACKET - minpacket))
+        packlen = MAXPACKET;
+    else
+        packlen = minpacket + (int) item->traceRouteCtlDataSize;
 
     hostname = malloc(item->traceRouteCtlTargetAddressLen + 1);
     if (hostname == NULL)
         goto out;
     memcpy(hostname, item->traceRouteCtlTargetAddress,
-           item->traceRouteCtlTargetAddressLen + 1);
+           item->traceRouteCtlTargetAddressLen);
     hostname[item->traceRouteCtlTargetAddressLen] = '\0';
 
     hi = gethostinfo(hostname);
+    if (hi == NULL || hi->n <= 0)
+        goto out;
     setsin(to, hi->addrs[0]);
     if (hi->n > 1)
         DEBUGMSGTL(("traceRouteCtlTable",
                     "Warning: %s has multiple addresses; using %s\n",
                     hostname, inet_ntoa(to->sin_addr)));
     free(hostname);
-    hostname = strdup(hi->name);
+    hostname = hi->name ? strdup(hi->name) : NULL;
     freehostinfo(hi);
+    hi = NULL;
+    if (!hostname)
+        goto out;
 
-
-    netsnmp_set_line_buffering(stdout);
-
-    outip = (struct ip *) malloc(packlen);
+    outip = malloc(packlen);
     if (outip == NULL) {
         DEBUGMSGTL(("traceRouteCtlTable",
                     "malloc: %s\n", strerror(errno)));
-        exit(1);
+        goto out;
     }
-    memset((char *) outip, 0, packlen);
+    memset(outip, 0, packlen);
 
     outip->ip_v = IPVERSION;
     if (settos)
         outip->ip_tos = tos;
-#ifdef BYTESWAP_IP_HDR
-    outip->ip_len = htons(packlen);
+#if defined(BYTESWAP_IP_HDR) || defined(__linux__) || defined(__OpenBSD__)
+    outip->ip_len = htons((u_short) packlen);
+    outip->ip_off = htons(off);
+#elif defined(__FreeBSD__)
+#if !defined(__FreeBSD_version) || __FreeBSD_version >= 1100030
+    outip->ip_len = htons((u_short) packlen);
     outip->ip_off = htons(off);
 #else
-    outip->ip_len = packlen;
+    outip->ip_len = (u_short) packlen;
+    outip->ip_off = off;
+#endif
+#else
+    outip->ip_len = (u_short) packlen;
     outip->ip_off = off;
 #endif
     outp = (u_char *) (outip + 1);
 #ifdef HAVE_RAW_OPTIONS
     if (lsrr > 0) {
-        u_char *optlist;
+        u_char         *optlist = outp;
 
-        optlist = outp;
         outp += optlen;
-
-        /*
-         * final hop 
-         */
         gwlist[lsrr] = to->sin_addr.s_addr;
-
         outip->ip_dst.s_addr = gwlist[0];
-
-        /*
-         * force 4 byte alignment 
-         */
         optlist[0] = IPOPT_NOP;
-        /*
-         * loose source route option 
-         */
         optlist[1] = IPOPT_LSRR;
         i = lsrr * sizeof(gwlist[0]);
         optlist[2] = i + 3;
-        /*
-         * Pointer to LSRR addresses 
-         */
         optlist[3] = IPOPT_MINOFF;
         memcpy(optlist + 4, gwlist + 1, i);
     } else
@@ -3373,54 +3600,39 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
         outip->ip_dst = to->sin_addr;
     outip->ip_hl = (outp - (u_char *) outip) >> 2;
     ident = (getpid() & 0xffff) | 0x8000;
-
     outip->ip_p = IPPROTO_UDP;
 
     outudp = (struct udphdr *) outp;
-    outudp->source = htons(ident);
-    outudp->len =
-        htons((u_short) (packlen - (sizeof(*outip) + optlen)));
+    outudp->uh_sport = htons(ident);
+    outudp->uh_ulen = htons((u_short) (packlen - (sizeof(*outip) + optlen)));
     outdata = (struct outdata *) (outudp + 1);
 
     cp = "icmp";
     if ((pe = getprotobyname(cp)) == NULL) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "unknown protocol %s\n", cp));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "unknown protocol %s\n", cp));
+        goto out;
     }
 
-    /*
-     * Insure the socket fds won't be 0, 1 or 2 
-     */
-    if ((fd[0] = open(devnull, O_RDONLY)) < 0 ||
-        (fd[1] = open(devnull, O_RDONLY)) < 0 ||
-        (fd[2] = open(devnull, O_RDONLY)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "open \"%s\": %s\n", devnull, strerror(errno)));
-        exit(1);
-    }
     if ((s = socket(AF_INET, SOCK_RAW, pe->p_proto)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "icmp socket: %s\n", strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "icmp socket: %s\n",
+                    strerror(errno)));
+        goto out;
     }
     if (options & SO_DEBUG)
-        (void) setsockopt(s, SOL_SOCKET, SO_DEBUG, (char *) &on,
-                          sizeof(on));
+        NETSNMP_IGNORE_RESULT(setsockopt(s, SOL_SOCKET, SO_DEBUG,
+                                         (char *) &on, sizeof(on)));
     if (options & SO_DONTROUTE)
-        (void) setsockopt(s, SOL_SOCKET, SO_DONTROUTE, (char *) &on,
-                          sizeof(on));
+        NETSNMP_IGNORE_RESULT(setsockopt(s, SOL_SOCKET, SO_DONTROUTE,
+                                         (char *) &on, sizeof(on)));
 #ifndef __hpux
-    printf("raw\n");
     sndsock = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
 #else
-    printf("udp\n");
     sndsock = socket(AF_INET, SOCK_RAW, IPPROTO_UDP);
 #endif
     if (sndsock < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "raw socket: %s\n", strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "raw socket: %s\n",
+                    strerror(errno)));
+        goto out;
     }
 #if defined(IP_OPTIONS) && !defined(HAVE_RAW_OPTIONS)
     if (lsrr > 0) {
@@ -3428,674 +3640,345 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
 
         cp = "ip";
         if ((pe = getprotobyname(cp)) == NULL) {
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "unknown protocol %s\n", cp));
-            exit(1);
+            DEBUGMSGTL(("traceRouteCtlTable", "unknown protocol %s\n", cp));
+            goto out;
         }
-        /*
-         * final hop 
-         */
         gwlist[lsrr] = to->sin_addr.s_addr;
         ++lsrr;
-
-        /*
-         * force 4 byte alignment 
-         */
         optlist[0] = IPOPT_NOP;
-        /*
-         * loose source route option 
-         */
         optlist[1] = IPOPT_LSRR;
         i = lsrr * sizeof(gwlist[0]);
         optlist[2] = i + 3;
-        /*
-         * Pointer to LSRR addresses 
-         */
         optlist[3] = IPOPT_MINOFF;
         memcpy(optlist + 4, gwlist, i);
-
-        if ((setsockopt(sndsock, pe->p_proto, IP_OPTIONS,
-                        (char *) optlist,
-                        i + sizeof(gwlist[0]))) < 0) {
+        if (setsockopt(sndsock, pe->p_proto, IP_OPTIONS, (char *) optlist,
+                       i + sizeof(gwlist[0])) < 0) {
             DEBUGMSGTL(("traceRouteCtlTable", "IP_OPTIONS: %s\n",
                         strerror(errno)));
-            exit(1);
+            goto out;
         }
     }
 #endif
 #ifdef SO_SNDBUF
     if (setsockopt(sndsock, SOL_SOCKET, SO_SNDBUF, (char *) &packlen,
                    sizeof(packlen)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "SO_SNDBUF: %s\n", strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "SO_SNDBUF: %s\n",
+                    strerror(errno)));
+        goto out;
     }
 #endif
 #ifdef IP_HDRINCL
     if (setsockopt(sndsock, IPPROTO_IP, IP_HDRINCL, (char *) &on,
                    sizeof(on)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "IP_HDRINCL: %s\n", strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "IP_HDRINCL: %s\n",
+                    strerror(errno)));
+        goto out;
     }
-#else
-#ifdef IP_TOS
+#elif defined(IP_TOS)
     if (settos && setsockopt(sndsock, IPPROTO_IP, IP_TOS,
                              (char *) &tos, sizeof(tos)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    "setsockopt tos %d: %s\n", strerror(errno)));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "setsockopt tos %d: %s\n", tos,
+                    strerror(errno)));
+        goto out;
     }
 #endif
-#endif
     if (options & SO_DEBUG)
-        (void) setsockopt(sndsock, SOL_SOCKET, SO_DEBUG, (char *) &on,
-                          sizeof(on));
+        NETSNMP_IGNORE_RESULT(setsockopt(sndsock, SOL_SOCKET, SO_DEBUG,
+                                         (char *) &on, sizeof(on)));
     if (options & SO_DONTROUTE)
-        (void) setsockopt(sndsock, SOL_SOCKET, SO_DONTROUTE,
-                          (char *) &on, sizeof(on));
-    /*
-     * Get the interface address list 
-     */
+        NETSNMP_IGNORE_RESULT(setsockopt(sndsock, SOL_SOCKET, SO_DONTROUTE,
+                                         (char *) &on, sizeof(on)));
+
     n = ifaddrlist(&al, errbuf, sizeof(errbuf));
     if (n < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    " ifaddrlist: %s\n", errbuf));
-        exit(1);
+        DEBUGMSGTL(("traceRouteCtlTable", "ifaddrlist: %s\n", errbuf));
+        goto out;
     }
     if (n == 0) {
         DEBUGMSGTL(("traceRouteCtlTable",
-                    " Can't find any network interfaces\n"));
-
-        exit(1);
+                    "Can't find any network interfaces\n"));
+        goto out;
     }
 
-    /*
-     * Look for a specific device 
-     */
     if (device != NULL) {
         for (i = n; i > 0; --i, ++al)
             if (strcmp(device, al->device) == 0)
                 break;
         if (i <= 0) {
             DEBUGMSGTL(("traceRouteCtlTable",
-                        " Can't find interface %.32s\n", device));
-
-            exit(1);
+                        "Can't find interface %.32s\n", device));
+            goto out;
         }
     }
-    /*
-     * Determine our source address 
-     */
+
+    if (item->traceRouteCtlSourceAddressType == 1 &&
+        item->traceRouteCtlSourceAddress &&
+        item->traceRouteCtlSourceAddressLen > 0) {
+        source = malloc(item->traceRouteCtlSourceAddressLen + 1);
+        if (!source)
+            goto out;
+        memcpy(source, item->traceRouteCtlSourceAddress,
+               item->traceRouteCtlSourceAddressLen);
+        source[item->traceRouteCtlSourceAddressLen] = '\0';
+    }
+
     if (source == NULL) {
-        /*
-         * If a device was specified, use the interface address.
-         * Otherwise, try to determine our source address.
-         */
-        if (device != NULL)
+        if (device != NULL) {
             setsin(from, al->addr);
-        else if (findsaddr(to, from, &err) < 0) {
-            DEBUGMSGTL(("traceRouteCtlTable",
-                        "findsaddr: %s\n", err ? err : "unknown error"));
+        } else if (findsaddr(to, from, &err) < 0) {
+            DEBUGMSGTL(("traceRouteCtlTable", "findsaddr: %s\n",
+                        err ? err : "unknown error"));
             free(err);
             err = NULL;
-            exit(1);
+            goto out;
         }
-
     } else {
         hi = gethostinfo(source);
-        source = hi->name;
-        hi->name = NULL;
-        /*
-         * If the device was specified make sure it
-         * corresponds to the source address specified.
-         * Otherwise, use the first address (and warn if
-         * there are more than one).
-         */
+        if (!hi || hi->n <= 0)
+            goto out;
         if (device != NULL) {
             for (i = hi->n, ap = hi->addrs; i > 0; --i, ++ap)
                 if (*ap == al->addr)
                     break;
             if (i <= 0) {
                 DEBUGMSGTL(("traceRouteCtlTable",
-                            " %s is not on interface %.32s\n",
-                            source, device));
-
-                exit(1);
+                            "%s is not on interface %.32s\n", source, device));
+                goto out;
             }
             setsin(from, *ap);
         } else {
             setsin(from, hi->addrs[0]);
             if (hi->n > 1)
                 DEBUGMSGTL(("traceRouteCtlTable",
-                            " Warning: %s has multiple addresses; using %s\n",
+                            "Warning: %s has multiple addresses; using %s\n",
                             source, inet_ntoa(from->sin_addr)));
-
         }
         freehostinfo(hi);
+        hi = NULL;
     }
-    /*
-     * Revert to non-privileged user after opening sockets 
-     */
-    NETSNMP_IGNORE_RESULT(setgid(getgid()));
-    NETSNMP_IGNORE_RESULT(setuid(getuid()));
+    free_ifaddrlist();
 
     outip->ip_src = from->sin_addr;
 #ifndef IP_HDRINCL
     if (bind(sndsock, (struct sockaddr *) from, sizeof(*from)) < 0) {
-        DEBUGMSGTL(("traceRouteCtlTable",
-                    " bind: %s\n", strerror(errno)));
-        exit(1);
-    }
-#endif
-    DEBUGMSGTL(("traceRouteCtlTable",
-                " to %s (%s)", hostname, inet_ntoa(to->sin_addr)));
-
-    if (source)
-        DEBUGMSGTL(("traceRouteCtlTable", " from %s", source));
-
-    DEBUGMSGTL(("traceRouteCtlTable",
-                ", %lu hops max, %d byte packets\n",
-                item->traceRouteCtlMaxTtl, packlen));
-    (void) fflush(stderr);
-
-    {
-    struct traceRouteResultsTable_data *StorageResults = NULL;
-    netsnmp_variable_list *vars_results = NULL;
-
-    struct traceRouteHopsTable_data *temp = NULL;
-    struct traceRouteHopsTable_data *current_temp = NULL;
-    struct traceRouteHopsTable_data *current = NULL;
-
-    unsigned long   index = 0;
-
-    struct traceRouteProbeHistoryTable_data *temp_his = NULL;
-    struct traceRouteProbeHistoryTable_data *current_temp_his = NULL;
-
-    snmp_varlist_add_variable(&vars_results, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndexLen);     /*  traceRouteCtlOwnerIndex  */
-    snmp_varlist_add_variable(&vars_results, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlTestName, item->traceRouteCtlTestNameLen); /*  traceRouteCtlTestName  */
-    if ((StorageResults =
-         header_complex_get(traceRouteResultsTableStorage,
-                            vars_results)) == NULL) {
+        DEBUGMSGTL(("traceRouteCtlTable", "bind: %s\n", strerror(errno)));
         goto out;
     }
-    snmp_free_varbind(vars_results);
-    vars_results = NULL;
+#endif
+    DEBUGMSGTL(("traceRouteCtlTable", "to %s (%s), %lu hops max, %d bytes\n",
+                hostname, inet_ntoa(to->sin_addr),
+                item->traceRouteCtlMaxTtl, packlen));
 
+    {
+        struct traceRouteResultsTable_data *StorageResults;
+        struct traceRouteHopsTable_data *current_temp = NULL;
+        struct traceRouteHopsTable_data *current = NULL;
+        unsigned long   index = 0;
+        unsigned long   consecutive_failures = 0;
+        int             max_failures_hit = 0;
 
-    for (ttl = item->traceRouteCtlInitialTtl;
-         ttl <= item->traceRouteCtlMaxTtl; ++ttl) {
+        StorageResults = _traceRoute_get_results(item);
+        if (StorageResults == NULL)
+            goto out;
 
-        u_int32_t       lastaddr = 0;
-        int             gotlastaddr = 0;
-        int             got_there = 0;
-        int             unreachable = 0;
-        int             sentfirst = 0;
-        time_t          timep = 0;
+        for (ttl = item->traceRouteCtlInitialTtl;
+             ttl <= item->traceRouteCtlMaxTtl; ++ttl) {
+            u_int32_t       lastaddr = 0;
+            int             gotlastaddr = 0;
+            int             got_there = 0;
+            int             unreachable = 0;
+            int             sentfirst = 0;
+            int             hop_replied = 0;
+            char            hop_addr[INET_ADDRSTRLEN] = "";
+            time_t          timep = 0;
+            unsigned long   maxRtt = 0, minRtt = 0, averageRtt = 0, sumRtt = 0;
+            unsigned long   responseProbe = 0, sumOfSquare = 0;
 
-        StorageResults->traceRouteResultsCurHopCount = ttl;
-        if (item->traceRouteCtlCreateHopsEntries == 1) {
-            if (ttl == item->traceRouteCtlInitialTtl) {
-                count = _traceRoute_extract_old_hops(
-                    item, old_HopsAddress,
-                    sizeof(old_HopsAddress) / sizeof(old_HopsAddress[0]));
-                if (count < 0) {
-                    count = 0;
-                    goto out;
+            StorageResults->traceRouteResultsCurHopCount = ttl;
+            if (item->traceRouteCtlCreateHopsEntries == 1) {
+                if (ttl == item->traceRouteCtlInitialTtl) {
+                    count = _traceRoute_extract_old_hops(
+                        item, old_HopsAddress,
+                        sizeof(old_HopsAddress) / sizeof(old_HopsAddress[0]));
+                    if (count < 0) {
+                        count = 0;
+                        goto out;
+                    }
+                    traceRouteHopsTable_del(item);
+                    index = 0;
                 }
-                traceRouteHopsTable_del(item);
-                index = 0;
-            }
-
-            temp = SNMP_MALLOC_STRUCT(traceRouteHopsTable_data);
-            temp->traceRouteCtlOwnerIndex =
-                (char *) malloc(item->traceRouteCtlOwnerIndexLen + 1);
-            memcpy(temp->traceRouteCtlOwnerIndex,
-                   item->traceRouteCtlOwnerIndex,
-                   item->traceRouteCtlOwnerIndexLen + 1);
-            temp->traceRouteCtlOwnerIndex[item->
-                                          traceRouteCtlOwnerIndexLen] =
-                '\0';
-            temp->traceRouteCtlOwnerIndexLen =
-                item->traceRouteCtlOwnerIndexLen;
-
-            temp->traceRouteCtlTestName =
-                (char *) malloc(item->traceRouteCtlTestNameLen + 1);
-            memcpy(temp->traceRouteCtlTestName,
-                   item->traceRouteCtlTestName,
-                   item->traceRouteCtlTestNameLen + 1);
-            temp->traceRouteCtlTestName[item->
-                                        traceRouteCtlTestNameLen] =
-                '\0';
-            temp->traceRouteCtlTestNameLen =
-                item->traceRouteCtlTestNameLen;
-
-            {
-            /* add lock to protect */
-            pthread_mutex_t counter_mutex = PTHREAD_MUTEX_INITIALIZER;
-            pthread_mutex_lock(&counter_mutex);
-            temp->traceRouteHopsHopIndex = ++index;
-            pthread_mutex_unlock(&counter_mutex);
-            /* endsadsadsad */
-            }
-
-            temp->traceRouteHopsIpTgtAddressType = 0;
-            temp->traceRouteHopsIpTgtAddress = strdup("");
-            temp->traceRouteHopsIpTgtAddressLen = 0;
-            temp->traceRouteHopsMinRtt = 0;
-            temp->traceRouteHopsMaxRtt = 0;
-            temp->traceRouteHopsAverageRtt = 0;
-            temp->traceRouteHopsRttSumOfSquares = 0;
-            temp->traceRouteHopsSentProbes = 0;
-            temp->traceRouteHopsProbeResponses = 0;
-
-            temp->traceRouteHopsLastGoodProbeLen = 0;
-            if (traceRouteHopsTable_add(temp) != SNMPERR_SUCCESS) {
-                DEBUGMSGTL(("traceRouteHopsTable", "registered an entry error\n"));
-                free(temp->traceRouteCtlOwnerIndex);
-                free(temp->traceRouteCtlTestName);
-                free(temp->traceRouteHopsIpTgtAddress);
-                free(temp->traceRouteHopsLastGoodProbe);
-                free(temp);
+                current = _traceRoute_add_hop(item, ++index, &current_temp);
             } else {
-                if (item->traceRouteHops == NULL)
-                    item->traceRouteHops = temp;
-                else if (current_temp)
-                    current_temp->next = temp;
-
-                current_temp = temp;
-
-                if (index + 1 >= item->traceRouteCtlMaxTtl) {
-                    current_temp->next = NULL;
-                }
+                current = NULL;
             }
 
-        }
-        
-        {
-        unsigned long maxRtt = 0;
-        unsigned long minRtt = 0;
-        unsigned long averageRtt = 0;
-        unsigned long sumRtt = 0;
-        unsigned long responseProbe = 0;
-        unsigned long sumOfSquare = 0;
-        for (probe = 0; probe < nprobes; ++probe) {
-            int    cc;
-            struct timeval  t1, t2;
-            struct ip *ip = NULL;
-            unsigned long Rtt = 0;
+            for (probe = 0; probe < nprobes; ++probe) {
+                int             cc;
+                struct timeval  t1, t2;
+                unsigned long   Rtt = 0;
+                int             probe_replied = 0;
+                char            probe_addr[INET_ADDRSTRLEN] = "";
 
-            if (sentfirst && pausemsecs > 0)
-                usleep(pausemsecs * 1000);
-            netsnmp_get_monotonic_clock(&t1);
-            send_probe(to, ++seq, ttl, &t1, outip, outudp, packlen,
-                       optlen, hostname, ident, sndsock, port,
-                       outdata);
-            ++sentfirst;
-            while ((cc =
-                    wait_for_reply(s, from, &t1, packet,
-                                   waittime)) != 0) {
-                netsnmp_get_monotonic_clock(&t2);
-                timep = 0;
-                time(&timep);
-                i = packet_ok(packet, cc, from, seq, ident, pmtu,
-                              port);
-                /*
-                 * Skip short packet 
-                 */
-                if (i == 0)
-                    continue;
-                if (!gotlastaddr || from->sin_addr.s_addr != lastaddr) {
-                    struct ip *ip;
-                    int    hlen;
-                    ip = (struct ip *) packet;
-                    hlen = ip->ip_hl << 2;
-                    cc -= hlen;
-                    DEBUGMSGTL(("traceRouteCtlTable",
-                                " %s", inet_ntoa(from->sin_addr)));
+                if (sentfirst && pausemsecs > 0)
+                    usleep(pausemsecs * 1000);
+                memset(&wherefrom, 0, sizeof(wherefrom));
+                netsnmp_get_monotonic_clock(&t1);
+                send_probe(to, ++seq, (int) ttl, &t1, outip, outudp, packlen,
+                           optlen, hostname, ident, sndsock, port, outdata);
+                ++sentfirst;
+                while ((cc = wait_for_reply(s, from, &t1, packet, waittime))
+                       != 0) {
+                    netsnmp_get_monotonic_clock(&t2);
+                    timep = time(NULL);
+                    i = packet_ok(packet, cc, from, seq, ident, pmtu, port);
+                    if (i == 0)
+                        continue;
 
+                    probe_replied = 1;
+                    hop_replied = 1;
+                    consecutive_failures = 0;
+                    if (!inet_ntop(AF_INET, &from->sin_addr, probe_addr,
+                                   sizeof(probe_addr)))
+                        probe_addr[0] = '\0';
+                    strlcpy(hop_addr, probe_addr, sizeof(hop_addr));
 
-                    lastaddr = from->sin_addr.s_addr;
-                    ++gotlastaddr;
-                }
-                Rtt = deltaT(&t1, &t2);
-                responseProbe = responseProbe + 1;
-                if (probe == 0) {
-                    minRtt = Rtt;
-                    maxRtt = Rtt;
-                    averageRtt = Rtt;
-                    sumRtt = Rtt;
-                    sumOfSquare = Rtt * Rtt;
-                } else {
-                    if (Rtt < minRtt)
+                    if (!gotlastaddr || from->sin_addr.s_addr != lastaddr) {
+                        DEBUGMSGTL(("traceRouteCtlTable", " %s", probe_addr));
+                        lastaddr = from->sin_addr.s_addr;
+                        ++gotlastaddr;
+                    }
+                    Rtt = deltaT(&t1, &t2);
+                    responseProbe++;
+                    if (responseProbe == 1) {
                         minRtt = Rtt;
-                    if (Rtt > maxRtt)
                         maxRtt = Rtt;
-                    sumRtt = (sumRtt) + Rtt;
-                    averageRtt =
-                        round((double) (sumRtt) /
-                              (double) responseProbe);
-                    sumOfSquare = sumOfSquare + Rtt * Rtt;
-                }
-
-                StorageResults->traceRouteResultsCurProbeCount =
-                    probe + 1;
-                if (i == -2) {
-#ifndef ARCHAIC
-                    ip = (struct ip *) packet;
-                    if (ip->ip_ttl <= 1)
-                        Printf(" !");
-#endif
-                    ++got_there;
-                    break;
-                }
-                /*
-                 * time exceeded in transit 
-                 */
-                if (i == -1)
-                    break;
-                code = i - 1;
-                switch (code) {
-
-                case ICMP_UNREACH_PORT:
-#ifndef ARCHAIC
-                    ip = (struct ip *) packet;
-                    if (ip->ip_ttl <= 1)
-                        Printf(" !");
-#endif
-                    ++got_there;
-                    break;
-
-                case ICMP_UNREACH_NET:
-                    ++unreachable;
-                    Printf(" !N");
-                    break;
-
-                case ICMP_UNREACH_HOST:
-                    ++unreachable;
-                    Printf(" !H");
-                    break;
-
-                case ICMP_UNREACH_PROTOCOL:
-                    ++got_there;
-                    Printf(" !P");
-                    break;
-
-                case ICMP_UNREACH_NEEDFRAG:
-                    ++unreachable;
-                    Printf(" !F-%d", pmtu);
-                    break;
-
-                case ICMP_UNREACH_SRCFAIL:
-                    ++unreachable;
-                    Printf(" !S");
-                    break;
-
-                case ICMP_UNREACH_FILTER_PROHIB:
-                    ++unreachable;
-                    Printf(" !X");
-                    break;
-
-                case ICMP_UNREACH_HOST_PRECEDENCE:
-                    ++unreachable;
-                    Printf(" !V");
-                    break;
-
-                case ICMP_UNREACH_PRECEDENCE_CUTOFF:
-                    ++unreachable;
-                    Printf(" !C");
-                    break;
-
-                default:
-                    ++unreachable;
-                    Printf(" !<%d>", code);
-                    break;
-                }
-                break;
-            }
-            if (cc == 0) {
-                timep = 0;
-                time(&timep);
-                Printf(" *");
-                Rtt = (item->traceRouteCtlTimeOut) * 1000;
-            }
-            if (item->traceRouteCtlMaxRows != 0) {
-
-                temp_his =
-                    SNMP_MALLOC_STRUCT
-                    (traceRouteProbeHistoryTable_data);
-                temp_his->traceRouteCtlOwnerIndex =
-                    (char *) malloc(item->traceRouteCtlOwnerIndexLen +
-                                    1);
-                memcpy(temp_his->traceRouteCtlOwnerIndex,
-                       item->traceRouteCtlOwnerIndex,
-                       item->traceRouteCtlOwnerIndexLen + 1);
-                temp_his->traceRouteCtlOwnerIndex[item->
-                                                  traceRouteCtlOwnerIndexLen]
-                    = '\0';
-                temp_his->traceRouteCtlOwnerIndexLen =
-                    item->traceRouteCtlOwnerIndexLen;
-
-                temp_his->traceRouteCtlTestName =
-                    (char *) malloc(item->traceRouteCtlTestNameLen +
-                                    1);
-                memcpy(temp_his->traceRouteCtlTestName,
-                       item->traceRouteCtlTestName,
-                       item->traceRouteCtlTestNameLen + 1);
-                temp_his->traceRouteCtlTestName[item->
-                                                traceRouteCtlTestNameLen]
-                    = '\0';
-                temp_his->traceRouteCtlTestNameLen =
-                    item->traceRouteCtlTestNameLen;
-
-                {
-                /* add lock to protect */
-                pthread_mutex_t counter_mutex =
-                    PTHREAD_MUTEX_INITIALIZER;
-                pthread_mutex_lock(&counter_mutex);
-                if (item->traceRouteProbeHistoryMaxIndex >=
-                    (unsigned long) (2147483647))
-                    item->traceRouteProbeHistoryMaxIndex = 0;
-                temp_his->traceRouteProbeHistoryIndex =
-                    ++(item->traceRouteProbeHistoryMaxIndex);
-                pthread_mutex_unlock(&counter_mutex);
-                /* endsadsadsad */
-                }
-
-                temp_his->traceRouteProbeHistoryHopIndex = ttl;
-                temp_his->traceRouteProbeHistoryProbeIndex = probe + 1;
-
-                temp_his->traceRouteProbeHistoryHAddrType = 1;
-                temp_his->traceRouteProbeHistoryHAddr =
-                    (char *) malloc(strlen(inet_ntoa(from->sin_addr)) +
-                                    1);
-                strcpy(temp_his->traceRouteProbeHistoryHAddr,
-                       (inet_ntoa(from->sin_addr)));
-                temp_his->
-                    traceRouteProbeHistoryHAddr[strlen
-                                                (inet_ntoa
-                                                 (from->sin_addr))] =
-                    '\0';
-                temp_his->traceRouteProbeHistoryHAddrLen =
-                    strlen(inet_ntoa(from->sin_addr));
-
-                temp_his->traceRouteProbeHistoryResponse = Rtt;
-                temp_his->traceRouteProbeHistoryStatus = 1;
-                temp_his->traceRouteProbeHistoryLastRC = 0;
-
-                temp_his->traceRouteProbeHistoryTime_time = timep;
-                temp_his->traceRouteProbeHistoryTime =
-                    netsnmp_memdup(date_n_time(&timep,
-                                               &temp_his->traceRouteProbeHistoryTimeLen),
-                                   11);
-                if (probe == 0)
-                    item->traceRouteProbeHis = temp_his;
-                else {
-                    (current_temp_his)->next = temp_his;
-                }
-
-                current_temp_his = temp_his;
-
-                if (probe + 1 >= nprobes) {
-                    current_temp_his->next = NULL;
-
-                }
-
-                if (item->traceRouteProbeHis != NULL) {
-                    if (traceRouteProbeHistoryTable_count(item) <
-                        item->traceRouteCtlMaxRows) {
-                        if (traceRouteProbeHistoryTable_add
-                            (current_temp_his) != SNMPERR_SUCCESS)
-                            DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                        "registered an entry error\n"));
                     } else {
-                        traceRouteProbeHistoryTable_delLast(item);
-                        if (traceRouteProbeHistoryTable_add
-                            (current_temp_his) != SNMPERR_SUCCESS)
-                            DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                        "registered an entry error\n"));
+                        if (Rtt < minRtt)
+                            minRtt = Rtt;
+                        if (Rtt > maxRtt)
+                            maxRtt = Rtt;
+                    }
+                    sumRtt += Rtt;
+                    averageRtt = (sumRtt + (responseProbe / 2)) /
+                        responseProbe;
+                    sumOfSquare =
+                        _traceroute_add_sum_of_squares(sumOfSquare, Rtt);
 
+                    StorageResults->traceRouteResultsCurProbeCount = probe + 1;
+                    if (i == -2 || i - 1 == ICMP_UNREACH_PORT ||
+                        i - 1 == ICMP_UNREACH_PROTOCOL) {
+                        ++got_there;
+                    } else if (i != -1) {
+                        ++unreachable;
+                    }
+                    break;
+                }
+                if (!probe_replied) {
+                    timep = time(NULL);
+                    Rtt = item->traceRouteCtlTimeOut * 1000UL;
+                    consecutive_failures++;
+                    _traceRoute_record_probe_history(item, ttl,
+                                                     (unsigned long) (probe + 1),
+                                                     0, NULL, Rtt, 4, 1, timep);
+                    if (item->traceRouteCtlMaxFailures > 0 &&
+                        item->traceRouteCtlMaxFailures < 255 &&
+                        consecutive_failures >=
+                        item->traceRouteCtlMaxFailures) {
+                        max_failures_hit = 1;
+                    }
+                } else {
+                    _traceRoute_record_probe_history(item, ttl,
+                                                     (unsigned long) (probe + 1),
+                                                     1, probe_addr, Rtt, 1, 0,
+                                                     timep);
+                }
+
+                if (current != NULL) {
+                    SNMP_FREE(current->traceRouteHopsIpTgtAddress);
+                    current->traceRouteHopsIpTgtAddress = strdup(hop_addr);
+                    current->traceRouteHopsIpTgtAddressType =
+                        (hop_replied && current->traceRouteHopsIpTgtAddress) ?
+                        1 : 0;
+                    current->traceRouteHopsIpTgtAddressLen =
+                        current->traceRouteHopsIpTgtAddress ?
+                        strlen(current->traceRouteHopsIpTgtAddress) : 0;
+                    current->traceRouteHopsMinRtt = minRtt;
+                    current->traceRouteHopsMaxRtt = maxRtt;
+                    current->traceRouteHopsAverageRtt = averageRtt;
+                    current->traceRouteHopsRttSumOfSquares = sumOfSquare;
+                    current->traceRouteHopsSentProbes = probe + 1;
+                    current->traceRouteHopsProbeResponses = responseProbe;
+                    if (probe_replied) {
+                        u_char         *dt;
+
+                        current->traceRouteHopsLastGoodProbe_time = timep;
+                        SNMP_FREE(current->traceRouteHopsLastGoodProbe);
+                        dt = date_n_time(&timep,
+                                         &current->
+                                         traceRouteHopsLastGoodProbeLen);
+                        current->traceRouteHopsLastGoodProbe =
+                            (dt && current->traceRouteHopsLastGoodProbeLen > 0)
+                            ? netsnmp_memdup(dt,
+                                             current->
+                                             traceRouteHopsLastGoodProbeLen)
+                            : NULL;
+                        if (!current->traceRouteHopsLastGoodProbe)
+                            current->traceRouteHopsLastGoodProbeLen = 0;
                     }
                 }
-
+                if (max_failures_hit || exiting)
+                    break;
             }
 
-            if (item->traceRouteCtlCreateHopsEntries == 1) {
-                netsnmp_variable_list *vars_hops = NULL;
-                snmp_varlist_add_variable(&vars_hops, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlOwnerIndex, item->traceRouteCtlOwnerIndexLen);    /*  traceRouteCtlOwnerIndex  */
-                snmp_varlist_add_variable(&vars_hops, NULL, 0, ASN_OCTET_STR, (char *) item->traceRouteCtlTestName, item->traceRouteCtlTestNameLen);        /*  traceRouteCtlTestName  */
-                snmp_varlist_add_variable(&vars_hops, NULL, 0, ASN_UNSIGNED, (char *) &index, sizeof(index));       /*  traceRouteHopsIndex  */
-                if ((current =
-                     header_complex_get(traceRouteHopsTableStorage,
-                                        vars_hops)) == NULL) {
-                    snmp_free_varbind(vars_hops);
-                    goto out;
-                }
-                snmp_free_varbind(vars_hops);
-                vars_hops = NULL;
+            if (exiting)
+                break;
 
-                current->traceRouteHopsIpTgtAddressType = 1;
-                SNMP_FREE(current->traceRouteHopsIpTgtAddress);
-                current->traceRouteHopsIpTgtAddress =
-                    strdup(inet_ntoa(from->sin_addr));
-                if (!current->traceRouteHopsIpTgtAddress) {
-                    current->traceRouteHopsIpTgtAddressType = 0;
-                    current->traceRouteHopsIpTgtAddressLen = 0;
-                    goto out;
-                }
-                current->traceRouteHopsIpTgtAddressLen =
-                    strlen(current->traceRouteHopsIpTgtAddress);
-                if (count != 0 && index >= 1 &&
-                    ((int)index > count ||
-                     (old_HopsAddress[index - 1] &&
-                      strcmp(old_HopsAddress[index - 1],
-                             current->traceRouteHopsIpTgtAddress) != 0)))
+            if (current != NULL && count != 0 && index >= 1 &&
+                ((int) index > count ||
+                 (old_HopsAddress[index - 1] &&
+                  current->traceRouteHopsIpTgtAddress &&
+                  strcmp(old_HopsAddress[index - 1],
+                         current->traceRouteHopsIpTgtAddress) != 0))) {
+                flag = 1;
+            }
+
+            if (got_there || (unreachable > 0 && unreachable >= nprobes - 1) ||
+                max_failures_hit || ttl == item->traceRouteCtlMaxTtl) {
+                if (current != NULL && count != 0 && (int) index < count)
                     flag = 1;
-
-                current->traceRouteHopsMinRtt = minRtt;
-                current->traceRouteHopsMaxRtt = maxRtt;
-                current->traceRouteHopsAverageRtt = averageRtt;
-                current->traceRouteHopsRttSumOfSquares = sumOfSquare;
-                current->traceRouteHopsSentProbes = probe + 1;
-                current->traceRouteHopsProbeResponses = responseProbe;
-                current->traceRouteHopsLastGoodProbe_time = timep;
-                SNMP_FREE(current->traceRouteHopsLastGoodProbe);
-                current->traceRouteHopsLastGoodProbe =
-                    netsnmp_memdup(date_n_time(&timep,
-                                               &current->traceRouteHopsLastGoodProbeLen),
-                                   11);
-            }
-
-            (void) fflush(stdout);
-        }
-        }
-        putchar('\n');
-
-
-        if (got_there
-            || (unreachable > 0 && unreachable >= nprobes - 1)) {
-
-            if (got_there != 0) {
-                StorageResults->traceRouteResultsTestAttempts =
-                    StorageResults->traceRouteResultsTestAttempts + 1;
-
-                StorageResults->traceRouteResultsTestSuccesses =
-                    StorageResults->traceRouteResultsTestSuccesses + 1;
-
-                StorageResults->traceRouteResultsLastGoodPath_time = timep;
-                SNMP_FREE(StorageResults->traceRouteResultsLastGoodPath);
-                StorageResults->traceRouteResultsLastGoodPath =
-                    netsnmp_memdup(date_n_time(&timep,
-                                               &StorageResults->
-                                               traceRouteResultsLastGoodPathLen),
-                                   11);
-                if ((item->
-                     traceRouteCtlTrapGeneration[0] &
-                     TRACEROUTETRAPGENERATION_TESTCOMPLETED) != 0) {
-                    DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                "TEST completed!\n"));
-                    send_traceRoute_trap(item, traceRouteTestCompleted,
-                                         sizeof
-                                         (traceRouteTestCompleted) /
-                                         sizeof(oid));
-                }
-            }
-
-            else {
-                StorageResults->traceRouteResultsTestAttempts =
-                    StorageResults->traceRouteResultsTestAttempts + 1;
-                if ((item->
-                     traceRouteCtlTrapGeneration[0] &
-                     TRACEROUTETRAPGENERATION_TESTFAILED) != 0) {
-                    DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                                "test Failed!\n"));
-                    send_traceRoute_trap(item, traceRouteTestFailed,
-                                         sizeof(traceRouteTestFailed) /
-                                         sizeof(oid));
-                }
-            }
-            break;
-
-        } else if (ttl == item->traceRouteCtlMaxTtl
-                   && (probe + 1) == nprobes) {
-            StorageResults->traceRouteResultsTestAttempts =
-                StorageResults->traceRouteResultsTestAttempts + 1;
-
-            if ((item->
-                 traceRouteCtlTrapGeneration[0] &
-                 TRACEROUTETRAPGENERATION_TESTFAILED) != 0) {
-                DEBUGMSGTL(("traceRouteProbeHistoryTable",
-                            "test Failed!\n"));
-                send_traceRoute_trap(item, traceRouteTestFailed,
-                                     sizeof(traceRouteTestFailed) /
-                                     sizeof(oid));
+                if (!exiting)
+                    _traceRoute_record_outcome(item, StorageResults, got_there,
+                                               timep);
+                break;
             }
         }
 
-    }
-
-    if (flag == 1) {
-        DEBUGMSGTL(("traceRouteProbeHistoryTable", "path changed!\n"));
-        send_traceRoute_trap(item, traceRoutePathChange,
-                             sizeof(traceRoutePathChange) /
-                             sizeof(oid));
+        if (!exiting && flag == 1 &&
+            (_traceRoute_trap_bits(item) &
+             TRACEROUTETRAPGENERATION_PATHCHANGE) != 0) {
+            DEBUGMSGTL(("traceRouteCtlTable", "path changed!\n"));
+            send_traceRoute_trap(item, traceRoutePathChange,
+                                 OID_LENGTH(traceRoutePathChange));
+        }
     }
 
 out:
+    if (hi)
+        freehostinfo(hi);
+    free(err);
+    free(source);
+    free_ifaddrlist();
     for (k = 0; k < count; k++)
         free(old_HopsAddress[k]);
-    for (k = 0; k < 3; k++)
-        if (fd[k] >= 0)
-            close(fd[k]);
     if (s >= 0)
         close(s);
     if (sndsock >= 0)
         close(sndsock);
     free(outip);
     free(hostname);
-    }
 }
 
+#ifdef NETSNMP_ENABLE_IPV6
 static void
 run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
 {
@@ -4701,28 +4584,95 @@ out:
         close(icmp_sock);
     free(hostname);
 }
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 void
 run_traceRoute(unsigned int clientreg, void *clientarg)
 {
     struct traceRouteCtlTable_data *item = clientarg;
 
+    if (!item || exiting || item->in_progress)
+        return;
+
+    if (clientreg != 0 && item->timer_id == clientreg)
+        item->timer_id = 0;
+    else if (item->traceRouteCtlFrequency == 0)
+        item->timer_id = 0;
+
+    if (clientreg != 0 &&
+        (item->traceRouteCtlRowStatus != RS_ACTIVE ||
+         item->traceRouteCtlAdminStatus != 1))
+        return;
+
+    item->in_progress = 1;
+    _traceroute_active++;
+
     if (item->traceRouteCtlInitialTtl > item->traceRouteCtlMaxTtl) {
         DEBUGMSGTL(("traceRouteCtlTable",
                     "first ttl (%lu) may not be greater than max ttl (%lu)\n",
                     item->traceRouteCtlInitialTtl,
                     item->traceRouteCtlMaxTtl));
+        modify_trResultsOper(item, 3);
+        _traceroute_active--;
+        item->in_progress = 0;
         return;
     }
 
     switch (item->traceRouteCtlTargetAddressType) {
     case 1:
-    case 16:
         run_traceRoute_ipv4(item);
         break;
+    case 16: {
+        struct addrinfo *ai;
+        int             family;
+
+#ifdef NETSNMP_ENABLE_IPV6
+        family = AF_UNSPEC;
+#else
+        family = AF_INET;
+#endif
+        ai = (item->traceRouteCtlTargetAddress &&
+              item->traceRouteCtlTargetAddress[0] != '\0') ?
+            host_serv_tr(item->traceRouteCtlTargetAddress, NULL, family, 0) :
+            NULL;
+        if (ai && ai->ai_family == AF_INET) {
+            freeaddrinfo(ai);
+            run_traceRoute_ipv4(item);
+        }
+#ifdef NETSNMP_ENABLE_IPV6
+        else if (ai && ai->ai_family == AF_INET6) {
+            freeaddrinfo(ai);
+            run_traceRoute_ipv6(item);
+        }
+#endif
+        else {
+            if (ai)
+                freeaddrinfo(ai);
+            DEBUGMSGTL(("traceRouteCtlTable", "unknown host %s\n",
+                        item->traceRouteCtlTargetAddress ?
+                        item->traceRouteCtlTargetAddress : ""));
+        }
+        break;
+    }
+#ifdef NETSNMP_ENABLE_IPV6
     case 2:
         run_traceRoute_ipv6(item);
         break;
+#endif
+    default:
+        break;
+    }
+
+    if (item->traceRouteCtlFrequency == 0)
+        modify_trResultsOper(item, 3);
+    _traceroute_active--;
+    item->in_progress = 0;
+    if (clientreg != 0 && !exiting && item->traceRouteCtlFrequency != 0 &&
+        item->traceRouteCtlRowStatus == RS_ACTIVE &&
+        item->traceRouteCtlAdminStatus == 1 && item->timer_id == 0) {
+        item->timer_id =
+            snmp_alarm_register(item->traceRouteCtlFrequency, 0,
+                                run_traceRoute, item);
     }
 }
 

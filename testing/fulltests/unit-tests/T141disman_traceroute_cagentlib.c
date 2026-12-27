@@ -72,6 +72,8 @@ int             traceRouteResultsTable_del(struct traceRouteCtlTable_data *);
 int             traceRouteProbeHistoryTable_del(
                     struct traceRouteCtlTable_data *);
 int             traceRouteHopsTable_del(struct traceRouteCtlTable_data *);
+int             _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *,
+                                             char **, size_t);
 void            send_traceRoute_trap(struct traceRouteCtlTable_data *,
                                      oid *, size_t);
 int             modify_trResultsOper(struct traceRouteCtlTable_data *, long);
@@ -2355,6 +2357,67 @@ test_main(void)
                                      _t141_trap_cb, NULL, 1);
             OK(_t141_trap_seen == 1 && _t141_trap_objs_ok == 1,
                "send_traceRoute_trap emits all 4 DISMAN-TRACEROUTE-MIB notification objects");
+
+            ctl_t->traceRouteCtlTargetAddressType = 1;
+            free(ctl_t->traceRouteCtlTargetAddress);
+            ctl_t->traceRouteCtlTargetAddress = strdup("invalid..host..name");
+            ctl_t->traceRouteCtlTargetAddressLen =
+                strlen(ctl_t->traceRouteCtlTargetAddress);
+            ctl_t->timer_id = 99;
+            init_trResultsTable(ctl_t);
+            run_traceRoute(0, ctl_t);
+            OK(ctl_t->traceRouteResults != NULL &&
+               ctl_t->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+               ctl_t->timer_id == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
+               "run_traceRoute handles invalid IPv4 target, clears timer_id, and sets completed(3)");
+
+            ctl_t->traceRouteCtlInitialTtl = 10;
+            ctl_t->traceRouteCtlMaxTtl = 5;
+            ctl_t->timer_id = 101;
+            modify_trResultsOper(ctl_t, 1);
+            run_traceRoute(0, ctl_t);
+            OK(ctl_t->timer_id == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
+               "run_traceRoute handles InitialTtl > MaxTtl and sets completed(3)");
+
+            {
+                long saved_adm = ctl_t->traceRouteCtlAdminStatus;
+
+                ctl_t->traceRouteCtlAdminStatus = 1;
+                ctl_t->traceRouteCtlFrequency = 30;
+                ctl_t->timer_id = 102;
+                modify_trResultsOper(ctl_t, 1);
+                run_traceRoute(102, ctl_t);
+                OK(ctl_t->timer_id == 0 &&
+                   ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
+                   "run_traceRoute marks OperStatus completed(3) on InitialTtl > MaxTtl even when Frequency != 0");
+                ctl_t->traceRouteCtlFrequency = 0;
+                ctl_t->traceRouteCtlAdminStatus = saved_adm;
+            }
+
+        }
+
+        /* _traceRoute_extract_old_hops extracts only target row's prior hops */
+        {
+            struct traceRouteHopsTable_data *old_hop, *other_hop;
+            struct traceRouteCtlTable_data *other_ctl;
+            char *old_hops[4] = { NULL, NULL, NULL, NULL };
+            int hop_cnt;
+
+            other_ctl = _t141_make_ctl("o141b", "keep");
+            old_hop = ctl_t ? _t141_make_hop("o141", "trap1", 1) : NULL;
+            other_hop = other_ctl ? _t141_make_hop("o141b", "keep", 1) : NULL;
+            if (ctl_t && old_hop && other_hop) {
+                ctl_t->traceRouteHops = old_hop;
+                hop_cnt = _traceRoute_extract_old_hops(ctl_t, old_hops, 4);
+                OK(hop_cnt == 1 && old_hops[0] != NULL &&
+                   ctl_t->traceRouteHops == NULL &&
+                   traceRouteHopsTable_count(ctl_t) == 0 &&
+                   traceRouteHopsTable_count(other_ctl) == 1,
+                   "_traceRoute_extract_old_hops extracts only target row's prior hops");
+                free(old_hops[0]);
+            }
         }
 
         shutdown_traceRouteHopsTable();
