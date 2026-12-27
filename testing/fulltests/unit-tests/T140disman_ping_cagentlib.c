@@ -992,6 +992,49 @@ test_main(void)
                    ra->pingResults->pingResultsOperStatus == 1 &&
                    ra->pingResults->pingResultsSendProbes == 0,
                    "re-enabling AdminStatus resets completed(3) pingResults metrics");
+
+                ra->pingCtlAdminStatus = 2;
+                ra->in_progress = 0;
+                if (ra->pingResults) {
+                    ra->pingResults->pingResultsOperStatus = 2;
+                    ra->pingResults->pingResultsSendProbes = 7;
+                }
+                rc_adm = write_pingCtlAdminStatus(RESERVE1, (u_char *)&v_en,
+                                                  ASN_INTEGER, sizeof(v_en), NULL,
+                                                  ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(RESERVE2, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(ACTION, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(COMMIT, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                OK(rc_adm == SNMP_ERR_NOERROR && ra->pingResults != NULL &&
+                   ra->pingResults->pingResultsOperStatus == 1 &&
+                   ra->pingResults->pingResultsSendProbes == 0,
+                   "re-enabling AdminStatus from disabled(2) reinitializes pingResults");
+
+                if (ra->pingResults) {
+                    ra->pingResults->pingResultsOperStatus = 1;
+                    ra->pingResults->pingResultsSendProbes = 9;
+                }
+                rc_adm = write_pingCtlAdminStatus(RESERVE1, (u_char *)&v_en,
+                                                  ASN_INTEGER, sizeof(v_en), NULL,
+                                                  ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(RESERVE2, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(ACTION, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                rc_adm |= write_pingCtlAdminStatus(COMMIT, (u_char *)&v_en,
+                                                   ASN_INTEGER, sizeof(v_en), NULL,
+                                                   ra_ad, OID_LENGTH(ra_ad));
+                OK(rc_adm == SNMP_ERR_NOERROR && ra->pingResults != NULL &&
+                   ra->pingResults->pingResultsSendProbes == 9,
+                   "idempotent AdminStatus=1 keeps active pingResults metrics");
             }
         }
 

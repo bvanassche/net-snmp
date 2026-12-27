@@ -3820,10 +3820,15 @@ _ping_write_col_handle(const struct ping_col_spec *spec, int action,
         ping_col_remove_op(cop);
         break;
 
-    case COMMIT:
+    case COMMIT: {
+        long            old_admin = 0;
+
         cop = ping_col_find_op(name, name_len);
-        if (cop)
+        if (cop) {
+            if (cop->acted && spec->kind == PING_COL_ADMIN)
+                old_admin = cop->old_long;
             ping_col_remove_op(cop);
+        }
         if (StorageTmp != NULL &&
             !ping_rowstatus_destroy_pending(name, name_len)) {
             if ((spec->colnum == COLUMN_PINGCTLTARGETADDRESS ||
@@ -3838,7 +3843,9 @@ _ping_write_col_handle(const struct ping_col_spec *spec, int action,
                 if (StorageTmp->pingCtlAdminStatus == 1 &&
                     StorageTmp->pingCtlRowStatus == RS_ACTIVE) {
                     if (StorageTmp->pingResults == NULL ||
-                        StorageTmp->pingResults->pingResultsOperStatus == 3)
+                        (!StorageTmp->in_progress &&
+                         (old_admin != 1 ||
+                          StorageTmp->pingResults->pingResultsOperStatus == 3)))
                         init_resultsTable(StorageTmp);
                     if (StorageTmp->pingResults != NULL) {
                         StorageTmp->pingResults->pingResultsOperStatus = 1;
@@ -3875,6 +3882,7 @@ _ping_write_col_handle(const struct ping_col_spec *spec, int action,
         }
         snmp_store_needed(NULL);
         break;
+    }
     }
     return SNMP_ERR_NOERROR;
 }
