@@ -14,6 +14,8 @@
 #include "disman/event/mteTriggerConf.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(mtetrigger_removeentry);
@@ -175,6 +177,57 @@ _mteTrigger_callback_enable( int   majorID,    int   minorID,
 }
 
 
+/*
+ * Parses the argument of the -r option: a number of seconds, or a decimal or
+ * octal number followed by one of the suffixes s, m, h, d or w.
+ */
+static int
+_parse_mte_frequency(const char *arg, u_long *out)
+{
+    char         *endp;
+    unsigned long val, mult;
+
+    if (!isdigit((unsigned char)arg[0]))
+        return -1;
+    errno = 0;
+    val = strtoul(arg, &endp, 0);
+    if (errno != 0 || endp == arg)
+        return -1;
+    switch (*endp) {
+    case '\0':
+    case 's':
+    case 'S':
+        mult = 1;
+        break;
+    case 'm':
+    case 'M':
+        mult = 60;
+        break;
+    case 'h':
+    case 'H':
+        mult = 60 * 60;
+        break;
+    case 'd':
+    case 'D':
+        mult = 24 * 60 * 60;
+        break;
+    case 'w':
+    case 'W':
+        mult = 7 * 24 * 60 * 60;
+        break;
+    default:
+        return -1;
+    }
+    if (*endp != '\0' &&
+        (endp[1] != '\0' ||
+         (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X'))))
+        return -1;
+    if (val > 0xffffffffUL / mult)
+        return -1;
+    *out = val * mult;
+    return 0;
+}
+
 void
 parse_mteMonitor(const char *token, const char *line)
 {
@@ -192,7 +245,7 @@ parse_mteMonitor(const char *token, const char *line)
                    MTE_TRIGGER_FLAG_VALID;
     long   idx     = 0;
     long   startup = 1;    /* ??? or 0 */
-    long   repeat  = 600;
+    u_long repeat  = 600;
     netsnmp_session *sess = NULL;
 
     int    seen_name = 0;
@@ -461,8 +514,11 @@ parse_mteMonitor(const char *token, const char *line)
                 break;
     
             case 'r':   /*  repeat frequency */
-                cp     = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                repeat = strtoul(buf, NULL, 0);
+                cp = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
+                if (_parse_mte_frequency(buf, &repeat) < 0) {
+                    config_perror("invalid frequency");
+                    goto err;
+                }
                 break;
     
             case 'S':   /* disable startup tests */

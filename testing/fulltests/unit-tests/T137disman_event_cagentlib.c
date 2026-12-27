@@ -2109,6 +2109,53 @@ test_main(void)
             mteEvent_removeEntry(erow);
 #endif
     }
+    {
+        size_t before = CONTAINER_SIZE(trigger_table_data->container);
+        size_t obj_before = CONTAINER_SIZE(objects_table_data->container);
+        netsnmp_tdata_row *row;
+        struct mteTrigger *te = NULL;
+
+        parse_mteMonitor("monitor",
+                         "-r -1 -o .1.3.6.1.2.1.1.3.0 rneg .1.3.6.1.2.1.1.3.0 == 0");
+        parse_mteMonitor("monitor",
+                         "-r abc -o .1.3.6.1.2.1.1.3.0 rabc .1.3.6.1.2.1.1.3.0 == 0");
+        parse_mteMonitor("monitor",
+                         "-r 99999999999999999999 -o .1.3.6.1.2.1.1.3.0 rbig .1.3.6.1.2.1.1.3.0 == 0");
+        OK(CONTAINER_SIZE(trigger_table_data->container) == before &&
+           CONTAINER_SIZE(objects_table_data->container) == obj_before,
+           "parse_mteMonitor rejects negative, non-numeric, and overflow -r");
+
+        {
+            static const struct {
+                const char *arg;
+                u_long      secs;       /* 0: must be rejected */
+            } freq[] = {
+                { "90", 90 }, { "30s", 30 }, { "5m", 300 }, { "2H", 7200 },
+                { "1d", 86400 }, { "2w", 1209600 }, { "0x10", 16 },
+                { "5x", 0 }, { "5mm", 0 }, { "0x10m", 0 }, { "m", 0 },
+                { "4294967295m", 0 },
+            };
+            char   line[80];
+            size_t i;
+
+            for (i = 0; i < sizeof(freq) / sizeof(freq[0]); i++) {
+                snprintf(line, sizeof(line),
+                         "-r %s rfreq .1.3.6.1.2.1.1.3.0 == 0", freq[i].arg);
+                parse_mteMonitor("monitor", line);
+                for (row = netsnmp_tdata_row_first(trigger_table_data); row;
+                     row = netsnmp_tdata_row_next(trigger_table_data, row)) {
+                    te = (struct mteTrigger *)row->data;
+                    if (te && strcmp(te->mteTName, "rfreq") == 0)
+                        break;
+                }
+                OKF(freq[i].secs ?
+                    row && te->mteTriggerFrequency == freq[i].secs : !row,
+                    ("parse_mteMonitor -r %s", freq[i].arg));
+                if (row)
+                    mteTrigger_removeEntry(row);
+            }
+        }
+    }
 
     if (cli) {
         static const oid base_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 10 };
