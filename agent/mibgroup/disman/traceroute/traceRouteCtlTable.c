@@ -855,7 +855,10 @@ traceRouteProbeHistoryTable_delLast(struct traceRouteCtlTable_data
 
             if (!found || tp < last_time ||
                 (tp == last_time &&
-                 StorageTmp->traceRouteProbeHistoryIndex < last_index)) {
+                 StorageTmp->traceRouteProbeHistoryIndex != last_index &&
+                 ((uint32_t) last_index -
+                  (uint32_t) StorageTmp->traceRouteProbeHistoryIndex) <
+                     0x80000000UL)) {
                 last_time = tp;
                 last_index = StorageTmp->traceRouteProbeHistoryIndex;
                 hcilast = hciptr2;

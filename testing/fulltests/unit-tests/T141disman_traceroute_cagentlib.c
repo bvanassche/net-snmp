@@ -459,6 +459,29 @@ test_main(void)
                    t10->next == t20,
                    "delLast tie-breaks equal timestamps by lowest history index");
             }
+
+            {
+                struct traceRouteProbeHistoryTable_data *w_hi, *w_wrap, *w_cur;
+
+                traceRouteProbeHistoryTable_del(ctl_long);
+                w_cur = _t141_make_hist("o141_long", "long_traceroute_name",
+                                        0xfffffffeUL, (time_t) 2800000001LL);
+                w_hi = _t141_make_hist("o141_long", "long_traceroute_name",
+                                       0xffffffffUL, (time_t) 2800000001LL);
+                w_wrap = _t141_make_hist("o141_long", "long_traceroute_name",
+                                         1UL, (time_t) 2800000001LL);
+                if (w_cur && w_hi && w_wrap) {
+                    w_wrap->next = w_hi;
+                    w_hi->next = w_cur;
+                    w_cur->next = NULL;
+                    ctl_long->traceRouteProbeHis = w_wrap;
+                    traceRouteProbeHistoryTable_delLast(ctl_long);
+                    OK(traceRouteProbeHistoryTable_count(ctl_long) == 2 &&
+                       ctl_long->traceRouteProbeHis == w_wrap &&
+                       w_wrap->next == w_hi && w_hi->next == NULL,
+                       "delLast evicts pre-wrap 0xfffffffe before 0xffffffff and post-wrap 1");
+                }
+            }
         }
 
 
