@@ -16,8 +16,11 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+
+netsnmp_feature_require(snmpd_unregister_config_handler);
 
 #include "lookupCtlTable.h"
 #include "lookupResultsTable.h"
@@ -35,8 +38,21 @@ struct variable2 lookupResultsTable_variables[] = {
 };
 
 
+static int      lookupResults_initialized;
+
 int
 lookupResultsTable_inadd(struct lookupResultsTable_data *thedata);
+
+static void
+free_lookupResultsTable_data(struct lookupResultsTable_data *StorageDel)
+{
+    if (!StorageDel)
+        return;
+    SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
+    SNMP_FREE(StorageDel->lookupCtlOperationName);
+    SNMP_FREE(StorageDel->lookupResultsAddress);
+    free(StorageDel);
+}
 
 void
 lookupResultsTable_cleaner(struct header_complex_index *thestuff)
@@ -49,12 +65,7 @@ lookupResultsTable_cleaner(struct header_complex_index *thestuff)
         nhciptr = hciptr->next;
         StorageDel = header_complex_extract_entry(&lookupResultsTableStorage,
                                                   hciptr);
-        if (StorageDel != NULL) {
-            SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
-            SNMP_FREE(StorageDel->lookupCtlOperationName);
-            SNMP_FREE(StorageDel->lookupResultsAddress);
-            SNMP_FREE(StorageDel);
-        }
+        free_lookupResultsTable_data(StorageDel);
         DEBUGMSGTL(("lookupResultsTable", "cleaner  "));
     }
 }
@@ -62,6 +73,8 @@ lookupResultsTable_cleaner(struct header_complex_index *thestuff)
 void
 init_lookupResultsTable(void)
 {
+    if (lookupResults_initialized)
+        return;
 
     DEBUGMSGTL(("lookupResultsTable", "initializing...  "));
 
@@ -85,7 +98,41 @@ init_lookupResultsTable(void)
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_lookupResultsTable, NULL);
 
+    lookupResults_initialized = 1;
     DEBUGMSGTL(("lookupResultsTable", "done.\n"));
+}
+
+void
+shutdown_lookupResultsTable(void)
+{
+    if (lookupResults_initialized) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_lookupResultsTable, NULL, 1);
+        snmpd_unregister_config_handler("lookupResultsTable");
+        {
+            size_t i;
+            size_t base_len = OID_LENGTH(lookupResultsTable_variables_oid);
+
+            for (i = 0; i < sizeof(lookupResultsTable_variables) /
+                            sizeof(lookupResultsTable_variables[0]); i++) {
+                oid var_oid[MAX_OID_LEN];
+                size_t var_len = lookupResultsTable_variables[i].namelen;
+
+                if (base_len + var_len <= MAX_OID_LEN) {
+                    memcpy(var_oid, lookupResultsTable_variables_oid,
+                           base_len * sizeof(oid));
+                    memcpy(var_oid + base_len,
+                           lookupResultsTable_variables[i].name,
+                           var_len * sizeof(oid));
+                    unregister_mib(var_oid, base_len + var_len);
+                }
+            }
+        }
+        lookupResults_initialized = 0;
+    }
+    lookupResultsTable_cleaner(lookupResultsTableStorage);
+    lookupResultsTableStorage = NULL;
 }
 
 /*
@@ -173,6 +220,8 @@ store_lookupResultsTable(int majorID, int minorID, void *serverarg,
 
     DEBUGMSGTL(("lookupResultsTable", "storing data...  "));
 
+    if (!lookupResultsTableStorage)
+        return SNMPERR_SUCCESS;
 
     for (hcindex = lookupResultsTableStorage; hcindex != NULL;
          hcindex = hcindex->next) {

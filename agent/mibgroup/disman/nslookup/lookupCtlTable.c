@@ -20,6 +20,8 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 
+netsnmp_feature_require(snmpd_unregister_config_handler);
+
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 netsnmp_feature_require(header_complex_find_entry);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
@@ -101,9 +103,14 @@ int modify_lookupCtlTime(struct lookupTable_data *thedata, unsigned long val);
 int modify_lookupCtlOperStatus(struct lookupTable_data *thedata, long val);
 int modify_lookupCtlRc(struct lookupTable_data *thedata, long val);
 
+static int      lookupCtl_initialized;
+
 void
 init_lookupCtlTable(void)
 {
+    if (lookupCtl_initialized)
+        return;
+
     DEBUGMSGTL(("lookupCtlTable", "initializing...  "));
     /*
      * register ourselves with the agent to handle our mib tree 
@@ -124,7 +131,41 @@ init_lookupCtlTable(void)
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_lookupCtlTable, NULL);
 
+    lookupCtl_initialized = 1;
     DEBUGMSGTL(("lookupCtlTable", "done.\n"));
+}
+
+void
+shutdown_lookupCtlTable(void)
+{
+    if (lookupCtl_initialized) {
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_STORE_DATA,
+                                 store_lookupCtlTable, NULL, 1);
+        snmpd_unregister_config_handler("lookupCtlTable");
+        {
+            size_t i;
+            size_t base_len = OID_LENGTH(lookupCtlTable_variables_oid);
+
+            for (i = 0; i < sizeof(lookupCtlTable_variables) /
+                            sizeof(lookupCtlTable_variables[0]); i++) {
+                oid var_oid[MAX_OID_LEN];
+                size_t var_len = lookupCtlTable_variables[i].namelen;
+
+                if (base_len + var_len <= MAX_OID_LEN) {
+                    memcpy(var_oid, lookupCtlTable_variables_oid,
+                           base_len * sizeof(oid));
+                    memcpy(var_oid + base_len,
+                           lookupCtlTable_variables[i].name,
+                           var_len * sizeof(oid));
+                    unregister_mib(var_oid, base_len + var_len);
+                }
+            }
+        }
+        lookupCtl_initialized = 0;
+    }
+    lookupCtlTable_cleaner(lookupCtlTableStorage);
+    lookupCtlTableStorage = NULL;
 }
 
 struct lookupTable_data *
@@ -181,6 +222,33 @@ lookupCtlTable_add(struct lookupTable_data *thedata)
     return SNMPERR_SUCCESS;
 }
 
+static void
+_lookup_free_result(struct lookupResultsTable_data *res)
+{
+    if (!res)
+        return;
+    SNMP_FREE(res->lookupCtlOwnerIndex);
+    SNMP_FREE(res->lookupCtlOperationName);
+    SNMP_FREE(res->lookupResultsAddress);
+    free(res);
+}
+
+static void
+free_lookupTable_data(struct lookupTable_data *StorageDel)
+{
+    if (!StorageDel)
+        return;
+    SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
+    SNMP_FREE(StorageDel->lookupCtlOperationName);
+    SNMP_FREE(StorageDel->lookupCtlTargetAddress);
+    while (StorageDel->ResultsTable) {
+        struct lookupResultsTable_data *next = StorageDel->ResultsTable->next;
+        _lookup_free_result(StorageDel->ResultsTable);
+        StorageDel->ResultsTable = next;
+    }
+    free(StorageDel);
+}
+
 int
 lookupResultsTable_add(struct lookupTable_data *thedata)
 {
@@ -230,11 +298,9 @@ lookupCtlTable_cleaner(struct header_complex_index *thestuff)
         nhciptr = hciptr->next;
         StorageDel = header_complex_extract_entry(&lookupCtlTableStorage,
                                                   hciptr);
-        if (StorageDel != NULL) {
-            free(StorageDel->lookupCtlOwnerIndex);
-            free(StorageDel->lookupCtlOperationName);
-            free(StorageDel->lookupCtlTargetAddress);
-            free(StorageDel);
+        if (StorageDel) {
+            lookupResultsTable_del(StorageDel);
+            free_lookupTable_data(StorageDel);
         }
         DEBUGMSGTL(("lookupCtlTable", "cleaner  "));
     }
@@ -330,6 +396,9 @@ store_lookupCtlTable(int majorID, int minorID, void *serverarg,
     struct header_complex_index *hcindex;
 
     DEBUGMSGTL(("lookupCtlTable", "storing data...  "));
+
+    if (!lookupCtlTableStorage)
+        return SNMPERR_SUCCESS;
 
     for (hcindex = lookupCtlTableStorage; hcindex != NULL;
          hcindex = hcindex->next) {
@@ -908,13 +977,20 @@ lookupResultsTable_del(struct lookupTable_data *thedata)
     struct lookupResultsTable_data *StorageDel;
     netsnmp_variable_list *vars = NULL;
     oid             newoid[MAX_OID_LEN];
-    size_t          newoid_len;
+    size_t          newoid_len = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOwnerIndex, thedata->lookupCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-        (char *) thedata->lookupCtlOperationName,
-        thedata->lookupCtlOperationNameLen);
+    if (!thedata)
+        return SNMPERR_GENERR;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOwnerIndex,
+                                   thedata->lookupCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   (char *) thedata->lookupCtlOperationName,
+                                   thedata->lookupCtlOperationNameLen)) {
+        snmp_free_varbind(vars);
+        return SNMPERR_GENERR;
+    }
     memset(newoid, '\0', MAX_OID_LEN * sizeof(oid));
     header_complex_generate_oid(newoid, &newoid_len, NULL, 0, vars);
 
@@ -924,17 +1000,13 @@ lookupResultsTable_del(struct lookupTable_data *thedata)
         return SNMPERR_SUCCESS;
     for (hciptr2 = lookupResultsTableStorage; hciptr2; hciptr2 = nhciptr2) {
         nhciptr2 = hciptr2->next;
-        if (snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
+        if (hciptr2->namelen >= newoid_len &&
+            snmp_oid_compare(newoid, newoid_len, hciptr2->name, newoid_len)
             == 0) {
             StorageDel =
                 header_complex_extract_entry(&lookupResultsTableStorage,
                                              hciptr2);
-            if (StorageDel != NULL) {
-                SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
-                SNMP_FREE(StorageDel->lookupCtlOperationName);
-                SNMP_FREE(StorageDel->lookupResultsAddress);
-                SNMP_FREE(StorageDel);
-            }
+            _lookup_free_result(StorageDel);
             DEBUGMSGTL(("lookupResultsTable", "delete  success!\n"));
         }
     }
@@ -1146,16 +1218,6 @@ struct lookup_rowstatus_op {
 
 static struct lookup_rowstatus_op *lookup_rowstatus_ops;
 
-static void
-free_lookupTable_data(struct lookupTable_data *StorageDel)
-{
-    if (!StorageDel)
-        return;
-    SNMP_FREE(StorageDel->lookupCtlOwnerIndex);
-    SNMP_FREE(StorageDel->lookupCtlOperationName);
-    SNMP_FREE(StorageDel->lookupCtlTargetAddress);
-    free(StorageDel);
-}
 
 static struct lookup_rowstatus_op *
 lookup_rowstatus_find_op(const oid * name, size_t name_len)

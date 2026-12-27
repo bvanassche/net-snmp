@@ -56,6 +56,9 @@ struct lookupResultsTable_data {
     int             storagetype;
 };
 
+struct hostent;
+struct header_complex_index;
+
 extern struct header_complex_index *lookupCtlTableStorage;
 extern struct header_complex_index *lookupResultsTableStorage;
 
@@ -63,9 +66,16 @@ extern struct header_complex_index *lookupResultsTableStorage;
  * function declarations 
  */
 void            init_lookupCtlTable(void);
+void            shutdown_lookupCtlTable(void);
 FindVarMethod   var_lookupCtlTable;
 void            parse_lookupCtlTable(const char *, char *);
 SNMPCallback    store_lookupCtlTable;
+struct lookupTable_data *create_lookupTable_data(void);
+int             lookupCtlTable_add(struct lookupTable_data *thedata);
+int             lookupResultsTable_add(struct lookupTable_data *thedata);
+int             lookupResultsTable_del(struct lookupTable_data *thedata);
+void            run_lookup(struct lookupTable_data *item);
+void            lookupCtlTable_cleaner(struct header_complex_index *thestuff);
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT 
 WriteMethod     write_lookupCtlTargetAddressType;

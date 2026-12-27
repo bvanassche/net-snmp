@@ -22,13 +22,17 @@
 
 config_require(header_complex);
 
+struct header_complex_index;
+
 /*
  * function declarations 
  */
 void            init_lookupResultsTable(void);
+void            shutdown_lookupResultsTable(void);
 FindVarMethod   var_lookupResultsTable;
 void            parse_lookupResultsTable(const char *, char *);
 SNMPCallback    store_lookupResultsTable;
+void            lookupResultsTable_cleaner(struct header_complex_index *thestuff);
 
 /*
  * column number definitions for table lookupResultsTable 
