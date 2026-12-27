@@ -2958,7 +2958,10 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
         if (var && !var->data && cp && cp >= exprRaw &&
             cp <= exprRaw + EXP_STR3_LEN)
             var->data = EXP_ERR_POS(exprRaw, cp);
-        _expValue_setError( exp, EXPERRCODE_SYNTAX, suffix, suffix_len, var );
+        _expValue_setError( exp,
+                            (cp && *cp == ')') ? EXPERRCODE_PARENTHESIS
+                                               : EXPERRCODE_SYNTAX,
+                            suffix, suffix_len, var );
         expExpression_release(exp);
         return NULL;
     }

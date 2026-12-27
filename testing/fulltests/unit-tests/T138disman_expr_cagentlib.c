@@ -3055,6 +3055,26 @@ test_main(void)
         }
     }
 
+    {
+        netsnmp_tdata_row *er_rp = expExpression_createRow("o138", "er_rp", 0);
+        struct expExpression *ep =
+            er_rp ? (struct expExpression *)er_rp->data : NULL;
+
+        if (ep) {
+            netsnmp_variable_list *res;
+
+            strlcpy(ep->expExpression, "1+2)", sizeof(ep->expExpression));
+            ep->expValueType = EXPVALTYPE_COUNTER;
+            ep->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            res = expValue_evaluateExpression(ep, NULL, 0);
+            OK(res == NULL && ep->expErrorCode == EXPERRCODE_PARENTHESIS &&
+               ep->expErrorIndex == 4,
+               "expValue reports EXPERRCODE_PARENTHESIS for unmatched closing paren");
+            snmp_free_varbind(res);
+            expExpression_removeEntry(er_rp);
+        }
+    }
+
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();
