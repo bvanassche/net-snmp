@@ -1651,6 +1651,28 @@ Host_serv(const char *host, const char *serv, int family, int socktype)
 }
 #endif
 
+static struct pingResultsTable_data *
+_ping_get_results(const struct pingCtlTable_data *item)
+{
+    netsnmp_variable_list *vars = NULL;
+    struct pingResultsTable_data *res;
+
+    if (!item)
+        return NULL;
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   item->pingCtlOwnerIndex,
+                                   item->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   item->pingCtlTestName,
+                                   item->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return NULL;
+    }
+    res = header_complex_get(pingResultsTableStorage, vars);
+    snmp_free_varbind(vars);
+    return res;
+}
+
 int
 readable_timeo(int fd, int sec)
 {
@@ -1692,8 +1714,16 @@ send_ping_trap(struct pingCtlTable_data *item,
     struct pingResultsTable_data *StorageTmp = NULL;
     netsnmp_variable_list *var_list = NULL, *vars = NULL;
 
+    oid             pingCtlTargetAddressType[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 3 };
     oid             pingCtlTargetAddress[] =
         { 1, 3, 6, 1, 2, 1, 80, 1, 2, 1, 4 };
+    oid             pingResultsOperStatus[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 1 };
+    oid             pingResultsIpTargetAddressType[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 2 };
+    oid             pingResultsIpTargetAddress[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 3 };
     oid             pingResultsMinRtt[] =
         { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 4 };
     oid             pingResultsMaxRtt[] =
@@ -1704,13 +1734,23 @@ send_ping_trap(struct pingCtlTable_data *item,
         { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 7 };
     oid             pingResultsSendProbes[] =
         { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 8 };
+    oid             pingResultsRttSumOfSquares[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 9 };
+    oid             pingResultsLastGoodProbe[] =
+        { 1, 3, 6, 1, 2, 1, 80, 1, 3, 1, 10 };
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlOwnerIndex,
-                              item->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlTestName,
-                              item->pingCtlTestNameLen);
+    if (!item)
+        return;
+
+    if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   item->pingCtlOwnerIndex,
+                                   item->pingCtlOwnerIndexLen) ||
+        !snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                   item->pingCtlTestName,
+                                   item->pingCtlTestNameLen)) {
+        snmp_free_varbind(vars);
+        return;
+    }
     StorageTmp = header_complex_get(pingResultsTableStorage, vars);
     if (!StorageTmp) {
         snmp_free_varbind(vars);
@@ -1720,15 +1760,42 @@ send_ping_trap(struct pingCtlTable_data *item,
     /*
      * snmpTrap oid 
      */
-    snmp_varlist_add_variable(&var_list, objid_snmptrap,
-                              OID_LENGTH(objid_snmptrap),
-                              ASN_OBJECT_ID, (u_char *) trap_oid,
-                              trap_oid_len * sizeof(oid));
+    if (!snmp_varlist_add_variable(&var_list, objid_snmptrap,
+                                   OID_LENGTH(objid_snmptrap),
+                                   ASN_OBJECT_ID, (const u_char *) trap_oid,
+                                   trap_oid_len * sizeof(oid))) {
+        snmp_free_varbind(vars);
+        snmp_free_varbind(var_list);
+        return;
+    }
 
-    if (_ping_add_trap_var(&var_list, pingCtlTargetAddress,
+    if (_ping_add_trap_var(&var_list, pingCtlTargetAddressType,
+                           OID_LENGTH(pingCtlTargetAddressType), vars,
+                           ASN_INTEGER, &item->pingCtlTargetAddressType,
+                           sizeof(item->pingCtlTargetAddressType)) < 0 ||
+        _ping_add_trap_var(&var_list, pingCtlTargetAddress,
                            OID_LENGTH(pingCtlTargetAddress), vars,
-                           ASN_OCTET_STR, item->pingCtlTargetAddress,
-                           item->pingCtlTargetAddressLen) < 0 ||
+                           ASN_OCTET_STR,
+                           item->pingCtlTargetAddress ?
+                           item->pingCtlTargetAddress : "",
+                           item->pingCtlTargetAddress ?
+                           item->pingCtlTargetAddressLen : 0) < 0 ||
+        _ping_add_trap_var(&var_list, pingResultsOperStatus,
+                           OID_LENGTH(pingResultsOperStatus), vars,
+                           ASN_INTEGER, &StorageTmp->pingResultsOperStatus,
+                           sizeof(StorageTmp->pingResultsOperStatus)) < 0 ||
+        _ping_add_trap_var(&var_list, pingResultsIpTargetAddressType,
+                           OID_LENGTH(pingResultsIpTargetAddressType), vars,
+                           ASN_INTEGER,
+                           &StorageTmp->pingResultsIpTargetAddressType,
+                           sizeof(StorageTmp->pingResultsIpTargetAddressType)) < 0 ||
+        _ping_add_trap_var(&var_list, pingResultsIpTargetAddress,
+                           OID_LENGTH(pingResultsIpTargetAddress), vars,
+                           ASN_OCTET_STR,
+                           StorageTmp->pingResultsIpTargetAddress ?
+                           StorageTmp->pingResultsIpTargetAddress : "",
+                           StorageTmp->pingResultsIpTargetAddress ?
+                           StorageTmp->pingResultsIpTargetAddressLen : 0) < 0 ||
         _ping_add_trap_var(&var_list, pingResultsMinRtt,
                            OID_LENGTH(pingResultsMinRtt), vars,
                            ASN_UNSIGNED, &StorageTmp->pingResultsMinRtt,
@@ -1749,7 +1816,19 @@ send_ping_trap(struct pingCtlTable_data *item,
         _ping_add_trap_var(&var_list, pingResultsSendProbes,
                            OID_LENGTH(pingResultsSendProbes), vars,
                            ASN_UNSIGNED, &StorageTmp->pingResultsSendProbes,
-                           sizeof(StorageTmp->pingResultsSendProbes)) < 0) {
+                           sizeof(StorageTmp->pingResultsSendProbes)) < 0 ||
+        _ping_add_trap_var(&var_list, pingResultsRttSumOfSquares,
+                           OID_LENGTH(pingResultsRttSumOfSquares), vars,
+                           ASN_UNSIGNED, &StorageTmp->pingResultsRttSumOfSquares,
+                           sizeof(StorageTmp->pingResultsRttSumOfSquares)) < 0 ||
+        _ping_add_trap_var(&var_list, pingResultsLastGoodProbe,
+                           OID_LENGTH(pingResultsLastGoodProbe), vars,
+                           ASN_OCTET_STR,
+                           StorageTmp->pingResultsLastGoodProbe ?
+                           StorageTmp->pingResultsLastGoodProbe :
+                           (const u_char *) "",
+                           StorageTmp->pingResultsLastGoodProbe ?
+                           StorageTmp->pingResultsLastGoodProbeLen : 0) < 0) {
         snmp_free_varbind(vars);
         snmp_free_varbind(var_list);
         return;
@@ -1767,8 +1846,6 @@ send_ping_trap(struct pingCtlTable_data *item,
     snmp_free_varbind(var_list);
     var_list = NULL;
 }
-
-
 
 void
 readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
@@ -2408,87 +2485,125 @@ init_resultsTable(struct pingCtlTable_data *item)
     struct pingResultsTable_data *StorageNew = NULL;
     struct addrinfo *ai = NULL;
     char           *host = NULL;
-    netsnmp_variable_list *vars = NULL;
+    char           *ip_addr = NULL;
+    long            ip_type = 0;
 
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlOwnerIndex,
-                              item->pingCtlOwnerIndexLen);
-    snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                              item->pingCtlTestName, item->pingCtlTestNameLen);
+    if (!item)
+        return;
 
-    StorageNew = header_complex_get(pingResultsTableStorage, vars);
-    snmp_free_varbind(vars);
-    if (StorageNew) {
-        StorageNew->pingResultsSendProbes = 0;
-        StorageNew->pingResultsProbeResponses = 0;
+    host = item->pingCtlTargetAddress;
+    if ((item->pingCtlTargetAddressType == 1 ||
+         item->pingCtlTargetAddressType == 16) && host && host[0] != '\0') {
+        const char     *str;
+        int             family;
+
+#ifdef NETSNMP_ENABLE_IPV6
+        family = (item->pingCtlTargetAddressType == 1) ? AF_INET : AF_UNSPEC;
+#else
+        family = AF_INET;
+#endif
+        ai = host_serv(host, NULL, family, 0);
+        if (ai) {
+            ip_type = (ai->ai_family == AF_INET6) ? 2 : 1;
+            str = sock_ntop_host(ai->ai_addr, ai->ai_addrlen);
+            ip_addr = strdup(str ? str : "");
+        } else {
+            ip_type = 0;
+            ip_addr = strdup("");
+        }
+#ifdef NETSNMP_ENABLE_IPV6
+    } else if (item->pingCtlTargetAddressType == 2 && host && host[0] != '\0') {
+        struct in6_addr addr6;
+
+        if (inet_pton(AF_INET6, host, &addr6) > 0) {
+            ip_type = 2;
+            ip_addr = strdup(host);
+        } else {
+            ai = host_serv(host, NULL, AF_INET6, 0);
+            if (ai && ai->ai_addr &&
+                ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6)) {
+                const char *hostname = sock_ntop_host(ai->ai_addr, ai->ai_addrlen);
+
+                if (hostname) {
+                    ip_type = 2;
+                    ip_addr = strdup(hostname);
+                }
+            }
+        }
+        if (!ip_addr) {
+            ip_type = 0;
+            ip_addr = strdup("");
+        }
+#endif
+    } else {
+        ip_type = 0;
+        ip_addr = strdup("");
+    }
+
+    if (!ip_addr) {
+        if (ai)
+            freeaddrinfo(ai);
         return;
     }
 
-    host = item->pingCtlTargetAddress;
-    ai = host_serv(host, NULL, 0, 0);
-    StorageTmp = SNMP_MALLOC_STRUCT(pingResultsTable_data);
+    StorageNew = _ping_get_results(item);
+    if (StorageNew) {
+        item->pingResults = StorageNew;
+        StorageNew->pingResultsOperStatus = 1;
+        StorageNew->pingResultsIpTargetAddressType = ip_type;
+        free(StorageNew->pingResultsIpTargetAddress);
+        StorageNew->pingResultsIpTargetAddress = ip_addr;
+        StorageNew->pingResultsIpTargetAddressLen = strlen(ip_addr);
+        StorageNew->pingResultsMinRtt = 0;
+        StorageNew->pingResultsMaxRtt = 0;
+        StorageNew->pingResultsAverageRtt = 0;
+        StorageNew->pingResultsProbeResponses = 0;
+        StorageNew->pingResultsSendProbes = 0;
+        StorageNew->pingResultsRttSumOfSquares = 0;
+        SNMP_FREE(StorageNew->pingResultsLastGoodProbe);
+        StorageNew->pingResultsLastGoodProbeLen = 0;
+        StorageNew->pingResultsLastGoodProbe_time = 0;
+        if (ai)
+            freeaddrinfo(ai);
+        return;
+    }
 
-    StorageTmp->pingCtlOwnerIndex =
-        (char *) malloc(item->pingCtlOwnerIndexLen + 1);
-    memcpy(StorageTmp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
-           item->pingCtlOwnerIndexLen + 1);
+    StorageTmp = SNMP_MALLOC_STRUCT(pingResultsTable_data);
+    if (!StorageTmp) {
+        free(ip_addr);
+        if (ai)
+            freeaddrinfo(ai);
+        return;
+    }
+
+    StorageTmp->pingCtlOwnerIndex = malloc(item->pingCtlOwnerIndexLen + 1);
+    StorageTmp->pingCtlTestName = malloc(item->pingCtlTestNameLen + 1);
+    if (!StorageTmp->pingCtlOwnerIndex || !StorageTmp->pingCtlTestName) {
+        free(StorageTmp->pingCtlOwnerIndex);
+        free(StorageTmp->pingCtlTestName);
+        free(StorageTmp);
+        free(ip_addr);
+        if (ai)
+            freeaddrinfo(ai);
+        return;
+    }
+
+    if (item->pingCtlOwnerIndexLen > 0 && item->pingCtlOwnerIndex)
+        memcpy(StorageTmp->pingCtlOwnerIndex, item->pingCtlOwnerIndex,
+               item->pingCtlOwnerIndexLen);
     StorageTmp->pingCtlOwnerIndex[item->pingCtlOwnerIndexLen] = '\0';
     StorageTmp->pingCtlOwnerIndexLen = item->pingCtlOwnerIndexLen;
 
-    StorageTmp->pingCtlTestName =
-        (char *) malloc(item->pingCtlTestNameLen + 1);
-    memcpy(StorageTmp->pingCtlTestName, item->pingCtlTestName,
-           item->pingCtlTestNameLen + 1);
+    if (item->pingCtlTestNameLen > 0 && item->pingCtlTestName)
+        memcpy(StorageTmp->pingCtlTestName, item->pingCtlTestName,
+               item->pingCtlTestNameLen);
     StorageTmp->pingCtlTestName[item->pingCtlTestNameLen] = '\0';
     StorageTmp->pingCtlTestNameLen = item->pingCtlTestNameLen;
 
     StorageTmp->pingResultsOperStatus = 1;
-
-    if (item->pingCtlTargetAddressType == 1
-        || item->pingCtlTargetAddressType == 16) {
-        const char* str;
-
-        StorageTmp->pingResultsIpTargetAddressType = ai ? 1 : 0;
-        str = ai ? sock_ntop_host(ai->ai_addr, ai->ai_addrlen) : NULL;
-        if (!str)
-            str = "";
-        StorageTmp->pingResultsIpTargetAddress = strdup(str);
-        StorageTmp->pingResultsIpTargetAddressLen = strlen(str);
-    }
-    if (item->pingCtlTargetAddressType == 2) {
-
-        struct sockaddr_in6 whereto;    /* Who to try to reach */
-        register struct sockaddr_in6 *to =
-            (struct sockaddr_in6 *) &whereto;
-        struct hostent *hp = NULL;
-        char            pa[64];
-
-        to->sin6_family = AF_INET6;
-        to->sin6_port = htons(33434);
-
-        if (inet_pton(AF_INET6, host, &to->sin6_addr) > 0) {
-            StorageTmp->pingResultsIpTargetAddressType = 2;
-            StorageTmp->pingResultsIpTargetAddress = strdup(host);
-            StorageTmp->pingResultsIpTargetAddressLen = strlen(host);
-        } else {
-            hp = gethostbyname2(host, AF_INET6);
-            if (hp != NULL) {
-                const char     *hostname = NULL;
-                memmove((caddr_t) & to->sin6_addr, hp->h_addr, 16);
-                hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, 64);
-                StorageTmp->pingResultsIpTargetAddressType = 2;
-                StorageTmp->pingResultsIpTargetAddress = strdup(hostname);
-                StorageTmp->pingResultsIpTargetAddressLen = strlen(hostname);
-            } else {
-                (void) fprintf(stderr,
-                               "traceroute: unknown host %s\n", host);
-                StorageTmp->pingResultsIpTargetAddressType = 0;
-                StorageTmp->pingResultsIpTargetAddress = strdup("");
-                StorageTmp->pingResultsIpTargetAddressLen = 0;
-            }
-        }
-    }
-
+    StorageTmp->pingResultsIpTargetAddressType = ip_type;
+    StorageTmp->pingResultsIpTargetAddress = ip_addr;
+    StorageTmp->pingResultsIpTargetAddressLen = strlen(ip_addr);
 
     StorageTmp->pingResultsMinRtt = 0;
     StorageTmp->pingResultsMaxRtt = 0;
@@ -2496,18 +2611,22 @@ init_resultsTable(struct pingCtlTable_data *item)
     StorageTmp->pingResultsProbeResponses = 0;
     StorageTmp->pingResultsSendProbes = 0;
     StorageTmp->pingResultsRttSumOfSquares = 0;
-
     StorageTmp->pingResultsLastGoodProbeLen = 0;
+    StorageTmp->storageType =
+        (item->storageType >= ST_OTHER && item->storageType <= ST_READONLY) ?
+        item->storageType : ST_NONVOLATILE;
 
     item->pingResults = StorageTmp;
-    if (item->pingProbeHistoryMaxIndex == 0) {
-        if (item->pingResults != NULL) {
-            if (pingResultsTable_add(item) != SNMPERR_SUCCESS) {
-                DEBUGMSGTL(("pingResultsTable", "init an entry error\n"));
-            }
-        }
+    if (pingResultsTable_add(item) != SNMPERR_SUCCESS) {
+        DEBUGMSGTL(("pingResultsTable", "init an entry error\n"));
+        item->pingResults = NULL;
+        free(StorageTmp->pingCtlOwnerIndex);
+        free(StorageTmp->pingCtlTestName);
+        free(StorageTmp->pingResultsIpTargetAddress);
+        free(StorageTmp);
     }
-    freeaddrinfo(ai);
+    if (ai)
+        freeaddrinfo(ai);
 }
 
 
@@ -2586,6 +2705,7 @@ pingResultsTable_del(struct pingCtlTable_data *thedata)
 
         }
     }
+    thedata->pingResults = NULL;
     return SNMPERR_SUCCESS;
 }
 
@@ -3243,9 +3363,14 @@ _ping_write_col_handle(const struct ping_col_spec *spec, int action,
                         snmp_alarm_unregister(StorageTmp->timer_id);
                         StorageTmp->timer_id = 0;
                     }
-                    if (StorageTmp->pingResults != NULL) {
-                        StorageTmp->pingResults->pingResultsOperStatus = 2;
-                        modify_ResultsOper(StorageTmp, 2);
+                    {
+                        struct pingResultsTable_data *res =
+                            _ping_get_results(StorageTmp);
+
+                        if (res != NULL) {
+                            res->pingResultsOperStatus = 2;
+                            modify_ResultsOper(StorageTmp, 2);
+                        }
                     }
                 }
             }
@@ -3603,7 +3728,7 @@ write_pingCtlRowStatus(int action,
                     snmp_alarm_unregister(StorageTmp->timer_id);
                     StorageTmp->timer_id = 0;
                 }
-                if (StorageTmp->pingResults != NULL)
+                if (_ping_get_results(StorageTmp) != NULL)
                     modify_ResultsOper(StorageTmp, 2);
             }
         } else if (set_value == RS_DESTROY) {

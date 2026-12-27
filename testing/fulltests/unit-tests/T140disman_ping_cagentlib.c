@@ -3,6 +3,7 @@
 #include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <net-snmp/agent/agent_callbacks.h>
 #include <net-snmp/agent/mib_module_config.h>
 
 #if !defined(USING_DISMAN_PING_PINGCTLTABLE_MODULE) || \
@@ -35,6 +36,8 @@ void pingResultsTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata);
 void init_resultsTable(struct pingCtlTable_data *item);
+void send_ping_trap(struct pingCtlTable_data *item, oid *trap_oid,
+                    size_t trap_oid_len);
 
 static void
 _t140_dummy_alarm(unsigned int clientreg, void *clientarg)
@@ -86,6 +89,47 @@ _t140_count_results(const char *owner, const char *name)
             count++;
     }
     return count;
+}
+
+static int _t140_ping_trap_seen;
+static int _t140_ping_trap_objs_ok;
+
+static int
+_t140_ping_trap_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    netsnmp_pdu *pdu = (netsnmp_pdu *)serverarg;
+    netsnmp_variable_list *vp;
+    static const oid trap_base[] = { 1, 3, 6, 1, 2, 1, 80, 1 };
+    int seen_mask = 0;
+
+    (void)majorID;
+    (void)minorID;
+    (void)clientarg;
+    if (!pdu)
+        return 0;
+
+    _t140_ping_trap_seen++;
+    for (vp = pdu->variables; vp; vp = vp->next_variable) {
+        if (vp->name_length > OID_LENGTH(trap_base) + 3 &&
+            snmp_oid_compare(vp->name, OID_LENGTH(trap_base),
+                             trap_base, OID_LENGTH(trap_base)) == 0) {
+            oid tbl = vp->name[OID_LENGTH(trap_base)];
+            oid col = vp->name[OID_LENGTH(trap_base) + 2];
+
+            if (tbl == 2) {
+                if (col == 3)
+                    seen_mask |= (1 << 0);
+                else if (col == 4)
+                    seen_mask |= (1 << 1);
+            } else if (tbl == 3 && col >= 1 && col <= 10) {
+                seen_mask |= (1 << (int)(col + 1));
+            }
+        }
+    }
+    /* bits 0,1 (pingCtl*) + bits 2..11 (pingResults*) = 12 RFC 4560 objects */
+    if (seen_mask == 0x0fff)
+        _t140_ping_trap_objs_ok = 1;
+    return 0;
 }
 
 static struct pingCtlTable_data *
@@ -1574,6 +1618,122 @@ test_main(void)
             pingCtlTable_cleaner(pingCtlTableStorage);
             pingCtlTableStorage = NULL;
         }
+    }
+
+    /* init_resultsTable metrics reset, MaxIndex!=0, invalid IPv6 target, traps */
+    {
+        struct pingCtlTable_data *ctl, *ctl6;
+        struct pingResultsTable_data *res;
+        oid comp_oid[] = { 1, 3, 6, 1, 2, 1, 80, 0, 3 };
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        ctl = _t140_make_ctl("o140", "v4res");
+        if (ctl) {
+            ctl->pingProbeHistoryMaxIndex = 5;
+            free(ctl->pingCtlTargetAddress);
+            ctl->pingCtlTargetAddress = strdup("::1");
+            ctl->pingCtlTargetAddressLen = 3;
+            ctl->pingCtlTargetAddressType = 1;
+            init_resultsTable(ctl);
+            res = pingResultsTableStorage ?
+                (struct pingResultsTable_data *)pingResultsTableStorage->data :
+                NULL;
+            OK(res != NULL,
+               "init_resultsTable adds pingResults row even when pingProbeHistoryMaxIndex != 0");
+            if (res) {
+                res->pingResultsMinRtt = 12;
+                res->pingResultsMaxRtt = 34;
+                res->pingResultsAverageRtt = 23;
+                res->pingResultsRttSumOfSquares = 500;
+                res->pingResultsSendProbes = 4;
+                res->pingResultsProbeResponses = 3;
+                free(ctl->pingCtlTargetAddress);
+                ctl->pingCtlTargetAddress = strdup("127.0.0.1");
+                ctl->pingCtlTargetAddressLen = 9;
+                init_resultsTable(ctl);
+                OK(res->pingResultsOperStatus == 1 &&
+                   res->pingResultsMinRtt == 0 &&
+                   res->pingResultsMaxRtt == 0 &&
+                   res->pingResultsAverageRtt == 0 &&
+                   res->pingResultsRttSumOfSquares == 0 &&
+                   res->pingResultsSendProbes == 0 &&
+                   res->pingResultsProbeResponses == 0 &&
+                   res->pingResultsIpTargetAddressType == 1,
+                   "init_resultsTable resets all metrics and OperStatus on re-run");
+                _t140_ping_trap_seen = 0;
+                _t140_ping_trap_objs_ok = 0;
+                snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                       SNMPD_CALLBACK_SEND_TRAP2,
+                                       _t140_ping_trap_cb, NULL);
+                send_ping_trap(ctl, comp_oid, OID_LENGTH(comp_oid));
+                snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                         SNMPD_CALLBACK_SEND_TRAP2,
+                                         _t140_ping_trap_cb, NULL, 1);
+                OK(_t140_ping_trap_seen == 1 && _t140_ping_trap_objs_ok == 1,
+                   "send_ping_trap emits all 12 DISMAN-PING-MIB notification objects");
+            }
+        }
+
+        ctl6 = _t140_make_ctl("o140", "v6bad");
+        if (ctl6) {
+            free(ctl6->pingCtlTargetAddress);
+            ctl6->pingCtlTargetAddress = strdup("invalid..host..name");
+            ctl6->pingCtlTargetAddressLen =
+                strlen(ctl6->pingCtlTargetAddress);
+            ctl6->pingCtlTargetAddressType = 2;
+            init_resultsTable(ctl6);
+            OK(ctl6->pingResults != NULL &&
+               ctl6->pingResults->pingResultsIpTargetAddressType == 0 &&
+               ctl6->pingResults->pingResultsIpTargetAddressLen == 0,
+               "init_resultsTable handles invalid IPv6 target safely");
+        }
+
+        {
+            struct pingCtlTable_data *cdel = _t140_make_ctl("o140", "pdel");
+            if (cdel) {
+                init_resultsTable(cdel);
+                OK(cdel->pingResults != NULL &&
+                   pingResultsTable_del(cdel) == SNMPERR_SUCCESS &&
+                   cdel->pingResults == NULL,
+                   "pingResultsTable_del clears dangling ctl->pingResults pointer");
+            }
+        }
+
+        /* dns(16) AF_UNSPEC dispatches both IPv4 and IPv6 addresses */
+        {
+            struct pingCtlTable_data *cdns = _t140_make_ctl("o140", "dns4");
+
+            if (cdns) {
+                cdns->pingCtlTargetAddressType = 16;
+                free(cdns->pingCtlTargetAddress);
+                cdns->pingCtlTargetAddress = strdup("127.0.0.1");
+                cdns->pingCtlTargetAddressLen = 9;
+                init_resultsTable(cdns);
+                OK(cdns->pingResults != NULL &&
+                   cdns->pingResults->pingResultsIpTargetAddressType == 1,
+                   "dns(16) init_resultsTable resolves IPv4 address via AF_UNSPEC");
+#ifdef NETSNMP_ENABLE_IPV6
+                free(cdns->pingCtlTargetAddress);
+                cdns->pingCtlTargetAddress = strdup("::1");
+                cdns->pingCtlTargetAddressLen = 3;
+                init_resultsTable(cdns);
+                OK(cdns->pingResults != NULL &&
+                   cdns->pingResults->pingResultsIpTargetAddressType == 2,
+                   "dns(16) init_resultsTable resolves IPv6 address via AF_UNSPEC");
+#endif
+            } else {
+                OK(0, "setup dns(16) init_resultsTable test");
+            }
+        }
+
+
+
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
     }
 
     snmp_shutdown("T140ping");
