@@ -19,6 +19,7 @@ config_require(disman/expr/expObject);
 #define EXP_FLAG_EVALUATING  0x80  /* recursion guard             */
 #define EXP_FLAG_REC_HIT     0x100 /* recursion detected in eval  */
 #define EXP_FLAG_HAS_SYSUT   0x200 /* prior sysUpTime sample held */
+#define EXP_FLAG_TEMP_SYNC   0x400 /* sampling temporal accumulators */
 
     /*
      * Standard lengths for various Expression-MIB OCTET STRING objects:
@@ -29,6 +30,23 @@ config_require(disman/expr/expObject);
 #define EXP_STR1_LEN	32
 #define EXP_STR2_LEN	255
 #define EXP_STR3_LEN	1024
+
+struct expTempSample {
+    size_t          expr_offset;
+    oid             suffix[MAX_OID_LEN];
+    size_t          suffix_len;
+    uint64_t        last_gen;
+    uint64_t        count;
+    uint64_t        uacc;
+    int64_t         sacc;
+    int64_t         sbest;
+    int             is_c64;
+    int             is_signed;
+    int             uacc_neg;
+    int             has_neg_best;
+    int64_t         neg_best;
+    struct expTempSample *next;
+};
 
 /*
  * Data structure for an expression row.
@@ -70,6 +88,8 @@ struct expExpression {
     long            sysUpTime;
     long            count;
     long            flags;
+    uint64_t        sample_gen;
+    struct expTempSample *temp_samples;
 };
 
 
@@ -105,5 +125,8 @@ void                  expExpression_release( struct expExpression *);
 void                  expExpression_getData(   unsigned int, void *);
 long                  expExpression_getNumEntries(int);
 void                  expExpression_updatePrefix(const char *, const char *);
+typedef void (*exp_temporal_hook_fn)(struct expExpression *);
+void                  expExpression_set_temporal_hook(exp_temporal_hook_fn);
+void                  expExpression_resetTemporal(struct expExpression *);
 
 #endif                          /* EXPEXPRESSIONTABLE_H */

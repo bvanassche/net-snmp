@@ -95,13 +95,14 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 snmp_oid_compare(vp->name, vp->name_length,
                                  pfx_oid, OID_LENGTH(pfx_oid)) >= 0 &&
                 snmp_oid_compare(vp->name, vp->name_length,
-                                 inst1_oid, OID_LENGTH(inst1_oid)) < 0) {
+                                 inst1_oid, OID_LENGTH(inst1_oid)) < 0 &&
+                _t138_inst1 >= 0) {
                 snmp_set_var_objid(vp, inst1_oid, OID_LENGTH(inst1_oid));
                 snmp_set_var_typed_integer(vp, ASN_INTEGER, _t138_inst1);
             } else if (vp->name_length >= OID_LENGTH(pfx_oid) &&
                        snmp_oid_compare(vp->name, vp->name_length,
-                                        inst1_oid,
-                                        OID_LENGTH(inst1_oid)) >= 0 &&
+                                        pfx_oid,
+                                        OID_LENGTH(pfx_oid)) >= 0 &&
                        snmp_oid_compare(vp->name, vp->name_length,
                                         inst2_oid,
                                         OID_LENGTH(inst2_oid)) < 0) {
@@ -1077,6 +1078,36 @@ test_main(void)
                 obj_miss->expObjectID_len = OID_LENGTH(missing_oid);
                 obj_miss->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
 
+                strlcpy(exp_fn->expExpression,
+                        "sum($1)+average($1)+minimum($1)+maximum($1)",
+                        sizeof(exp_fn->expExpression));
+                _t138_inst1 = 10;
+                _t138_inst2 = 20;
+                res = expValue_evaluateExpression(exp_fn, &sfx, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 60,
+                   "expValue computes sum and initial temporal avg/min/max sample");
+                snmp_free_varbind(res);
+
+                _t138_inst1 = 20;
+                res = expValue_evaluateExpression(exp_fn, &sfx, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 85,
+                   "expValue computes spatial sum and temporal average/minimum/maximum across polls");
+                snmp_free_varbind(res);
+
+                _t138_inst1 = -1;
+                res = expValue_evaluateExpression(exp_fn, &sfx, 1);
+                OK(res == NULL,
+                   "temporal average/minimum/maximum ceases when object disappears");
+                snmp_free_varbind(res);
+
+                _t138_inst1 = 100;
+                res = expValue_evaluateExpression(exp_fn, &sfx, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 420,
+                   "temporal average/minimum/maximum restarts calculation after object reappears");
+                snmp_free_varbind(res);
+                _t138_inst1 = 10;
+                expExpression_resetTemporal(exp_fn);
+
                 strlcpy(exp_fn->expExpression, "sum(5)",
                         sizeof(exp_fn->expExpression));
                 exp_fn->expErrorCode = 0;
@@ -1165,7 +1196,7 @@ test_main(void)
                     long cv_on = 1, cv_off = 0;
                     long v1_new = 2000000010L, v1_old = 10L;
                     long v2_new = 2000000020L, v2_old = 20L;
-                    oid ag_sfx2 = 2;
+                    oid ag_sfx1 = 1, ag_sfx2 = 2;
 
                     exp_ag = expExpression_createEntry("o138", "agg_rules", 0);
                     obj_ag = expObject_createEntry("o138", "agg_rules", 1, 0);
@@ -1324,6 +1355,33 @@ test_main(void)
                            "_expValue_evalAggregate narrows overflowing sum($1) on LP64");
                         snmp_free_varbind(res);
 
+                        obj_ag->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                        snmp_set_var_typed_integer(obj_ag->vars, ASN_INTEGER,
+                                                   1000000000L);
+                        strlcpy(exp_ag->expExpression, "average($1)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag,
+                                                          &ag_sfx1, 1);
+                        OK(res != NULL && res->type == ASN_INTEGER &&
+                           res->val.integer &&
+                           *res->val.integer == 1000000000L,
+                           "_expValue_evalTemporal records first 64-bit accumulator sample");
+                        snmp_free_varbind(res);
+
+                        snmp_set_var_typed_integer(obj_ag->vars, ASN_INTEGER,
+                                                   2100000000L);
+                        res = expValue_evaluateExpression(exp_ag,
+                                                          &ag_sfx1, 1);
+                        OK(res != NULL && res->type == ASN_INTEGER &&
+                           res->val.integer &&
+                           *res->val.integer == 1550000000L,
+                           "_expValue_evalTemporal averages 64-bit accumulator without 32-bit overflow");
+                        snmp_free_varbind(res);
+                        expExpression_resetTemporal(exp_ag);
+                        snmp_set_var_typed_integer(obj_ag->vars, ASN_INTEGER,
+                                                   v1_new);
+                        obj_ag->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+
                         strlcpy(exp_ag->expExpression, "exists($1)",
                                 sizeof(exp_ag->expExpression));
                         exp_ag->expValueType = EXPVALTYPE_UNSIGNED;
@@ -1358,6 +1416,22 @@ test_main(void)
                                                      ASN_INTEGER,
                                                      &neg100, sizeof(neg100));
                             exp_ag->expValueType = EXPVALTYPE_INTEGER;
+                            strlcpy(exp_ag->expExpression, "average($1)",
+                                    sizeof(exp_ag->expExpression));
+                            res = expValue_evaluateExpression(exp_ag,
+                                                              &ag_sfx1, 1);
+                            snmp_set_var_typed_value(obj_ag->vars,
+                                                     ASN_INTEGER,
+                                                     &neg100, sizeof(neg100));
+                            snmp_free_varbind(res);
+                            res = expValue_evaluateExpression(exp_ag,
+                                                              &ag_sfx1, 1);
+                            OK(res != NULL && res->type == ASN_INTEGER &&
+                               res->val.integer && *res->val.integer == -45,
+                               "_expValue_evalTemporal handles C64 + neg Int32 average");
+                            snmp_free_varbind(res);
+                            expExpression_resetTemporal(exp_ag);
+
                             snmp_set_var_typed_value(obj_ag->vars,
                                                      ASN_INTEGER,
                                                      &neg100, sizeof(neg100));
@@ -2565,6 +2639,53 @@ test_main(void)
                        res->val.counter64->low == 110,
                        "_expValue_evalAggregate promotes mixed 32-bit + Counter64 sum");
                     snmp_free_varbind(res);
+
+                    {
+                        static const oid ts_pfx[] = { 1, 3, 6, 1, 99, 138, 6 };
+                        static const oid ts_v1[]  = { 1, 3, 6, 1, 99, 138, 6, 1 };
+                        netsnmp_tdata_row *er_t =
+                            expExpression_createRow("o138", "t_c64", 0);
+                        netsnmp_tdata_row *or_t =
+                            expObject_createRow("o138", "t_c64", 1, 0);
+                        struct expExpression *et =
+                            er_t ? (struct expExpression *)er_t->data : NULL;
+                        struct expObject *ot =
+                            or_t ? (struct expObject *)or_t->data : NULL;
+
+                        if (et && ot) {
+                            oid ts_sfx = 1;
+
+                            et->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                            et->expValueType = EXPVALTYPE_COUNTER64;
+                            strlcpy(et->expExpression,
+                                    "average($1)+minimum($1)+maximum($1)",
+                                    sizeof(et->expExpression));
+                            ot->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                        EXP_OBJ_FLAG_OWILD;
+                            ot->expObjectID_len = OID_LENGTH(ts_pfx);
+                            memcpy(ot->expObjectID, ts_pfx, sizeof(ts_pfx));
+                            snmp_varlist_add_variable(&ot->vars, ts_v1,
+                                                      OID_LENGTH(ts_v1),
+                                                      ASN_INTEGER,
+                                                      (const u_char *)&v10,
+                                                      sizeof(v10));
+                            res = expValue_evaluateExpression(et, &ts_sfx, 1);
+                            snmp_free_varbind(res);
+                            snmp_set_var_typed_value(ot->vars, ASN_COUNTER64,
+                                                     &c64, sizeof(c64));
+                            res = expValue_evaluateExpression(et, &ts_sfx, 1);
+                            OK(res != NULL && res->type == ASN_COUNTER64 &&
+                               res->val.counter64 &&
+                               res->val.counter64->high == 0 &&
+                               res->val.counter64->low == 165,
+                               "_expValue_evalTemporal promotes mixed 32-bit + Counter64 samples");
+                            snmp_free_varbind(res);
+                        } else {
+                            OK(0, "setup temporal mixed C64 test");
+                        }
+                        if (or_t) expObject_removeEntry(or_t);
+                        if (er_t) expExpression_removeEntry(er_t);
+                    }
                 }
 
                 ep->expValueType = EXPVALTYPE_COUNTER;
@@ -3270,6 +3391,90 @@ test_main(void)
         if (srv_s)
             snmp_close(srv_s);
     }
+    /* Temporal average/minimum/maximum polling, caching, expressions, and reset */
+    {
+        static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+        netsnmp_session *srv_t = NULL, *cli_t = NULL;
+        netsnmp_tdata_row *er_t = expExpression_createRow("o138", "temp_p", 0);
+        netsnmp_tdata_row *or_t = expObject_createRow("o138", "temp_p", 1, 0);
+        struct expExpression *et = er_t ? (struct expExpression *)er_t->data : NULL;
+        struct expObject *ot = or_t ? (struct expObject *)or_t->data : NULL;
+
+        _t138_open_callback_pair(&srv_t, &cli_t);
+        if (et && ot && cli_t) {
+            netsnmp_variable_list *res;
+            int saved_inst1 = _t138_inst1;
+
+            et->session = cli_t;
+            et->expValueType = EXPVALTYPE_UNSIGNED;
+            et->expDeltaInterval = 60;
+            et->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            strlcpy(et->expExpression, "average($1 + 5)",
+                    sizeof(et->expExpression));
+
+            memcpy(ot->expObjectID, inst1_oid, sizeof(inst1_oid));
+            ot->expObjectID_len = OID_LENGTH(inst1_oid);
+            ot->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+            /* Poll 1: value=5 => expr arg=10; alarm keeps count=1 across GETs */
+            _t138_inst1 = 5;
+            expExpression_enable_deferred(et);
+            et->oneshot_reg = 0;
+            expExpression_getData(1, et);
+            _t138_inst1 = 999; /* must not pollute GET on cached alarm sample */
+            res = expValue_evaluateExpression(et, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 10,
+               "temporal average evaluates arbitrary expression on alarm poll 1");
+            snmp_free_varbind(res);
+            res = expValue_evaluateExpression(et, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 10,
+               "repeated GET during same alarm period does not double-count sample");
+            snmp_free_varbind(res);
+
+            /* Poll 2: value=25 => expr arg=30 => avg=(10+30)/2=20 */
+            _t138_inst1 = 25;
+            expExpression_getData(1, et);
+            res = expValue_evaluateExpression(et, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 20,
+               "temporal average accumulates second alarm sample without double counting");
+            snmp_free_varbind(res);
+
+            /* Disappear during Poll 3 resets accumulation even without GET */
+            _t138_inst1 = -1;
+            expExpression_getData(1, et);
+            OK(et->temp_samples == NULL,
+               "temporal accumulation resets when object disappears on alarm poll");
+
+            /* Reappear on Poll 4 starts fresh at count=1 */
+            _t138_inst1 = 45;
+            expExpression_getData(1, et);
+            res = expValue_evaluateExpression(et, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 50,
+               "temporal average restarts from scratch after reappearance");
+            snmp_free_varbind(res);
+
+            /* exists(average($1)) reacts cleanly to disappearance without error */
+            strlcpy(et->expExpression, "exists(average($1))",
+                    sizeof(et->expExpression));
+            expExpression_resetTemporal(et);
+            _t138_inst1 = -1;
+            expExpression_getData(1, et);
+            res = expValue_evaluateExpression(et, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 0,
+               "exists(average($1)) returns 0 when object is missing");
+            snmp_free_varbind(res);
+
+            expExpression_disable(et);
+            _t138_inst1 = saved_inst1;
+        } else {
+            OK(0, "setup temporal polling test");
+        }
+        if (or_t) expObject_removeEntry(or_t);
+        if (er_t) expExpression_removeEntry(er_t);
+        if (cli_t) snmp_close(cli_t);
+        if (srv_t) snmp_close(srv_t);
+    }
+
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();

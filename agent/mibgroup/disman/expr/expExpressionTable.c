@@ -461,6 +461,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 memcpy(entry->expExpression,
                        request->requestvb->val.string,
                        request->requestvb->val_len);
+                expExpression_resetTemporal(entry);
                 expExpression_updatePrefix(entry->expOwner, entry->expName);
                 break;
             case COLUMN_EXPEXPRESSIONVALUETYPE:

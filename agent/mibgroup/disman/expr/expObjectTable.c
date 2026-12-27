@@ -503,6 +503,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                                       &exp->flags,
                                                       EXP_FLAG_OWN_SESSION,
                                                       EXP_FLAG_NO_OWNER);
+                    expExpression_resetTemporal(exp);
                 }
             }
 
@@ -597,6 +598,9 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     strlcpy(expName, entry->expName, sizeof(expName));
                     netsnmp_remove_tdata_row(request, row);
                     expObject_removeEntry(row);
+                    exp = expExpression_getEntry(expOwner, expName);
+                    if (exp)
+                        expExpression_resetTemporal(exp);
                     expExpression_updatePrefix(expOwner, expName);
                     entry = NULL;
                 }

@@ -19,6 +19,11 @@
 void _expValue_setError( struct expExpression *exp, int reason,
                          oid *suffix, size_t suffix_len,
                          netsnmp_variable_list *var);
+static void _expValue_sampleTemporal(struct expExpression *exp);
+static netsnmp_variable_list *
+_expValue_evaluateExpression_opts_internal(struct expExpression *exp,
+                                           oid *suffix, size_t suffix_len,
+                                           int gather, int record_err);
 
 
 #define ASN_PRIV_OPERATOR    (ASN_PRIVATE | 0x0f)
@@ -67,6 +72,7 @@ void
 init_expValue(void)
 {
 DEBUGMSGTL(("disman:expr:eval", "Init expValue"));
+    expExpression_set_temporal_hook(_expValue_sampleTemporal);
         /* Single-character operators */
     ops['+'] = EXP_OPERATOR_ADD;
     ops['-'] = EXP_OPERATOR_SUBTRACT;
@@ -1332,9 +1338,12 @@ _expValue_isFuncName(const char *name, size_t len)
 {
     static const char *const funcs[] = {
         "arraySection",
+        "average",
         "counter32",
         "counter64",
         "exists",
+        "maximum",
+        "minimum",
         "oidBegins",
         "oidContains",
         "oidEnds",
@@ -1384,26 +1393,329 @@ _expValue_aggAddS64(int *acc_neg, uint64_t *acc_mag, int64_t sval)
     }
 }
 
+static void
+_expValue_aggReset(struct expTempSample *acc)
+{
+    acc->count = 0;
+    acc->uacc = 0;
+    acc->sacc = 0;
+    acc->sbest = 0;
+    acc->is_c64 = 0;
+    acc->is_signed = 0;
+    acc->uacc_neg = 0;
+    acc->has_neg_best = 0;
+    acc->neg_best = 0;
+}
+
+static int
+_expValue_aggStep(struct expTempSample *acc, const char *fname,
+                  const netsnmp_variable_list *pvar)
+{
+    int64_t sval;
+
+    if (!pvar)
+        return EXPERRCODE_TYPE;
+
+    if (pvar->type == ASN_COUNTER64 && pvar->val.counter64) {
+        uint64_t v64 = ((uint64_t)pvar->val.counter64->high << 32) |
+                       pvar->val.counter64->low;
+
+        if (!acc->is_c64) {
+            acc->is_c64 = 1;
+            if (acc->count == 0) {
+                acc->uacc = v64;
+            } else if (strcmp(fname, "minimum") == 0) {
+                if (acc->sbest < 0) {
+                    acc->has_neg_best = 1;
+                    acc->neg_best = acc->sbest;
+                    acc->uacc = v64;
+                } else {
+                    acc->uacc = ((uint64_t)acc->sbest < v64) ?
+                                (uint64_t)acc->sbest : v64;
+                }
+            } else if (strcmp(fname, "maximum") == 0) {
+                acc->uacc = (acc->sbest >= 0 && (uint64_t)acc->sbest > v64) ?
+                            (uint64_t)acc->sbest : v64;
+            } else {
+                acc->uacc_neg = 0;
+                acc->uacc = 0;
+                _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc, acc->sacc);
+                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc, v64);
+            }
+        } else {
+            if (strcmp(fname, "minimum") == 0) {
+                if (v64 < acc->uacc)
+                    acc->uacc = v64;
+            } else if (strcmp(fname, "maximum") == 0) {
+                if (v64 > acc->uacc)
+                    acc->uacc = v64;
+            } else {
+                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc, v64);
+            }
+        }
+        acc->count++;
+        return 0;
+    }
+
+    if ((pvar->type != ASN_INTEGER && pvar->type != ASN_UNSIGNED &&
+         pvar->type != ASN_COUNTER && pvar->type != ASN_TIMETICKS) ||
+        !pvar->val.integer)
+        return EXPERRCODE_TYPE;
+
+    if (pvar->type == ASN_INTEGER) {
+        acc->is_signed = 1;
+        sval = (int64_t)(int32_t)*pvar->val.integer;
+    } else {
+        sval = (int64_t)(uint32_t)(u_long)*pvar->val.integer;
+    }
+    if (acc->is_c64) {
+        if (strcmp(fname, "minimum") == 0) {
+            if (sval < 0) {
+                if (!acc->has_neg_best || sval < acc->neg_best) {
+                    acc->has_neg_best = 1;
+                    acc->neg_best = sval;
+                }
+            } else if (!acc->has_neg_best && (uint64_t)sval < acc->uacc) {
+                acc->uacc = (uint64_t)sval;
+            }
+        } else if (strcmp(fname, "maximum") == 0) {
+            if (sval >= 0 && (uint64_t)sval > acc->uacc)
+                acc->uacc = (uint64_t)sval;
+        } else {
+            _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc, sval);
+        }
+    } else if (acc->count == 0) {
+        acc->sacc = sval;
+        acc->sbest = sval;
+    } else if (strcmp(fname, "minimum") == 0) {
+        if (sval < acc->sbest)
+            acc->sbest = sval;
+    } else if (strcmp(fname, "maximum") == 0) {
+        if (sval > acc->sbest)
+            acc->sbest = sval;
+    } else {
+        acc->sacc += sval;
+    }
+    acc->count++;
+    return 0;
+}
+
+static netsnmp_variable_list *
+_expValue_aggResult(const struct expTempSample *acc, const char *fname, void *pos)
+{
+    netsnmp_variable_list *res;
+    int64_t sval;
+
+    res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+    if (!res)
+        return NULL;
+    if (acc->count == 0)
+        return _expValue_errorVar(res, EXPERRCODE_RESOURCE, pos);
+
+    if (acc->is_c64) {
+        if (acc->has_neg_best && strcmp(fname, "minimum") == 0) {
+            snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                       (long)(int32_t)acc->neg_best);
+            return res;
+        }
+        {
+            uint64_t out64 = (strcmp(fname, "average") == 0) ?
+                             (acc->uacc / acc->count) : acc->uacc;
+
+            if (acc->uacc_neg && out64 > 0) {
+                if (out64 > 0x80000000ULL)
+                    return _expValue_errorVar(res, EXPERRCODE_TYPE, pos);
+                snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                           (out64 == 0x80000000ULL) ?
+                                           INT32_MIN : -(long)out64);
+                return res;
+            }
+            {
+                struct counter64 c64;
+
+                c64.high = (u_long)(out64 >> 32);
+                c64.low  = (u_long)(out64 & 0xffffffffUL);
+                snmp_set_var_typed_value(res, ASN_COUNTER64,
+                                         &c64, sizeof(c64));
+                return res;
+            }
+        }
+    }
+
+    if (strcmp(fname, "minimum") == 0 || strcmp(fname, "maximum") == 0)
+        sval = acc->sbest;
+    else if (strcmp(fname, "average") == 0)
+        sval = acc->sacc / (int64_t)acc->count;
+    else
+        sval = acc->sacc;
+
+    if (acc->is_signed)
+        snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                   (long)(int32_t)(uint64_t)sval);
+    else
+        snmp_set_var_typed_integer(res, ASN_UNSIGNED,
+                                   (u_long)(uint32_t)(uint64_t)sval);
+    return res;
+}
+
+static struct expTempSample *
+_expValue_findTemp(struct expExpression *exp, size_t expr_offset,
+                   const oid *suffix, size_t suffix_len,
+                   struct expTempSample ***prev_out)
+{
+    struct expTempSample **pp, *ts;
+
+    for (pp = &exp->temp_samples; (ts = *pp) != NULL; pp = &ts->next) {
+        if (ts->expr_offset == expr_offset &&
+            ts->suffix_len == suffix_len &&
+            (suffix_len == 0 ||
+             memcmp(ts->suffix, suffix, suffix_len * sizeof(oid)) == 0)) {
+            if (prev_out)
+                *prev_out = pp;
+            return ts;
+        }
+    }
+    if (prev_out)
+        *prev_out = pp;
+    return NULL;
+}
+
+static void
+_expValue_removeTemp(struct expExpression *exp, size_t expr_offset,
+                     const oid *suffix, size_t suffix_len)
+{
+    struct expTempSample **pp = NULL, *ts;
+
+    if (!exp)
+        return;
+    ts = _expValue_findTemp(exp, expr_offset, suffix, suffix_len, &pp);
+    if (ts) {
+        *pp = ts->next;
+        SNMP_FREE(ts);
+    }
+}
+
+static netsnmp_variable_list *
+_expValue_evalTemporal(struct expExpression *exp, const char *fname,
+                       size_t expr_offset, const oid *suffix,
+                       size_t suffix_len, netsnmp_variable_list *args,
+                       void *pos)
+{
+    netsnmp_variable_list *a1 = args;
+    netsnmp_variable_list *a2 = a1 ? a1->next_variable : NULL;
+    struct expTempSample local_acc, *ts;
+    int err;
+
+    if (!a1 || a2) {
+        _expValue_freeVarbind(args);
+        return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+    }
+    if (a1->type == ASN_PRIV_MISSING) {
+        _expValue_removeTemp(exp, expr_offset, suffix, suffix_len);
+        snmp_reset_var_buffers(a1);
+        a1->type = ASN_PRIV_MISSING;
+        a1->data = NULL;
+        return a1;
+    }
+    if ((a1->type != ASN_INTEGER && a1->type != ASN_UNSIGNED &&
+         a1->type != ASN_COUNTER && a1->type != ASN_TIMETICKS &&
+         a1->type != ASN_COUNTER64) ||
+        (a1->type == ASN_COUNTER64 ? !a1->val.counter64 : !a1->val.integer)) {
+        _expValue_freeVarbind(args);
+        return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+    }
+
+    if (!exp || suffix_len > MAX_OID_LEN) {
+        memset(&local_acc, 0, sizeof(local_acc));
+        err = _expValue_aggStep(&local_acc, fname, a1);
+        _expValue_freeVarbind(args);
+        if (err)
+            return _expValue_errorVar(NULL, err, pos);
+        return _expValue_aggResult(&local_acc, fname, pos);
+    }
+
+    ts = _expValue_findTemp(exp, expr_offset, suffix, suffix_len, NULL);
+    if (!ts) {
+        ts = SNMP_MALLOC_TYPEDEF(struct expTempSample);
+        if (!ts) {
+            _expValue_freeVarbind(args);
+            return NULL;
+        }
+        ts->expr_offset = expr_offset;
+        ts->suffix_len = suffix_len;
+        if (suffix_len > 0)
+            memcpy(ts->suffix, suffix, suffix_len * sizeof(oid));
+        ts->next = exp->temp_samples;
+        exp->temp_samples = ts;
+    } else if (ts->count > 0 && ts->last_gen != exp->sample_gen &&
+               ts->last_gen + 1 != exp->sample_gen) {
+        _expValue_aggReset(ts);
+    }
+
+    if (ts->count == 0 || ts->last_gen != exp->sample_gen) {
+        err = _expValue_aggStep(ts, fname, a1);
+        if (err) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, err, pos);
+        }
+        ts->last_gen = exp->sample_gen;
+    }
+    _expValue_freeVarbind(args);
+    return _expValue_aggResult(ts, fname, pos);
+}
+
+static void
+_expValue_sampleTemporal(struct expExpression *exp)
+{
+    struct expTempSample **pp, *ts;
+
+    if (!exp || exp->deleted)
+        return;
+    if (exp->expPrefix_len == 0) {
+        netsnmp_variable_list *res =
+            _expValue_evaluateExpression_opts_internal(exp, NULL, 0, 0, 0);
+        snmp_free_varbind(res);
+    } else {
+        netsnmp_variable_list *vp;
+
+        for (vp = exp->pvars; vp && !exp->deleted &&
+             !(exp->flags & EXP_FLAG_REC_HIT); vp = vp->next_variable) {
+            netsnmp_variable_list *res;
+
+            if (vp->name_length <= exp->expPrefix_len ||
+                vp->name_length - exp->expPrefix_len > MAX_OID_LEN)
+                continue;
+            res = _expValue_evaluateExpression_opts_internal(
+                exp, vp->name + exp->expPrefix_len,
+                vp->name_length - exp->expPrefix_len, 0, 0);
+            snmp_free_varbind(res);
+        }
+    }
+    if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT))
+        return;
+    for (pp = &exp->temp_samples; (ts = *pp) != NULL; ) {
+        if (ts->last_gen != exp->sample_gen) {
+            *pp = ts->next;
+            SNMP_FREE(ts);
+        } else {
+            pp = &ts->next;
+        }
+    }
+}
+
 static netsnmp_variable_list *
 _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
                         u_long param)
 {
     struct expObject *obj;
-    netsnmp_variable_list *vp, *res;
-    uint64_t uacc = 0;
-    int64_t sacc = 0, sval;
-    size_t cnt = 0;
-    int is_c64 = 0, is_signed = 0, uacc_neg = 0;
+    netsnmp_variable_list *vp;
+    struct expTempSample acc;
 
-    (void)fname;
+    memset(&acc, 0, sizeof(acc));
     if (!expIdx || !expIdx->next_variable ||
         !expIdx->next_variable->next_variable ||
         !expIdx->next_variable->next_variable->val.integer)
         return _expValue_errorVar(NULL, EXPERRCODE_RESOURCE, NULL);
-
-    res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
-    if (!res)
-        return NULL;
 
     memcpy(expIdx->next_variable->next_variable->val.integer,
            &param, sizeof(param));
@@ -1411,11 +1723,12 @@ _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
         netsnmp_tdata_row_entry(
             netsnmp_tdata_row_get_byidx(expObject_table_data, expIdx));
     if (!obj || (obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) !=
-                (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
-        return _expValue_errorVar(res, EXPERRCODE_INDEX, NULL);
-    }
+                (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID))
+        return _expValue_errorVar(NULL, EXPERRCODE_INDEX, NULL);
+
     for (vp = obj->vars; vp; vp = vp->next_variable) {
         netsnmp_variable_list *pvar;
+        int err;
 
         if (!vp->type || vp->type == ASN_NULL ||
             vp->type >= SNMP_NOSUCHOBJECT) {
@@ -1432,10 +1745,8 @@ _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
         } else {
             pvar = _expValue_evalParam(expIdx, param, NULL, 0);
         }
-        if (!pvar) {
-            _expValue_freeVarbind(res);
+        if (!pvar)
             return NULL;
-        }
         if (pvar->type == ASN_NULL) {
             int ec = pvar->val.integer ? (int)*pvar->val.integer :
                                          EXPERRCODE_RESOURCE;
@@ -1445,89 +1756,22 @@ _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
                     break;
                 continue;
             }
-            return _expValue_errorVar(res, ec, NULL);
+            return _expValue_errorVar(NULL, ec, NULL);
         }
-        if (pvar->type == ASN_COUNTER64 && pvar->val.counter64) {
-            uint64_t v64 = ((uint64_t)pvar->val.counter64->high << 32) |
-                           pvar->val.counter64->low;
-
-            _expValue_freeVarbind(pvar);
-            if (!is_c64) {
-                is_c64 = 1;
-                if (cnt == 0) {
-                    uacc = v64;
-                } else {
-                    uacc_neg = 0;
-                    uacc = 0;
-                    _expValue_aggAddS64(&uacc_neg, &uacc, sacc);
-                    _expValue_aggAddU64(&uacc_neg, &uacc, v64);
-                }
-            } else {
-                _expValue_aggAddU64(&uacc_neg, &uacc, v64);
-            }
-            cnt++;
-            if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
-                break;
-            continue;
-        }
-        if ((pvar->type != ASN_INTEGER && pvar->type != ASN_UNSIGNED &&
-             pvar->type != ASN_COUNTER && pvar->type != ASN_TIMETICKS) ||
-            !pvar->val.integer) {
-            _expValue_freeVarbind(pvar);
-            return _expValue_errorVar(res, EXPERRCODE_TYPE, NULL);
-        }
-        if (pvar->type == ASN_INTEGER) {
-            is_signed = 1;
-            sval = (int64_t)(int32_t)*pvar->val.integer;
-        } else {
-            sval = (int64_t)(uint32_t)(u_long)*pvar->val.integer;
-        }
+        err = _expValue_aggStep(&acc, fname, pvar);
         _expValue_freeVarbind(pvar);
-        if (is_c64) {
-            _expValue_aggAddS64(&uacc_neg, &uacc, sval);
-        } else if (cnt == 0) {
-            sacc = sval;
-        } else {
-            sacc += sval;
-        }
-        cnt++;
+        if (err)
+            return _expValue_errorVar(NULL, err, NULL);
         if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
             break;
     }
-
-    if (cnt == 0)
-        return _expValue_errorVar(res, EXPERRCODE_RESOURCE, NULL);
-
-    if (is_c64) {
-        if (uacc_neg && uacc > 0) {
-            if (uacc > 0x80000000ULL)
-                return _expValue_errorVar(res, EXPERRCODE_TYPE, NULL);
-            snmp_set_var_typed_integer(res, ASN_INTEGER,
-                                       (uacc == 0x80000000ULL) ?
-                                       INT32_MIN : -(long)uacc);
-            return res;
-        }
-        {
-            struct counter64 c64;
-
-            c64.high = (u_long)(uacc >> 32);
-            c64.low  = (u_long)(uacc & 0xffffffffUL);
-            snmp_set_var_typed_value(res, ASN_COUNTER64, &c64, sizeof(c64));
-            return res;
-        }
-    }
-
-    if (is_signed)
-        snmp_set_var_typed_integer(res, ASN_INTEGER,
-                                   (long)(int32_t)(uint64_t)sacc);
-    else
-        snmp_set_var_typed_integer(res, ASN_UNSIGNED,
-                                   (u_long)(uint32_t)(uint64_t)sacc);
-    return res;
+    return _expValue_aggResult(&acc, fname, NULL);
 }
 
 static netsnmp_variable_list *
-_expValue_evalFuncArgs(const char *fname, netsnmp_variable_list *args,
+_expValue_evalFuncArgs(struct expExpression *exp, const char *fname,
+                       size_t expr_offset, const oid *suffix,
+                       size_t suffix_len, netsnmp_variable_list *args,
                        void *pos)
 {
     netsnmp_variable_list *a1 = args;
@@ -1537,6 +1781,12 @@ _expValue_evalFuncArgs(const char *fname, netsnmp_variable_list *args,
 
     if (!a1)
         return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+
+    if (strcmp(fname, "average") == 0 ||
+        strcmp(fname, "minimum") == 0 ||
+        strcmp(fname, "maximum") == 0)
+        return _expValue_evalTemporal(exp, fname, expr_offset, suffix,
+                                      suffix_len, args, pos);
 
     if (strcmp(fname, "counter32") == 0) {
         u_long v;
@@ -1621,7 +1871,8 @@ _expValue_evalFuncArgs(const char *fname, netsnmp_variable_list *args,
         return res;
     }
 
-    if (strcmp(fname, "sum") == 0) {
+    if (strcmp(fname, "average") == 0 || strcmp(fname, "minimum") == 0 ||
+        strcmp(fname, "maximum") == 0 || strcmp(fname, "sum") == 0) {
         _expValue_freeVarbind(args);
         return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
     }
@@ -1828,7 +2079,9 @@ _expValue_hexVal(char c)
 }
 
 static netsnmp_variable_list *
-_expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
+_expValue_evalExpr_impl(struct expExpression *exp,
+                        netsnmp_variable_list *expIdx,
+                        const char *rootExpr,
                         char *exprRaw, char **exprEnd,
                         oid *suffix, size_t suffix_len,
                         int depth, int allow_missing)
@@ -1933,7 +2186,7 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                 *exprEnd = cp1;
                 return var;
             }
-            var = _expValue_evalExpr_impl(expIdx, cp1+1, &cp2,
+            var = _expValue_evalExpr_impl(exp, expIdx, rootExpr, cp1+1, &cp2,
                                           suffix, suffix_len, depth + 1,
                                           allow_missing);
             if ( var && var->type == ASN_NULL ) {
@@ -2455,6 +2708,7 @@ DIGIT:
                 char *tok_end = cp1;
                 char *after_ws;
                 size_t flen;
+                const char *fn_pos = cp1;
 
                 while (isalnum((unsigned char)*tok_end) || *tok_end == '_')
                     tok_end++;
@@ -2594,12 +2848,16 @@ DIGIT:
                 {
                     netsnmp_variable_list *fargs = NULL, *fatail = NULL;
                     int fn_allow_missing = allow_missing ||
-                        (strcmp(fname, "exists") == 0);
+                        (strcmp(fname, "exists") == 0) ||
+                        (strcmp(fname, "average") == 0) ||
+                        (strcmp(fname, "minimum") == 0) ||
+                        (strcmp(fname, "maximum") == 0);
 
                     while (1) {
                         netsnmp_variable_list *arg;
 
-                        arg = _expValue_evalExpr_impl(expIdx, cp1, &cp2,
+                        arg = _expValue_evalExpr_impl(exp, expIdx, rootExpr,
+                                                      cp1, &cp2,
                                                       suffix, suffix_len,
                                                       depth + 1,
                                                       fn_allow_missing);
@@ -2644,9 +2902,21 @@ DIGIT:
                         break;
                     }
                     var = _expValue_evalFuncArgs(
-                        fname, fargs, EXP_ERR_POS(exprRaw, after_ws));
+                        exp, fname, (size_t)(fn_pos - rootExpr),
+                        suffix, suffix_len, fargs,
+                        EXP_ERR_POS(exprRaw, after_ws));
                     if (!var || var->type == ASN_NULL) {
                         _expValue_freeVarbind(exprAlDente);
+                        *exprEnd = cp1;
+                        return var;
+                    }
+                    if (var->type == ASN_PRIV_MISSING && !allow_missing) {
+                        _expValue_freeVarbind(exprAlDente);
+                        snmp_set_var_typed_integer(var, ASN_INTEGER,
+                                                   EXPERRCODE_RESOURCE);
+                        var->type = ASN_NULL;
+                        var->index = 2;
+                        var->data = EXP_ERR_POS(exprRaw, after_ws);
                         *exprEnd = cp1;
                         return var;
                     }
@@ -2696,7 +2966,7 @@ _expValue_evalExpr(  netsnmp_variable_list *expIdx,
                      char *exprRaw, char **exprEnd,
                      oid *suffix, size_t suffix_len )
 {
-    return _expValue_evalExpr_impl(expIdx, exprRaw, exprEnd,
+    return _expValue_evalExpr_impl(NULL, expIdx, exprRaw, exprRaw, exprEnd,
                                    suffix, suffix_len, 0, 0);
 }
 
@@ -2873,9 +3143,9 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
  *  Main API 
  * ============= */
 static netsnmp_variable_list *
-_expValue_evaluateExpression_opts(struct expExpression *exp,
-                                  oid *suffix, size_t suffix_len,
-                                  int gather)
+_expValue_evaluateExpression_opts_internal(struct expExpression *exp,
+                                           oid *suffix, size_t suffix_len,
+                                           int gather, int record_err)
 {
     char exprRaw[     EXP_STR3_LEN+1 ];
     netsnmp_variable_list *var;
@@ -2888,7 +3158,8 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
     if (exp->flags & EXP_FLAG_EVALUATING) {
         if (!(exp->flags & EXP_FLAG_REC_HIT)) {
             exp->flags |= EXP_FLAG_REC_HIT;
-            _expValue_setError(exp, EXPERRCODE_RECURSION, suffix, suffix_len, NULL);
+            if (record_err)
+                _expValue_setError(exp, EXPERRCODE_RECURSION, suffix, suffix_len, NULL);
         }
         return NULL;
     }
@@ -2902,11 +3173,17 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
      * sampling, i.e. expressions with sampling/delta interval of 0
      */
     if (gather) {
+        uint64_t pre_gen = exp->sample_gen;
+
         expExpression_getData(0, exp);
         if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT)) {
             exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
             expExpression_release(exp);
             return NULL;
+        }
+        if (!exp->alarm && exp->sample_gen == pre_gen) {
+            if (++exp->sample_gen == 0)
+                exp->sample_gen = 1;
         }
     }
 
@@ -2936,7 +3213,8 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
     memcpy(exprRaw, exp->expExpression, sizeof(exprRaw));
     exprRaw[EXP_STR3_LEN] = '\0';
 
-    var = _expValue_evalExpr( &owner_var, exprRaw, &cp, suffix, suffix_len );
+    var = _expValue_evalExpr_impl(exp, &owner_var, exprRaw, exprRaw, &cp,
+                                  suffix, suffix_len, 0, 0);
     snmp_reset_var_buffers(&owner_var);
     exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
     /*
@@ -2946,7 +3224,10 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
         /*
          * Error explicitly reported from the evaluation routines.
          */
-        _expValue_setError( exp, *(var->val.integer), suffix, suffix_len, var );
+        if (record_err)
+            _expValue_setError( exp, *(var->val.integer), suffix, suffix_len, var );
+        else
+            _expValue_freeVarbind(var);
         expExpression_release(exp);
         return NULL;
     }
@@ -2958,23 +3239,30 @@ _expValue_evaluateExpression_opts(struct expExpression *exp,
         if (var && !var->data && cp && cp >= exprRaw &&
             cp <= exprRaw + EXP_STR3_LEN)
             var->data = EXP_ERR_POS(exprRaw, cp);
-        _expValue_setError( exp,
-                            (cp && *cp == ')') ? EXPERRCODE_PARENTHESIS
-                                               : EXPERRCODE_SYNTAX,
-                            suffix, suffix_len, var );
+        if (record_err)
+            _expValue_setError( exp,
+                                (cp && *cp == ')') ? EXPERRCODE_PARENTHESIS
+                                                   : EXPERRCODE_SYNTAX,
+                                suffix, suffix_len, var );
+        else
+            _expValue_freeVarbind(var);
         expExpression_release(exp);
         return NULL;
     }
     if (!var) {
         /* Shouldn't happen */
-        _expValue_setError( exp, EXPERRCODE_RESOURCE, suffix, suffix_len, NULL );
+        if (record_err)
+            _expValue_setError( exp, EXPERRCODE_RESOURCE, suffix, suffix_len, NULL );
         expExpression_release(exp);
         return NULL;
     }
     if (!_expValue_typeCompatible(exp->expValueType, var->type)) {
         /* Result type does not match expExpressionValueType. */
         var->data = NULL;
-        _expValue_setError( exp, EXPERRCODE_TYPE, suffix, suffix_len, var );
+        if (record_err)
+            _expValue_setError( exp, EXPERRCODE_TYPE, suffix, suffix_len, var );
+        else
+            _expValue_freeVarbind(var);
         expExpression_release(exp);
         return NULL;
     }
@@ -2986,14 +3274,14 @@ netsnmp_variable_list *
 expValue_evaluateExpression(struct expExpression *exp,
                             oid *suffix, size_t suffix_len)
 {
-    return _expValue_evaluateExpression_opts(exp, suffix, suffix_len, 1);
+    return _expValue_evaluateExpression_opts_internal(exp, suffix, suffix_len, 1, 1);
 }
 
 netsnmp_variable_list *
 expValue_evaluateExpressionCached(struct expExpression *exp,
                                   oid *suffix, size_t suffix_len)
 {
-    return _expValue_evaluateExpression_opts(exp, suffix, suffix_len, 0);
+    return _expValue_evaluateExpression_opts_internal(exp, suffix, suffix_len, 0, 1);
 }
 
 void

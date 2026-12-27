@@ -22,6 +22,7 @@ netsnmp_tdata *expr_table_data;
 static int     _expr_table_refs;
 static oid     _expr_sysUT_oid[] = { 1, 3, 6, 1, 2, 1, 1, 3, 0 };
 long           _expExpression_MaxCount = 0;
+static exp_temporal_hook_fn _exp_temporal_hook;
 
     /*
      * Initializes the container for the expExpression table,
@@ -197,6 +198,7 @@ _expExpression_freeEntry(struct expExpression *entry)
         return;
 
     expExpression_disable(entry);
+    expExpression_resetTemporal(entry);
     if (entry->flags & EXP_FLAG_OWN_SESSION)
         netsnmp_iquery_close_session(&entry->session);
     else
@@ -266,6 +268,37 @@ expExpression_getNextEntry(const  char *owner, const char *name )
     row = netsnmp_tdata_row_next_byidx(expr_table_data, &owner_var);
     snmp_reset_var_buffers(&owner_var);
     return (struct expExpression *)netsnmp_tdata_row_entry(row);
+}
+
+static int
+_expExpression_hasTemporal(const char *expr)
+{
+    if (!expr || !expr[0])
+        return 0;
+    return strstr(expr, "average") != NULL ||
+           strstr(expr, "minimum") != NULL ||
+           strstr(expr, "maximum") != NULL;
+}
+
+void
+expExpression_set_temporal_hook(exp_temporal_hook_fn fn)
+{
+    _exp_temporal_hook = fn;
+}
+
+void
+expExpression_resetTemporal(struct expExpression *entry)
+{
+    struct expTempSample *ts, *next;
+
+    if (!entry)
+        return;
+    for (ts = entry->temp_samples; ts; ts = next) {
+        next = ts->next;
+        SNMP_FREE(ts);
+    }
+    entry->temp_samples = NULL;
+    entry->sample_gen = 0;
 }
 
 static int
@@ -649,6 +682,19 @@ expExpression_getData( unsigned int reg, void *clientarg )
     if (!entry->deleted && !(entry->flags & EXP_FLAG_REC_HIT)) {
         entry->count = inst_count;
         (void)expExpression_getNumEntries(0);
+        if (++entry->sample_gen == 0)
+            entry->sample_gen = 1;
+        if (_exp_temporal_hook && !(entry->flags & EXP_FLAG_TEMP_SYNC) &&
+            _expExpression_hasTemporal(entry->expExpression) &&
+            (own_eval || entry->expPrefix_len > 0)) {
+            long saved_eval = entry->flags & EXP_FLAG_EVALUATING;
+
+            entry->flags |= EXP_FLAG_TEMP_SYNC;
+            entry->flags &= ~EXP_FLAG_EVALUATING;
+            _exp_temporal_hook(entry);
+            entry->flags |= saved_eval;
+            entry->flags &= ~EXP_FLAG_TEMP_SYNC;
+        }
     }
 
 out:
@@ -718,6 +764,7 @@ expExpression_disable( struct expExpression *entry )
     entry->flags &= ~(EXP_FLAG_SYSUT | EXP_FLAG_HAS_SYSUT);
     entry->sysUpTime = 0;
     entry->count = 0;
+    expExpression_resetTemporal(entry);
 }
 
 
