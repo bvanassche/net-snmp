@@ -309,6 +309,148 @@ _mteTrigger_reconcile_deltaDs(struct mteTrigger *entry,
     return 0;
 }
 
+static int
+_mteTrigger_cmp_value(int cmp_range, int64_t val, int op, long target)
+{
+    if (cmp_range > 0) {
+        switch (op) {
+        case MTE_BOOL_UNEQUAL:
+        case MTE_BOOL_GREATER:
+        case MTE_BOOL_GREATEREQUAL:
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    if (cmp_range < 0) {
+        switch (op) {
+        case MTE_BOOL_UNEQUAL:
+        case MTE_BOOL_LESS:
+        case MTE_BOOL_LESSEQUAL:
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    switch (op) {
+    case MTE_BOOL_UNEQUAL:
+        return val != target;
+    case MTE_BOOL_EQUAL:
+        return val == target;
+    case MTE_BOOL_LESS:
+        return val < target;
+    case MTE_BOOL_LESSEQUAL:
+        return val <= target;
+    case MTE_BOOL_GREATER:
+        return val > target;
+    case MTE_BOOL_GREATEREQUAL:
+        return val >= target;
+    default:
+        return 0;
+    }
+}
+
+static int
+_mteTrigger_decode_var(const netsnmp_variable_list *vp,
+                       int64_t *sval, uint64_t *uval, int *is_unsigned)
+{
+    if (!vp || vp->type == ASN_NULL)
+        return -1;
+
+    switch (vp->type) {
+    case ASN_INTEGER:
+        if (!vp->val.integer || vp->val_len < sizeof(long))
+            return -1;
+        *sval = *vp->val.integer;
+        *uval = (uint64_t)(*vp->val.integer);
+        *is_unsigned = 0;
+        return 0;
+    case ASN_COUNTER:
+    case ASN_GAUGE:
+    case ASN_TIMETICKS:
+    case ASN_UINTEGER:
+        if (!vp->val.integer || vp->val_len < sizeof(u_long))
+            return -1;
+        *uval = (uint32_t)(unsigned long)*vp->val.integer;
+        *sval = (int64_t)*uval;
+        *is_unsigned = 1;
+        return 0;
+    case ASN_COUNTER64:
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+    case ASN_OPAQUE_COUNTER64:
+    case ASN_OPAQUE_U64:
+#endif
+        if (!vp->val.counter64 || vp->val_len < sizeof(struct counter64))
+            return -1;
+        *uval = (((uint64_t)(uint32_t)vp->val.counter64->high) << 32) |
+                (uint32_t)vp->val.counter64->low;
+        *sval = (int64_t)*uval;
+        *is_unsigned = 1;
+        return 0;
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+    case ASN_OPAQUE_I64:
+        if (!vp->val.counter64 || vp->val_len < sizeof(struct counter64))
+            return -1;
+        *uval = (((uint64_t)(uint32_t)vp->val.counter64->high) << 32) |
+                (uint32_t)vp->val.counter64->low;
+        *sval = (int64_t)*uval;
+        *is_unsigned = 0;
+        return 0;
+#endif
+    default:
+        return -1;
+    }
+}
+
+static int
+_mteTrigger_sample_val(const netsnmp_variable_list *vp1,
+                       const netsnmp_variable_list *vp2,
+                       int delta, int64_t *val_out, int *gt_max)
+{
+    int64_t s1, s2;
+    uint64_t u1, u2;
+    int unsig1, unsig2;
+
+    *gt_max = 0;
+    if (_mteTrigger_decode_var(vp1, &s1, &u1, &unsig1) < 0)
+        return -1;
+
+    if (!delta) {
+        if (unsig1 && u1 > (uint64_t)INT64_MAX)
+            *gt_max = 1;
+        *val_out = s1;
+        return 0;
+    }
+
+    if (_mteTrigger_decode_var(vp2, &s2, &u2, &unsig2) < 0)
+        return -1;
+
+    if (vp1->type == ASN_COUNTER && vp2->type == ASN_COUNTER) {
+        *val_out = (int64_t)(uint32_t)((uint32_t)u1 - (uint32_t)u2);
+    } else if ((vp1->type == ASN_COUNTER64
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+                || vp1->type == ASN_OPAQUE_COUNTER64
+                || vp1->type == ASN_OPAQUE_U64
+#endif
+               ) && vp1->type == vp2->type) {
+        uint64_t diff = u1 - u2;
+        if (diff > (uint64_t)INT64_MAX)
+            *gt_max = 1;
+        *val_out = (int64_t)diff;
+    } else {
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+        if (vp1->type == ASN_OPAQUE_I64) {
+            if (s2 < 0 && s1 > INT64_MAX + s2)
+                *gt_max = 1;
+            else if (s2 > 0 && s1 < INT64_MIN + s2)
+                *gt_max = -1;
+        }
+#endif
+        *val_out = (int64_t)((uint64_t)s1 - (uint64_t)s2);
+    }
+    return 0;
+}
+
 static void
 _mteTrigger_run_entry(struct mteTrigger *entry)
 {
@@ -320,7 +462,8 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     netsnmp_variable_list *dv2_prev = NULL, *dtmp;
     netsnmp_variable_list sysUT_var;
     int  cmp = 0, n;
-    long value;
+    int64_t value = 0;
+    int  gt_max = 0;
     const char *reason;
     int is_startup;
 
@@ -962,7 +1105,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             /*
              * Determine the value to be monitored...
              */
-            if (!vp1->val.integer) {    /* No value */
+            if (vp1->type == ASN_NULL) {
                 if (vp2)
                     vp2 = vp2->next_variable;
                 if (dv1)
@@ -1010,7 +1153,8 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                  *   the delta value against (regardless of whether the
                  *   discontinuity marker was wildcarded or not).
                  */
-                if (!vp2 || !vp2->val.integer || vp2->type == ASN_NULL) {
+                if (!vp2 || _mteTrigger_sample_val(vp1, vp2, 1, &value,
+                                                   &gt_max) < 0) {
     DEBUGMSGTL(( "disman:event:delta", "missing sample: "));
     DEBUGMSGOID(("disman:event:delta", vp1->name,
                                        vp1->name_length ));
@@ -1019,42 +1163,28 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         vp2 = vp2->next_variable;
                     continue;
                 }
-                value = (*vp1->val.integer - *vp2->val.integer);
     DEBUGMSGTL(( "disman:event:delta", "delta sample: "));
     DEBUGMSGOID(("disman:event:delta", vp1->name,
                                        vp1->name_length ));
-    DEBUGMSG((   "disman:event:delta", " (%ld - %ld) = %ld\n",
-                *vp1->val.integer,  *vp2->val.integer, value));
+    DEBUGMSG((   "disman:event:delta", " = %lld\n", (long long)value));
                 vp2 = vp2->next_variable;
-            } else {
-                value = *vp1->val.integer;
+            } else if (_mteTrigger_sample_val(vp1, NULL, 0, &value,
+                                              &gt_max) < 0) {
+                continue;
             }
 
             /*
              * ... evaluate the comparison ...
              */
-            switch (entry->mteTBoolComparison) {
-            case MTE_BOOL_UNEQUAL:
-                cmp = ( value != entry->mteTBoolValue );
-                break;
-            case MTE_BOOL_EQUAL:
-                cmp = ( value == entry->mteTBoolValue );
-                break;
-            case MTE_BOOL_LESS:
-                cmp = ( value <  entry->mteTBoolValue );
-                break;
-            case MTE_BOOL_LESSEQUAL:
-                cmp = ( value <= entry->mteTBoolValue );
-                break;
-            case MTE_BOOL_GREATER:
-                cmp = ( value >  entry->mteTBoolValue );
-                break;
-            case MTE_BOOL_GREATEREQUAL:
-                cmp = ( value >= entry->mteTBoolValue );
-                break;
-            }
-    DEBUGMSGTL(( "disman:event:delta", "Bool comparison: (%ld %s %ld) %d\n",
-                          value, _ops[entry->mteTBoolComparison],
+            cmp = _mteTrigger_cmp_value(gt_max, value,
+                                        entry->mteTBoolComparison,
+                                        entry->mteTBoolValue);
+    DEBUGMSGTL(( "disman:event:delta", "Bool comparison: (%lld %s %ld) %d\n",
+                          (long long)value,
+                          (entry->mteTBoolComparison >= 0 &&
+                           (size_t)entry->mteTBoolComparison <
+                           sizeof(_ops) / sizeof(_ops[0])) ?
+                              _ops[entry->mteTBoolComparison] : "?",
                           entry->mteTBoolValue, cmp));
 
             /*
@@ -1088,8 +1218,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                      */
                     entry->mteTriggerFired    = vp1;
                     n = entry->mteTriggerValueID_len;
-                    mteEvent_fire(entry->mteTBoolEvOwner, entry->mteTBoolEvent, 
-                                  entry, vp1->name+n, vp1->name_length-n);
+                    mteEvent_fire(entry->mteTBoolEvOwner, entry->mteTBoolEvent,
+                                  entry,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name + n : NULL,
+                                  vp1->name_length >= (size_t)n ?
+                                      vp1->name_length - n : 0);
                     if (entry->deleted)
                         goto out;
                 }
@@ -1124,7 +1258,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             /*
              * Determine the value to be monitored...
              */
-            if (!vp1->val.integer) {    /* No value */
+            if (vp1->type == ASN_NULL) {
                 if (vp2)
                     vp2 = vp2->next_variable;
                 if (dv1)
@@ -1168,15 +1302,16 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                  *   the delta value against (regardless of whether the
                  *   discontinuity marker was wildcarded or not).
                  */
-                if (!vp2 || !vp2->val.integer || vp2->type == ASN_NULL) {
+                if (!vp2 || _mteTrigger_sample_val(vp1, vp2, 1, &value,
+                                                   &gt_max) < 0) {
                     if (vp2)
                         vp2 = vp2->next_variable;
                     continue;
                 }
-                value = (*vp1->val.integer - *vp2->val.integer);
                 vp2 = vp2->next_variable;
-            } else {
-                value = *vp1->val.integer;
+            } else if (_mteTrigger_sample_val(vp1, NULL, 0, &value,
+                                              &gt_max) < 0) {
+                continue;
             }
 
             /*
@@ -1184,7 +1319,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              *     and decide whether to trigger the event.
              */
             cmp = vp1->index;   /* working copy of 'armed' flags */
-            if ( value >= entry->mteTThRiseValue ) {
+            if (gt_max > 0 || (gt_max == 0 && value >= entry->mteTThRiseValue)) {
               if (cmp & MTE_ARMED_TH_RISE ) {
                 cmp &= ~MTE_ARMED_TH_RISE;
                 cmp |=  MTE_ARMED_TH_FALL;
@@ -1214,8 +1349,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         entry->mteTriggerFired    = vp1;
                         n = entry->mteTriggerValueID_len;
                         mteEvent_fire(entry->mteTThRiseOwner,
-                                      entry->mteTThRiseEvent, 
-                                      entry, vp1->name+n, vp1->name_length-n);
+                                      entry->mteTThRiseEvent,
+                                      entry,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name + n : NULL,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name_length - n : 0);
                         if (entry->deleted)
                             goto out;
                     }
@@ -1223,7 +1362,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
               }
             }
 
-            if ( value <= entry->mteTThFallValue ) {
+            if (gt_max < 0 || (gt_max == 0 && value <= entry->mteTThFallValue)) {
               if (cmp & MTE_ARMED_TH_FALL ) {
                 cmp &= ~MTE_ARMED_TH_FALL;
                 cmp |=  MTE_ARMED_TH_RISE;
@@ -1246,8 +1385,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         entry->mteTriggerFired    = vp1;
                         n = entry->mteTriggerValueID_len;
                         mteEvent_fire(entry->mteTThFallOwner,
-                                      entry->mteTThFallEvent, 
-                                      entry, vp1->name+n, vp1->name_length-n);
+                                      entry->mteTThFallEvent,
+                                      entry,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name + n : NULL,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name_length - n : 0);
                         if (entry->deleted)
                             goto out;
                     }
@@ -1283,12 +1426,10 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             if (!vp2) {
                 break;   /* Run out of 'old' values */
             }
-            if (( !vp1->val.integer ) ||
-                (vp2->type == ASN_NULL)) {
+            if (_mteTrigger_sample_val(vp1, vp2, 1, &value, &gt_max) < 0) {
                 vp2 = vp2->next_variable;
                 continue;
             }
-            value = (*vp1->val.integer - *vp2->val.integer);
             vp2 = vp2->next_variable;
 
             /*
@@ -1296,7 +1437,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
              *     and decide whether to trigger the event.
              */
             cmp = vp1->index;   /* working copy of 'armed' flags */
-            if ( value >= entry->mteTThDRiseValue ) {
+            if (gt_max > 0 || (gt_max == 0 && value >= entry->mteTThDRiseValue)) {
                 if (vp1->index & MTE_ARMED_TH_DRISE ) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing rising delta threshold test: "));
@@ -1316,15 +1457,19 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         entry->mteTriggerFired    = vp1;
                         n = entry->mteTriggerValueID_len;
                         mteEvent_fire(entry->mteTThDRiseOwner,
-                                      entry->mteTThDRiseEvent, 
-                                      entry, vp1->name+n, vp1->name_length-n);
+                                      entry->mteTThDRiseEvent,
+                                      entry,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name + n : NULL,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name_length - n : 0);
                         if (entry->deleted)
                             goto out;
                     }
                 }
             }
 
-            if ( value <= entry->mteTThDFallValue ) {
+            if (gt_max < 0 || (gt_max == 0 && value <= entry->mteTThDFallValue)) {
                 if (vp1->index & MTE_ARMED_TH_DFALL ) {
                     DEBUGMSGTL(( "disman:event:trigger:fire",
                                  "Firing falling delta threshold test: "));
@@ -1343,8 +1488,12 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
                         entry->mteTriggerFired    = vp1;
                         n = entry->mteTriggerValueID_len;
                         mteEvent_fire(entry->mteTThDFallOwner,
-                                      entry->mteTThDFallEvent, 
-                                      entry, vp1->name+n, vp1->name_length-n);
+                                      entry->mteTThDFallEvent,
+                                      entry,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name + n : NULL,
+                                      vp1->name_length >= (size_t)n ?
+                                          vp1->name_length - n : 0);
                         if (entry->deleted)
                             goto out;
                     }

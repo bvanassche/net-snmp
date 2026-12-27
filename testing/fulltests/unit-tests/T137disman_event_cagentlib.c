@@ -120,9 +120,47 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                                       SNMP_ENDOFMIBVIEW, NULL, 0);
             }
         } else {
-            val = 100;
-            snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
-                                  &val, sizeof(val));
+            if (req_len == 10 && req_oid[8] == 20) {
+                struct counter64 c64;
+
+                if (_t137_phase == 10) {
+                    c64.high = 0;
+                    c64.low = 50;
+                } else if (_t137_phase == 12) {
+                    c64.high = 0x80000000UL;
+                    c64.low = 5UL;
+                } else if (_t137_phase == 13 || _t137_phase == 15) {
+                    c64.high = 0xffffffffUL;
+                    c64.low = 0xfffffffcUL;
+                } else if (_t137_phase == 14 || _t137_phase == 16) {
+                    c64.high = 0;
+                    c64.low = 4UL;
+                } else {
+                    c64.high = 0;
+                    c64.low = 120;
+                }
+                snmp_pdu_add_variable(resp, req_oid, req_len,
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+                                      (_t137_phase == 15 || _t137_phase == 16) ?
+                                          ASN_OPAQUE_U64 : ASN_COUNTER64,
+#else
+                                      ASN_COUNTER64,
+#endif
+                                      &c64, sizeof(c64));
+            } else if (req_len == 10 && req_oid[8] == 21) {
+                u_long c32 = (_t137_phase == 20) ? 0xFFFFFFFCUL : 4UL;
+
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_COUNTER,
+                                      &c32, sizeof(c32));
+            } else if (req_len == 10 && req_oid[8] == 29) {
+                val = (_t137_phase == 90) ? 100 : 90;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
+            } else {
+                val = 100;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_TIMETICKS,
+                                      &val, sizeof(val));
+            }
         }
     }
     if (!snmp_send(sess, resp))
@@ -515,6 +553,281 @@ test_main(void)
             mteEvent_removeEntry(erow);
         if (trow)
             mteTrigger_removeEntry(trow);
+    }
+
+    /*
+     * 7. Counter64 triggers and Counter32 wrap-around delta triggers.
+     */
+    {
+        static const oid c64_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 20, 0 };
+        static const oid c32_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 21, 0 };
+        static const oid i32_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 29, 0 };
+        netsnmp_tdata_row *trow, *erow = NULL;
+        struct mteTrigger *trig;
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        erow = mteEvent_createEntry("o137", "c_ev", 1);
+        if (erow && erow->data) {
+            struct mteEvent *ev = (struct mteEvent *)erow->data;
+            static const oid set_oid[] = { 1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 99, 0 };
+
+            ev->mteEventActions = MTE_EVENT_SET;
+            ev->mteSetOID_len = OID_LENGTH(set_oid);
+            memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+            ev->mteSetValue = 1;
+            ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                         MTE_EVENT_FLAG_VALID;
+        }
+#endif
+        trow = mteTrigger_createEntry("o137", "c64", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_THRESHOLD;
+            trig->mteTriggerValueID_len = OID_LENGTH(c64_oid);
+            memcpy(trig->mteTriggerValueID, c64_oid, sizeof(c64_oid));
+            trig->flags = MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTThStartup = MTE_THRESH_START_RISE;
+            trig->mteTThRiseValue = 100;
+            trig->mteTThFallValue = 10;
+            if (erow) {
+                strlcpy(trig->mteTThRiseOwner, "o137",
+                        sizeof(trig->mteTThRiseOwner));
+                strlcpy(trig->mteTThRiseEvent, "c_ev",
+                        sizeof(trig->mteTThRiseEvent));
+            }
+            _t137_phase = 10; /* c64 = 50 (< 100) */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(_t137_set_calls == 0,
+               "Counter64 value below threshold does not fire");
+
+            _t137_phase = 11; /* c64 = 120 (>= 100) */
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "Counter64 value crossing threshold fires trigger");
+#else
+            OK(1, "Counter64 write check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup Counter64 trigger");
+        }
+
+        trow = mteTrigger_createEntry("o137", "c32wrap", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(c32_oid);
+            memcpy(trig->mteTriggerValueID, c32_oid, sizeof(c32_oid));
+            trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                          MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 8;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 20; /* 0xFFFFFFFC */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            _t137_phase = 21; /* 4 -> wrapped delta == 8 */
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "Counter32 wrap-around computes modulo-2^32 delta (+8)");
+#else
+            OK(1, "Counter32 wrap check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup Counter32 wrap trigger");
+        }
+
+        trow = mteTrigger_createEntry("o137", "c64_gt_less", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(c64_oid);
+            memcpy(trig->mteTriggerValueID, c64_oid, sizeof(c64_oid));
+            trig->flags = MTE_TRIGGER_FLAG_BSTART | MTE_TRIGGER_FLAG_FIXED |
+                          MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                          MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_LESS;
+            trig->mteTBoolValue = 100;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 12; /* > INT64_MAX */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            OK(_t137_set_calls == 0,
+               "Counter64 > INT64_MAX does not match LESS comparison");
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup Counter64 > INT64_MAX LESS trigger");
+        }
+
+        trow = mteTrigger_createEntry("o137", "c64_gt_gtr", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(c64_oid);
+            memcpy(trig->mteTriggerValueID, c64_oid, sizeof(c64_oid));
+            trig->flags = MTE_TRIGGER_FLAG_BSTART | MTE_TRIGGER_FLAG_FIXED |
+                          MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                          MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_GREATER;
+            trig->mteTBoolValue = 100;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 12; /* > INT64_MAX */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "Counter64 > INT64_MAX matches GREATER comparison");
+#else
+            OK(1, "Counter64 > INT64_MAX check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup Counter64 > INT64_MAX GREATER trigger");
+        }
+
+        trow = mteTrigger_createEntry("o137", "c64wrap", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(c64_oid);
+            memcpy(trig->mteTriggerValueID, c64_oid, sizeof(c64_oid));
+            trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                          MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 8;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 13; /* 0xfffffffffffffffc */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            _t137_phase = 14; /* 4 -> wrapped delta == 8 */
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "Counter64 wrap-around computes modulo-2^64 delta (+8)");
+#else
+            OK(1, "Counter64 wrap check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup Counter64 wrap trigger");
+        }
+
+#ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
+        trow = mteTrigger_createEntry("o137", "ou64wrap", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(c64_oid);
+            memcpy(trig->mteTriggerValueID, c64_oid, sizeof(c64_oid));
+            trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                          MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = 8;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 15;
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            _t137_phase = 16;
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "ASN_OPAQUE_U64 wrap-around computes modulo-2^64 delta (+8)");
+#else
+            OK(1, "ASN_OPAQUE_U64 wrap check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        }
+#endif
+
+        trow = mteTrigger_createEntry("o137", "i32_neg_delta", 1);
+        if (trow && trow->data) {
+            trig = (struct mteTrigger *)trow->data;
+            trig->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            trig->mteTriggerValueID_len = OID_LENGTH(i32_oid);
+            memcpy(trig->mteTriggerValueID, i32_oid, sizeof(i32_oid));
+            trig->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_SYSUPT |
+                          MTE_TRIGGER_FLAG_FIXED | MTE_TRIGGER_FLAG_ENABLED |
+                          MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID;
+            trig->mteTBoolComparison = MTE_BOOL_EQUAL;
+            trig->mteTBoolValue = -10;
+            if (erow) {
+                strlcpy(trig->mteTBoolEvOwner, "o137",
+                        sizeof(trig->mteTBoolEvOwner));
+                strlcpy(trig->mteTBoolEvent, "c_ev",
+                        sizeof(trig->mteTBoolEvent));
+            }
+            _t137_phase = 90; /* 100 */
+            _t137_set_calls = 0;
+            mteTrigger_run(0, trig);
+            _t137_phase = 91; /* 90 -> delta == -10 */
+            mteTrigger_run(0, trig);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            OK(_t137_set_calls == 1,
+               "Signed integer negative delta computes -10 difference");
+#else
+            OK(1, "Signed negative delta check skipped under NO_WRITE_SUPPORT");
+#endif
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup signed negative delta trigger");
+        }
+
+        if (erow)
+            mteEvent_removeEntry(erow);
+    }
+
+    if (cli) {
+        netsnmp_tdata_row *trow = mteTrigger_createEntry("o137", "ops_oob", 0);
+        struct mteTrigger *te = trow ? (struct mteTrigger *)trow->data : NULL;
+
+        if (te) {
+            te->session = cli;
+            te->flags = MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                        MTE_TRIGGER_FLAG_VALID;
+            te->mteTriggerTest = MTE_TRIGGER_BOOLEAN;
+            te->mteTBoolComparison = 99;
+            te->mteTBoolValue = 1;
+            strlcpy(te->mteTBoolEvent, "missing", sizeof(te->mteTBoolEvent));
+            _t137_phase = 0;
+            mteTrigger_run(0, te);
+            OK(1, "mteTrigger_run bounds-checks invalid mteTBoolComparison on _ops");
+            mteTrigger_removeEntry(trow);
+        } else {
+            OK(0, "setup mteTBoolComparison _ops bounds test");
+        }
     }
 
     netsnmp_query_set_default_session(NULL);
