@@ -2396,6 +2396,15 @@ test_main(void)
                 ctl_t->traceRouteCtlAdminStatus = saved_adm;
             }
 
+            ctl_t->traceRouteCtlTargetAddressType = 2;
+            ctl_t->traceRouteCtlInitialTtl = 1;
+            ctl_t->traceRouteCtlMaxTtl = 5;
+            ctl_t->timer_id = 102;
+            modify_trResultsOper(ctl_t, 1);
+            run_traceRoute(0, ctl_t);
+            OK(ctl_t->timer_id == 0 &&
+               ctl_t->traceRouteResults->traceRouteResultsOperStatus == 3,
+               "run_traceRoute_ipv6 handles invalid target and sets completed(3)");
         }
 
         /* _traceRoute_extract_old_hops extracts only target row's prior hops */
