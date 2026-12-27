@@ -36,6 +36,7 @@ void pingResultsTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_cleaner(struct header_complex_index *thestuff);
 void pingProbeHistoryTable_delLast(struct pingCtlTable_data *thedata);
 void init_resultsTable(struct pingCtlTable_data *item);
+int readable_timeo(int fd, int sec);
 void send_ping_trap(struct pingCtlTable_data *item, oid *trap_oid,
                     size_t trap_oid_len);
 
@@ -1735,6 +1736,24 @@ test_main(void)
         shutdown_pingResultsTable();
         shutdown_pingCtlTable();
     }
+
+
+    /* readable_timeo negative fd portability check */
+    OK(readable_timeo(-1, 0) < 0,
+       "readable_timeo handles negative fd cleanly without poll/select UB");
+
+#ifdef NETSNMP_ENABLE_IPV6
+    /* BIT_TEST / ICMPV6_FILTER_* macros compile and evaluate cleanly */
+    {
+        struct icmp6_filter filt;
+
+        ICMPV6_FILTER_SETBLOCKALL(&filt);
+        ICMPV6_FILTER_SETPASS(ICMP6_ECHO_REPLY, &filt);
+        OK(ICMPV6_FILTER_WILLPASS(ICMP6_ECHO_REPLY, &filt) &&
+           ICMPV6_FILTER_WILLBLOCK(ICMP6_ECHO_REQUEST, &filt),
+           "BIT_TEST / ICMPV6_FILTER_* macros compile and evaluate correctly");
+    }
+#endif
 
     snmp_shutdown("T140ping");
     shutdown_agent();

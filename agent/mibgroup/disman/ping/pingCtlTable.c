@@ -1492,7 +1492,7 @@ sock_ntop_host(const struct sockaddr *sa, socklen_t salen)
             return (str);
         }
 
-#ifdef	IPV6
+#ifdef NETSNMP_ENABLE_IPV6
     case AF_INET6:{
             const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *) sa;
 
@@ -1673,17 +1673,97 @@ _ping_get_results(const struct pingCtlTable_data *item)
     return res;
 }
 
+
+static int
+_ping_wait_fd(int fd, int want_err, int timeout_ms, int *ready_err)
+{
+#ifdef HAVE_POLL
+    struct pollfd   pfd;
+    int             rc;
+
+    if (ready_err)
+        *ready_err = 0;
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    pfd.fd = fd;
+    pfd.events = POLLIN | (want_err ? POLLERR : 0);
+    pfd.revents = 0;
+    if (timeout_ms < 0)
+        timeout_ms = 0;
+    rc = poll(&pfd, 1, timeout_ms);
+    if (rc > 0 && (pfd.revents & POLLNVAL)) {
+        errno = EBADF;
+        return -1;
+    }
+    if (rc > 0 && (pfd.revents & POLLHUP) &&
+        !(pfd.revents & (POLLIN | POLLERR))) {
+        errno = EIO;
+        return -1;
+    }
+    if (rc > 0 && !want_err && (pfd.revents & POLLERR) &&
+        !(pfd.revents & POLLIN)) {
+        errno = EIO;
+        return -1;
+    }
+    if (rc > 0 && !(pfd.revents & (POLLIN | POLLERR))) {
+        errno = EIO;
+        return -1;
+    }
+    if (rc > 0 && ready_err && want_err && (pfd.revents & POLLERR))
+        *ready_err = 1;
+    return rc;
+#else
+    fd_set          rfds, efds;
+    struct timeval  tv;
+    int             rc;
+
+    if (ready_err)
+        *ready_err = 0;
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+#ifndef WIN32
+    if (fd >= FD_SETSIZE) {
+        errno = EINVAL;
+        return -1;
+    }
+#endif
+    FD_ZERO(&rfds);
+    FD_SET(fd, &rfds);
+    if (want_err) {
+        FD_ZERO(&efds);
+        FD_SET(fd, &efds);
+    }
+    if (timeout_ms < 0)
+        timeout_ms = 0;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    rc = select(fd + 1, &rfds, NULL, want_err ? &efds : NULL, &tv);
+    if (rc > 0 && ready_err && want_err && FD_ISSET(fd, &efds))
+        *ready_err = 1;
+    return rc;
+#endif
+}
+
+
 int
 readable_timeo(int fd, int sec)
 {
-    fd_set          rset;
-    struct timeval  tv;
-    FD_ZERO(&rset);
-    FD_SET(fd, &rset);
-    tv.tv_sec = sec;
-    tv.tv_usec = 0;
-    return (select(fd + 1, &rset, NULL, NULL, &tv));
+    int             timeout_ms;
 
+    if (fd < 0)
+        return -1;
+    if (sec < 0)
+        timeout_ms = 0;
+    else if (sec > INT_MAX / 1000)
+        timeout_ms = INT_MAX;
+    else
+        timeout_ms = sec * 1000;
+
+    return _ping_wait_fd(fd, 0, timeout_ms, NULL);
 }
 
 static int

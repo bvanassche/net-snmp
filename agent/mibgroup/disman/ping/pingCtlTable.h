@@ -33,14 +33,17 @@
 #include	<unistd.h>
 #include	<sys/wait.h>
 #include	<sys/un.h>      /* for Unix domain sockets */
-#include <netdb.h>
-#include <pthread.h>
+#ifdef HAVE_STDINT_H
+#include	<stdint.h>
+#endif
 
 #ifdef	HAVE_SYS_SELECT_H
 # include	<sys/select.h>  /* for convenience */
 #endif
 
-#ifdef	HAVE_POLL_H
+#ifdef	HAVE_SYS_POLL_H
+# include	<sys/poll.h>
+#elif defined(HAVE_POLL_H) || defined(HAVE_POLL)
 # include	<poll.h>        /* for convenience */
 #endif
 
@@ -62,10 +65,6 @@
 # include	<sys/sockio.h>
 #endif
 
-#ifdef	HAVE_PTHREAD_H
-# include	<pthread.h>
-#endif
-
 #ifdef	HAVE_SOCKADDR_DL_STRUCT
 # include	<net/if_dl.h>
 #endif
@@ -79,18 +78,21 @@
 /*
  * ipv6 include   
  */
-#include <sys/param.h>
-#include <linux/sockios.h>
-#include <sys/file.h>
-#include <signal.h>
-#include <sys/ioctl.h>
-#include <net/if.h>
-#include <poll.h>
-#include <linux/types.h>
+#ifdef HAVE_SYS_PARAM_H
+# include <sys/param.h>
+#endif
+#ifdef HAVE_SYS_FILE_H
+# include <sys/file.h>
+#endif
+#ifdef HAVE_NET_IF_H
+# include <net/if.h>
+#endif
 #include <ctype.h>
-#include <linux/errqueue.h>
-
 #include <sched.h>
+#ifdef __linux__
+# include <linux/sockios.h>
+# include <linux/errqueue.h>
+#endif
 
 #include <netinet/ip6.h>
 #include <netinet/icmp6.h>
@@ -296,10 +298,20 @@ unsigned long   round_double(double);
  * ipv6 function 
  */
 
-#define BIT_CLEAR(nr, addr) do { ((__u32 *)(addr))[(nr) >> 5] &= ~(1U << ((nr) & 31)); } while(0)
-#define BIT_SET(nr, addr) do { ((__u32 *)(addr))[(nr) >> 5] |= (1U << ((nr) & 31)); } while(0)
-#define BIT_TEST(nr, addr) do { (__u32 *)(addr))[(nr) >> 5] & (1U << ((nr) & 31)); } while(0)
+#define BIT_CLEAR(nr, addr) do { ((uint32_t *)(addr))[(nr) >> 5] &= ~(1U << ((nr) & 31)); } while(0)
+#define BIT_SET(nr, addr) do { ((uint32_t *)(addr))[(nr) >> 5] |= (1U << ((nr) & 31)); } while(0)
+#define BIT_TEST(nr, addr) ((((const uint32_t *)(addr))[(nr) >> 5] & (1U << ((nr) & 31))) != 0)
 
+#if defined(ICMP6_FILTER_WILLPASS) && defined(ICMP6_FILTER_WILLBLOCK) && \
+    defined(ICMP6_FILTER_SETPASS) && defined(ICMP6_FILTER_SETBLOCK) && \
+    defined(ICMP6_FILTER_SETPASSALL) && defined(ICMP6_FILTER_SETBLOCKALL)
+#define ICMPV6_FILTER_WILLPASS(type, filterp)  ICMP6_FILTER_WILLPASS(type, filterp)
+#define ICMPV6_FILTER_WILLBLOCK(type, filterp) ICMP6_FILTER_WILLBLOCK(type, filterp)
+#define ICMPV6_FILTER_SETPASS(type, filterp)   ICMP6_FILTER_SETPASS(type, filterp)
+#define ICMPV6_FILTER_SETBLOCK(type, filterp)  ICMP6_FILTER_SETBLOCK(type, filterp)
+#define ICMPV6_FILTER_SETPASSALL(filterp)      ICMP6_FILTER_SETPASSALL(filterp)
+#define ICMPV6_FILTER_SETBLOCKALL(filterp)     ICMP6_FILTER_SETBLOCKALL(filterp)
+#else
 #define ICMPV6_FILTER_WILLPASS(type, filterp) \
 	(BIT_TEST((type), filterp) == 0)
 
@@ -317,6 +329,7 @@ unsigned long   round_double(double);
 
 #define ICMPV6_FILTER_SETBLOCKALL(filterp) \
 	memset(filterp, 0xFF, sizeof(struct icmp6_filter));
+#endif
 
 
 #define	MAX_PACKET	128000  /* max packet size */
