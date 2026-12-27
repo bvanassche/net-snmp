@@ -111,6 +111,8 @@ struct header_complex_index *traceRouteHopsTableStorage = NULL;
 static char *
 findsaddr(const struct sockaddr_in *to, struct sockaddr_in *from);
 static void
+free_ifaddrlist(void);
+static void
 free_traceRouteCtlTable_data(struct traceRouteCtlTable_data *StorageDel);
 int
 traceRouteResultsTable_add(struct traceRouteCtlTable_data *thedata);
@@ -823,6 +825,7 @@ shutdown_traceRouteCtlTable(void)
 
     traceRouteCtlTable_cleaner(traceRouteCtlTableStorage);
     traceRouteCtlTableStorage = NULL;
+    free_ifaddrlist();
 }
 
 
@@ -6319,7 +6322,7 @@ setsin(struct sockaddr_in *sin, u_int32_t addr)
 {
 
     memset(sin, 0, sizeof(*sin));
-#ifdef HAVE_SOCKADDR_SA_LEN
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
     sin->sin_len = sizeof(*sin);
 #endif
     sin->sin_family = AF_INET;
@@ -6402,11 +6405,26 @@ findsaddr(const struct sockaddr_in *to,
     return (NULL);
 }
 
+#define MAX_IPADDR (32 * 1024 / sizeof(struct ifreq))
+static struct ifaddrlist tr_ifaddrlist[MAX_IPADDR];
+
+static void
+free_ifaddrlist(void)
+{
+    size_t          k;
+
+    for (k = 0; k < MAX_IPADDR; k++) {
+        free(tr_ifaddrlist[k].device);
+        tr_ifaddrlist[k].device = NULL;
+        tr_ifaddrlist[k].addr = 0;
+    }
+}
+
 int
 ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
 {
     int    fd, nipaddr;
-#ifdef HAVE_SOCKADDR_SA_LEN
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
     int    n;
 #endif
     struct ifreq *ifrp, *ifend, *ifnext;
@@ -6414,9 +6432,11 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
     struct ifaddrlist *al;
     struct ifconf   ifc;
     struct ifreq    ibuf[(32 * 1024) / sizeof(struct ifreq)], ifr;
-#define MAX_IPADDR (sizeof(ibuf) / sizeof(ibuf[0]))
-    static struct ifaddrlist ifaddrlist[MAX_IPADDR];
     char            device[sizeof(ifr.ifr_name) + 1];
+
+    free_ifaddrlist();
+    if (ipaddrp)
+        *ipaddrp = NULL;
 
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
@@ -6427,7 +6447,7 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
     ifc.ifc_buf = (caddr_t) ibuf;
 
     if (ioctl(fd, SIOCGIFCONF, (char *) &ifc) < 0 ||
-        ifc.ifc_len < sizeof(struct ifreq)) {
+        ifc.ifc_len < (int) sizeof(struct ifreq)) {
         if (errno == EINVAL)
             snprintf(errbuf, errbuf_len,
                      "SIOCGIFCONF: ifreq struct too small (%d bytes)",
@@ -6437,15 +6457,17 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
         (void) close(fd);
         return (-1);
     }
+    if (ifc.ifc_len > (int) sizeof(ibuf))
+        ifc.ifc_len = (int) sizeof(ibuf);
     ifrp = ibuf;
     ifend = (struct ifreq *) ((char *) ibuf + ifc.ifc_len);
 
-    al = ifaddrlist;
+    al = tr_ifaddrlist;
     nipaddr = 0;
-    for (; ifrp < ifend; ifrp = ifnext) {
-#ifdef HAVE_SOCKADDR_SA_LEN
+    for (; (const char *) (ifrp + 1) <= (const char *) ifend; ifrp = ifnext) {
+#ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
         n = ifrp->ifr_addr.sa_len + sizeof(ifrp->ifr_name);
-        if (n < sizeof(*ifrp))
+        if (n < (int) sizeof(*ifrp))
             ifnext = ifrp + 1;
         else
             ifnext = (struct ifreq *) ((char *) ifrp + n);
@@ -6467,6 +6489,7 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
             snprintf(errbuf, errbuf_len, "SIOCGIFFLAGS: %.*s: %s",
                      (int) sizeof(ifr.ifr_name), ifr.ifr_name,
                      strerror(errno));
+            free_ifaddrlist();
             (void) close(fd);
             return (-1);
         }
@@ -6486,26 +6509,39 @@ ifaddrlist(struct ifaddrlist **ipaddrp, char *errbuf, u_int errbuf_len)
             continue;
 #endif
         if (ioctl(fd, SIOCGIFADDR, (char *) &ifr) < 0) {
+            if (errno == EADDRNOTAVAIL || errno == ENXIO)
+                continue;
             snprintf(errbuf, errbuf_len, "SIOCGIFADDR: %s: %s", device,
                      strerror(errno));
+            free_ifaddrlist();
             (void) close(fd);
             return (-1);
         }
+        if (ifr.ifr_addr.sa_family != AF_INET)
+            continue;
 
-        if (nipaddr >= MAX_IPADDR) {
+        if (nipaddr >= (int) MAX_IPADDR) {
             snprintf(errbuf, errbuf_len, "Too many interfaces (%d)",
                      nipaddr);
+            free_ifaddrlist();
             (void) close(fd);
             return (-1);
         }
         sin = (struct sockaddr_in *) &ifr.ifr_addr;
         al->addr = sin->sin_addr.s_addr;
         al->device = strdup(device);
+        if (!al->device) {
+            snprintf(errbuf, errbuf_len, "strdup: %s", strerror(errno));
+            free_ifaddrlist();
+            (void) close(fd);
+            return (-1);
+        }
         ++al;
         ++nipaddr;
     }
     (void) close(fd);
 
-    *ipaddrp = ifaddrlist;
+    if (ipaddrp)
+        *ipaddrp = tr_ifaddrlist;
     return (nipaddr);
 }

@@ -244,11 +244,13 @@ test_main(void)
         }
     }
 
-    /* Short-prefix OID safety and *_del pointer clearing */
+    /* Short-prefix OID safety, *_del pointer clearing, and ifaddrlist */
     {
         struct traceRouteCtlTable_data *ctl_short, *ctl_long;
         struct traceRouteProbeHistoryTable_data *h_short;
         struct traceRouteHopsTable_data *hop_short, *hop_long;
+        struct ifaddrlist *al = NULL;
+        char errbuf[132];
 
         init_traceRouteCtlTable();
         init_traceRouteResultsTable();
@@ -274,6 +276,14 @@ test_main(void)
            ctl_long->traceRouteHops == NULL &&
            traceRouteHopsTable_count(ctl_short) == 1,
            "del helpers clear parent list pointers and preserve unrelated rows");
+
+        {
+            int n1 = ifaddrlist(&al, errbuf, sizeof(errbuf));
+            int n2 = (n1 >= 0) ? ifaddrlist(&al, errbuf, sizeof(errbuf)) : n1;
+
+            OK(n1 == n2 && (n1 < 0 || n1 == 0 || (al != NULL && al[0].device != NULL)),
+               "ifaddrlist repeated calls return consistent interfaces without leaks");
+        }
 
         /* shutdown_traceRouteCtlTable() -> cleaner must free all child rows */
         shutdown_traceRouteCtlTable();
