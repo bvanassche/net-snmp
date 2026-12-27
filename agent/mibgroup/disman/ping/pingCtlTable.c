@@ -4678,7 +4678,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
           int working_recverr, char *outpack, int *ident,
           struct timeval *start_time, int *screen_width, int *deadline)
 {
-    char            addrbuf[128];
+    struct sockaddr_storage addrbuf;
     char            ans_data[4096];
     struct iovec    iov;
     struct msghdr   msg;
@@ -4914,7 +4914,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
             int             was_blocking = (polling == 0);
 
             iov.iov_len = packlen;
-            msg.msg_name = addrbuf;
+            msg.msg_name = &addrbuf;
             msg.msg_namelen = sizeof(addrbuf);
             msg.msg_iov = &iov;
             msg.msg_iovlen = 1;
@@ -4968,7 +4968,7 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
                 recv_timep = &recv_time;
 
                 not_ours =
-                    parse_reply(&item->fail_series, item, &msg, cc, addrbuf,
+                    parse_reply(&item->fail_series, item, &msg, cc, &addrbuf,
                                 recv_timep, timep, uid, whereto,
                                 &rtt_addend, options, interval, datalen,
                                 timing, working_recverr, outpack, &rtt,
@@ -5511,7 +5511,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
             long *tmax, long long *tsum, long long *tsum2,
             int *confirm_flag, int *confirm, int *pipesize)
 {
-    struct sockaddr_in6 *from = addr;
+    struct sockaddr_in6 from_addr;
     uint8_t        *buf;
     struct cmsghdr *c;
     struct icmp6_hdr icmph_buf, *icmph;
@@ -5519,6 +5519,15 @@ parse_reply(int *series, struct pingCtlTable_data *item,
 
     if (!msg || !msg->msg_iov || !msg->msg_iov->iov_base)
         return 1;
+    if (msg->msg_name != NULL) {
+        if (msg->msg_namelen < (socklen_t) sizeof(from_addr))
+            return 1;
+        memcpy(&from_addr, msg->msg_name, sizeof(from_addr));
+    } else if (addr != NULL) {
+        memcpy(&from_addr, addr, sizeof(from_addr));
+    } else {
+        return 1;
+    }
     buf = msg->msg_iov->iov_base;
 
     for (c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR(msg, c)) {
@@ -5557,7 +5566,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
         if (gather_statistics(series, item, buf + sizeof(struct icmp6_hdr), cc,
                               icmph->icmp6_seq,
                               hops, 0, tv, timep, rtt_addend, uid, options,
-                              pr_addr(&from->sin6_addr, options), interval,
+                              pr_addr(&from_addr.sin6_addr, options), interval,
                               datalen, timing, outpack, rtt, acked,
                               nreceived, nrepeats, ntransmitted, nchecksum,
                               tmin, tmax, tsum, tsum2, confirm_flag,
@@ -5609,7 +5618,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
                 return 0;
             }
             DEBUGMSGTL(("pingCtlTable", "From %s: icmp_seq=%u ",
-                        pr_addr(&from->sin6_addr, options),
+                        pr_addr(&from_addr.sin6_addr, options),
                         icmph1.icmp6_seq));
         } else {
             /*
@@ -5618,7 +5627,7 @@ parse_reply(int *series, struct pingCtlTable_data *item,
             if (!(options & F_VERBOSE) || uid)
                 return 1;
             DEBUGMSGTL(("pingCtlTable", "From %s: ",
-                        pr_addr(&from->sin6_addr, options)));
+                        pr_addr(&from_addr.sin6_addr, options)));
         }
         /* pr_icmph(icmph->icmp6_type, icmph->icmp6_code, ntohl(icmph->icmp6_mtu)); */
     }

@@ -2248,6 +2248,50 @@ test_main(void)
                                  &tsum2, &confirm_flag, &confirm, &pipesize);
             OK(rc_pr1 == 1 && rc_pr2 == 0,
                "parse_reply rejects truncated nexthdr==44 error packet and accepts echo reply");
+
+            {
+                struct sockaddr_storage short_ss;
+                int rc_short, rc_null, rc_ss;
+
+                memset(&short_ss, 0, sizeof(short_ss));
+                msg.msg_name = &short_ss;
+                msg.msg_namelen = 4;
+                rc_short = parse_reply(&series, ctl6, &msg,
+                                       8 + (int)sizeof(tvsend),
+                                       &short_ss, &tvrecv, (time_t)2005, 1,
+                                       &whereto6, &rtt_addend, F_QUIET, 1,
+                                       (int)sizeof(tvsend), 1, 1, outpack,
+                                       &rtt, &ident, &acked, &nreceived,
+                                       &nrepeats, &ntransmitted, &nchecksum,
+                                       &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                       &confirm_flag, &confirm, &pipesize);
+                msg.msg_name = NULL;
+                msg.msg_namelen = 0;
+                rc_null = parse_reply(&series, ctl6, &msg,
+                                      8 + (int)sizeof(tvsend),
+                                      NULL, &tvrecv, (time_t)2005, 1,
+                                      &whereto6, &rtt_addend, F_QUIET, 1,
+                                      (int)sizeof(tvsend), 1, 1, outpack,
+                                      &rtt, &ident, &acked, &nreceived,
+                                      &nrepeats, &ntransmitted, &nchecksum,
+                                      &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                      &confirm_flag, &confirm, &pipesize);
+                memcpy(&short_ss, &from6, sizeof(from6));
+                msg.msg_name = &short_ss;
+                msg.msg_namelen = sizeof(from6);
+                ic6->icmp6_seq = 5;
+                rc_ss = parse_reply(&series, ctl6, &msg,
+                                    8 + (int)sizeof(tvsend),
+                                    &short_ss, &tvrecv, (time_t)2005, 1,
+                                    &whereto6, &rtt_addend, F_QUIET, 1,
+                                    (int)sizeof(tvsend), 1, 1, outpack,
+                                    &rtt, &ident, &acked, &nreceived,
+                                    &nrepeats, &ntransmitted, &nchecksum,
+                                    &nerrors, &tmin, &tmax, &tsum, &tsum2,
+                                    &confirm_flag, &confirm, &pipesize);
+                OK(rc_short == 1 && rc_null == 1 && rc_ss == 0,
+                   "parse_reply validates msg_namelen and non-NULL address");
+            }
             /* main_loop() poll() timeout accounting (F_FLOOD_POLL + not_ours) */
             {
                 int fd_sock, sink_sock;
