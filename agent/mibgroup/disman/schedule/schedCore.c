@@ -223,79 +223,54 @@ static int _daysPerMonth[] = { 31, 28, 31, 30,
                                31, 30, 31, 31,
                                30, 31, 30, 31, 29 };
 
-static u_char _truncate[] = { 0xfe, 0xf0, 0xfe, 0xfc,
-                              0xfe, 0xfc, 0xfe, 0xfe,
-                              0xfc, 0xfe, 0xfc, 0xfe, 0xf8 };
+static int
+_is_leap_year(int tm_year)
+{
+    int year = tm_year + 1900;
+
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
 
 /*
  * What is the next day with a relevant bit set?
  *
- * Merge the forward and reverse day bits into a single
- *   pattern relevant for this particular month,
- *   and apply the standard _bit_next() call.
- * Then check this result against the day of the week bits.
+ * Check forward (d1..d31) and reverse (r1..r31) day bits for this month
+ * and match against the allowed day-of-week bits.
  */
 static int
 _bit_next_day(const u_char *day_pattern, const u_char *weekday_pattern,
-               int day, int month, int year ) {
-    u_char buf[4];
-    union {
-        char buf2[4];
-        int int_val;
-    } rev;
-    int next_day, i;
+              int day, int month, int year)
+{
+    int       mdays, d, next_day;
     struct tm tm_val;
 
-        /* Make a working copy of the forward day bits ... */
-    memset( buf,  0, 4 );
-    memcpy( buf,  day_pattern, 4 );
+    if (month < 0 ||
+        month >= (int)(sizeof(_daysPerMonth) / sizeof(_daysPerMonth[0])))
+        return -1;
 
-        /* ... and another (right-aligned) of the reverse day bits */
-    memset( rev.buf2, 0, 4 );
-    memcpy( rev.buf2, day_pattern+4, 4 );
-    rev.int_val >>= 2;
-    if ( buf[3] & 0x01 )
-        rev.buf2[0] |= 0x40;
-    if ( month == 3 || month == 5 ||
-         month == 8 || month == 10 )
-        rev.int_val >>= 1;  /* April, June, September, November */
-    if ( month == 1 )
-        rev.int_val >>= 3;  /* February */
-    if ( month == 12 )
-        rev.int_val >>= 2;  /* February (leap year) */
+    mdays = _daysPerMonth[month];
+    next_day = (day < 0) ? 0 : day; /* day is 1-based; start after it */
+    for (d = next_day; d < mdays; d++) {
+        int rev_bit = 31 + mdays - 1 - d;
 
-        /* Combine the two bit patterns, and truncate to the month end */
-    for ( i=0; i<4; i++ ) {
-        if ( rev.buf2[i] & 0x80 ) buf[3-i] |= 0x01;
-        if ( rev.buf2[i] & 0x40 ) buf[3-i] |= 0x02;
-        if ( rev.buf2[i] & 0x20 ) buf[3-i] |= 0x04;
-        if ( rev.buf2[i] & 0x10 ) buf[3-i] |= 0x08;
-        if ( rev.buf2[i] & 0x08 ) buf[3-i] |= 0x10;
-        if ( rev.buf2[i] & 0x04 ) buf[3-i] |= 0x20;
-        if ( rev.buf2[i] & 0x02 ) buf[3-i] |= 0x40;
-        if ( rev.buf2[i] & 0x01 ) buf[3-i] |= 0x80;
-    }
+        if (!_bit_set(day_pattern, d) && !_bit_set(day_pattern, rev_bit))
+            continue;
 
-    buf[3] &= _truncate[ month ];
-
-    next_day = day-1;  /* tm_day is 1-based, not 0-based */
-    do {
-        next_day = _bit_next( buf, next_day, 4 );
-        if ( next_day < 0 )
-            return -1;
-
-            /*
-             * Calculate the day of the week, and
-             * check this against the weekday pattern
-             */
-        memset( &tm_val,  0, sizeof(struct tm));
-        tm_val.tm_mday = next_day+1;
-        tm_val.tm_mon  = month;
+        /*
+         * Calculate the day of the week and check it against weekday_pattern.
+         */
+        memset(&tm_val, 0, sizeof(struct tm));
+        tm_val.tm_mday = d + 1;
+        tm_val.tm_mon = (month == 12) ? 1 : month;
         tm_val.tm_year = year;
+        tm_val.tm_hour = 12;
+        tm_val.tm_isdst = -1;
         if (mktime(&tm_val) == (time_t)-1)
             return -1;
-    } while ( !_bit_set( weekday_pattern, tm_val.tm_wday ));
-    return next_day+1; /* Convert back to 1-based list */
+        if (_bit_set(weekday_pattern, tm_val.tm_wday))
+            return d + 1; /* Convert back to 1-based day */
+    }
+    return -1;
 }
 
 
@@ -339,13 +314,80 @@ _sched_clamp_alarm_delay(unsigned int delay, time_t mono_now)
 }
 
 /*
+ * Determine the UTC/zone context for cand_year/cand_mon/cand_mday at noon
+ * (never skipped by DST gaps) and reset base_tm to the candidate hour/minute.
+ */
+static int
+_sched_advance_dst_base(struct tm *base_tm, int year, int mon, int mday,
+                        int hour, int min)
+{
+    struct tm noon_tm;
+
+    memset(&noon_tm, 0, sizeof(noon_tm));
+    noon_tm.tm_year  = year;
+    noon_tm.tm_mon   = mon;
+    noon_tm.tm_mday  = mday;
+    noon_tm.tm_hour  = 12;
+    noon_tm.tm_isdst = -1;
+    if (mktime(&noon_tm) == (time_t)-1)
+        return -1;
+    *base_tm = noon_tm;
+    base_tm->tm_hour = hour;
+    base_tm->tm_min  = min;
+    base_tm->tm_sec  = 0;
+    return 0;
+}
+
+/*
+ * Convert a local time into the first corresponding time after `now`. A local
+ * time occurs twice if the clock is set back because daylight saving time
+ * ends. Returns -1 if there is no such time.
+ */
+static time_t
+_sched_first_after(const struct tm *cand, time_t now)
+{
+    static const int isdst[] = { 1, 0, -1 };
+    time_t           t, best = (time_t)-1;
+    size_t           i;
+
+    for (i = 0; i < sizeof(isdst) / sizeof(isdst[0]); i++) {
+        struct tm tm;
+
+        /* Only let mktime() choose if the two other attempts failed. */
+        if (isdst[i] < 0 && best != (time_t)-1)
+            break;
+        memset(&tm, 0, sizeof(tm));
+        tm.tm_year  = cand->tm_year;
+        tm.tm_mon   = cand->tm_mon;
+        tm.tm_mday  = cand->tm_mday;
+        tm.tm_hour  = cand->tm_hour;
+        tm.tm_min   = cand->tm_min;
+        tm.tm_isdst = isdst[i];
+        t = mktime(&tm);
+        /*
+         * Reject nonexistent local times (tzcode mktime() returns -1 while
+         * glibc shifts the hour and minute).
+         */
+        if (t == (time_t)-1 || t <= now ||
+            tm.tm_year != cand->tm_year || tm.tm_mon != cand->tm_mon ||
+            tm.tm_mday != cand->tm_mday || tm.tm_hour != cand->tm_hour ||
+            tm.tm_min != cand->tm_min ||
+            (isdst[i] >= 0 && (tm.tm_isdst > 0) != isdst[i]))
+            continue;
+        if (best == (time_t)-1 || t < best)
+            best = t;
+    }
+    return best;
+}
+
+/*
  * determine the time for the next scheduled action of a given entry
  */
 void
 _sched_nextTime_at_tv( struct schedTable_entry *entry,
                        time_t now, const struct timeval *mono_now )
 {
-    struct tm now_tm, next_tm;
+    struct tm now_tm, base_tm, next_tm;
     int rev_day, mon;
     unsigned int delay = 0;
 
@@ -427,129 +469,210 @@ _sched_nextTime_at_tv( struct schedTable_entry *entry,
         }
         DEBUGMSGTL(("disman:schedule:time", "one-shot: fallthrough\n"));
         NETSNMP_FALLTHROUGH;
-    case SCHED_TYPE_CALENDAR:
+    case SCHED_TYPE_CALENDAR: {
+        int attempt;
+
         /*
          *  Check for complete time specification
          *  If any of the five fields have no bits set,
          *    the entry can't possibly match any time.
          */
-        if ( _bit_allClear( entry->schedMinute, 8 ) ||
-             _bit_allClear( entry->schedHour,   3 ) ||
-             _bit_allClear( entry->schedDay,  4+4 ) ||
-             _bit_allClear( entry->schedMonth,  2 ) ||
-             _bit_allClear( entry->schedWeekDay, 1 )) {
+        /*
+         * Reject specs with no valid bits set (including specs that set only
+         * trailing unused bits beyond the MIB BITS definitions).
+         */
+        if (_bit_allClear(entry->schedMinute, 8) ||
+            _bit_allClear(entry->schedHour, 3) ||
+            (_bit_allClear(entry->schedDay, 7) &&
+             (entry->schedDay[7] & 0xfc) == 0) ||
+            (entry->schedMonth[0] == 0 && (entry->schedMonth[1] & 0xf0) == 0) ||
+            (entry->schedWeekDay[0] & 0xfe) == 0) {
             DEBUGMSGTL(("disman:schedule:time", "calendar: incomplete spec\n"));
             return;
         }
+        {
+            int first_min = _bit_next(entry->schedMinute, -1, 8);
 
-        /*
-         *  Calculate the next run time:
-         *
-         *  If the current Month, Day & Hour bits are set
-         *    calculate the next specified minute
-         *  If this fails (or the current Hour bit is not set)
-         *    use the first specified minute,
-         *    and calculate the next specified hour
-         *  If this fails (or the current Day bit is not set)
-         *    use the first specified minute and hour
-         *    and calculate the next specified day (in this month)
-         *  If this fails (or the current Month bit is not set)
-         *    use the first specified minute and hour
-         *    calculate the next specified month, and
-         *    the first specified day (in that month)
-         */
-
-        (void) localtime_r( &now, &now_tm );
-        (void) localtime_r( &now, &next_tm );
-
-        next_tm.tm_mon=-1;
-        next_tm.tm_mday=-1;
-        next_tm.tm_hour=-1;
-        next_tm.tm_min=-1;
-        next_tm.tm_sec=0;
-        if ( _bit_set( entry->schedMonth, now_tm.tm_mon )) {
-            next_tm.tm_mon = now_tm.tm_mon;
-            rev_day = _daysPerMonth[ now_tm.tm_mon ] - now_tm.tm_mday;
-            if ( _bit_set( entry->schedWeekDay, now_tm.tm_wday ) &&
-                (_bit_set( entry->schedDay, now_tm.tm_mday-1 ) ||
-                 _bit_set( entry->schedDay, 31+rev_day ))) {
-                next_tm.tm_mday = now_tm.tm_mday;
-
-                if ( _bit_set( entry->schedHour, now_tm.tm_hour )) {
-                    next_tm.tm_hour = now_tm.tm_hour;
-                    /* XXX - Check Fall timechange */
-                    next_tm.tm_min = _bit_next( entry->schedMinute,
-                                                  now_tm.tm_min, 8 );
-                } else {
-                    next_tm.tm_min = -1;
-                }
-   
-                if ( next_tm.tm_min == -1 ) {
-                    next_tm.tm_min  = _bit_next( entry->schedMinute, -1, 8 );
-                    next_tm.tm_hour = _bit_next( entry->schedHour,
-                                                   now_tm.tm_hour, 3 );
-                }
-            } else {
-                next_tm.tm_hour = -1;
+            if (first_min < 0 || first_min >= 60) {
+                DEBUGMSGTL(("disman:schedule:time",
+                            "calendar: no valid minute bit set\n"));
+                return;
             }
-
-            if ( next_tm.tm_hour == -1 ) {
-                next_tm.tm_min  = _bit_next( entry->schedMinute, -1, 8 );
-                next_tm.tm_hour = _bit_next( entry->schedHour,   -1, 3 );
-                    /* Handle leap years */
-                mon = now_tm.tm_mon;
-                if ( mon == 1 && (now_tm.tm_year%4 == 0) )
-                    mon = 12;
-                next_tm.tm_mday = _bit_next_day( entry->schedDay,
-                                                 entry->schedWeekDay,
-                                                 now_tm.tm_mday,
-                                                 mon, now_tm.tm_year );
-            }
-        } else {
-            next_tm.tm_min  = _bit_next( entry->schedMinute, -1, 2 );
-            next_tm.tm_hour = _bit_next( entry->schedHour,   -1, 3 );
-            next_tm.tm_mday = -1;
-            next_tm.tm_mon  = now_tm.tm_mon;
         }
 
-        while ( next_tm.tm_mday == -1 ) {
-            next_tm.tm_mon  = _bit_next( entry->schedMonth,
-                                          next_tm.tm_mon, 2 );
-            if ( next_tm.tm_mon == -1 ) {
-                next_tm.tm_year++;
-                next_tm.tm_mon  = _bit_next( entry->schedMonth,
-                                             -1, 2 );
-            }
-                /* Handle leap years */
-            mon = next_tm.tm_mon;
-            if ( mon == 1 && (next_tm.tm_year%4 == 0) )
-                mon = 12;
-            next_tm.tm_mday = _bit_next_day( entry->schedDay,
-                                             entry->schedWeekDay,
-                                             -1, mon, next_tm.tm_year );
-            /* XXX - catch infinite loop */
-        }
-
-        /* XXX - Check for Spring timechange */
-
-        /*
-         * 'next_tm' now contains the time for the next scheduled run
-         */
-        next_tm.tm_isdst = -1;
-        entry->schedNextRun = mktime( &next_tm );
-        if (entry->schedNextRun == (time_t)-1) {
-            DEBUGMSGTL(("disman:schedule:time", "calendar: invalid time\n"));
+        if (!localtime_r(&now, &now_tm)) {
+            DEBUGMSGTL(("disman:schedule:time", "calendar: localtime failed\n"));
             return;
         }
-        if (entry->schedNextRun <= now)
-            delay = 1;
-        else if ((uint64_t)(entry->schedNextRun - now) > UINT_MAX)
-            delay = UINT_MAX;
-        else
-            delay = (unsigned int)(entry->schedNextRun - now);
+        base_tm = now_tm;
+
+        for (attempt = 0; attempt < 512; attempt++) {
+            int cand_year, cand_mon, cand_mday, cand_hour, cand_min;
+            time_t cand_t;
+
+            next_tm = base_tm;
+            next_tm.tm_mon  = -1;
+            next_tm.tm_mday = -1;
+            next_tm.tm_hour = -1;
+            next_tm.tm_min  = -1;
+            next_tm.tm_sec  = 0;
+            if (_bit_set(entry->schedMonth, base_tm.tm_mon)) {
+                int mdays;
+
+                next_tm.tm_mon = base_tm.tm_mon;
+                mon = (base_tm.tm_mon == 1 && _is_leap_year(base_tm.tm_year))
+                    ? 12 : base_tm.tm_mon;
+                mdays = _daysPerMonth[mon];
+                rev_day = mdays - base_tm.tm_mday;
+                if (_bit_set(entry->schedWeekDay, base_tm.tm_wday) &&
+                    ((base_tm.tm_mday >= 1 && base_tm.tm_mday <= mdays &&
+                      _bit_set(entry->schedDay, base_tm.tm_mday - 1)) ||
+                     (rev_day >= 0 && rev_day < 31 &&
+                      _bit_set(entry->schedDay, 31 + rev_day)))) {
+                    next_tm.tm_mday = base_tm.tm_mday;
+
+                    if (_bit_set(entry->schedHour, base_tm.tm_hour)) {
+                        next_tm.tm_hour = base_tm.tm_hour;
+                        next_tm.tm_min = _bit_next(entry->schedMinute,
+                                                   base_tm.tm_min, 8);
+                        if (next_tm.tm_min >= 60)
+                            next_tm.tm_min = -1;
+                    } else {
+                        next_tm.tm_min = -1;
+                    }
+
+                    if (next_tm.tm_min == -1) {
+                        int repeated_std = 0;
+
+                        next_tm.tm_min  = _bit_next(entry->schedMinute, -1, 8);
+                        if (_bit_set(entry->schedHour, base_tm.tm_hour) &&
+                            base_tm.tm_year == now_tm.tm_year &&
+                            base_tm.tm_mon  == now_tm.tm_mon  &&
+                            base_tm.tm_mday == now_tm.tm_mday &&
+                            base_tm.tm_hour == now_tm.tm_hour &&
+                            now_tm.tm_isdst >= 0 && attempt == 0) {
+                            int alt_isdst = now_tm.tm_isdst ? 0 : 1;
+                            int cand_m;
+
+                            for (cand_m = _bit_next(entry->schedMinute, -1, 8);
+                                 cand_m >= 0 && cand_m < 60;
+                                 cand_m = _bit_next(entry->schedMinute,
+                                                    cand_m, 8)) {
+                                struct tm std_tm;
+                                time_t    std_t;
+
+                                memset(&std_tm, 0, sizeof(std_tm));
+                                std_tm.tm_year  = base_tm.tm_year;
+                                std_tm.tm_mon   = base_tm.tm_mon;
+                                std_tm.tm_mday  = base_tm.tm_mday;
+                                std_tm.tm_hour  = base_tm.tm_hour;
+                                std_tm.tm_min   = cand_m;
+                                std_tm.tm_sec   = 0;
+                                std_tm.tm_isdst = alt_isdst;
+                                std_t = mktime(&std_tm);
+                                if (std_t != (time_t)-1 &&
+                                    std_tm.tm_year  == base_tm.tm_year &&
+                                    std_tm.tm_mon   == base_tm.tm_mon  &&
+                                    std_tm.tm_mday  == base_tm.tm_mday &&
+                                    std_tm.tm_hour  == base_tm.tm_hour &&
+                                    std_tm.tm_min   == cand_m &&
+                                    (std_tm.tm_isdst > 0) == alt_isdst &&
+                                    std_t > now) {
+                                    repeated_std = 1;
+                                    next_tm.tm_hour = base_tm.tm_hour;
+                                    next_tm.tm_min  = cand_m;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!repeated_std)
+                            next_tm.tm_hour = _bit_next(entry->schedHour,
+                                                        base_tm.tm_hour, 3);
+                    }
+                } else {
+                    next_tm.tm_hour = -1;
+                }
+
+                if (next_tm.tm_hour == -1) {
+                    next_tm.tm_min  = _bit_next(entry->schedMinute, -1, 8);
+                    next_tm.tm_hour = _bit_next(entry->schedHour,   -1, 3);
+                    mon = (base_tm.tm_mon == 1 &&
+                           _is_leap_year(base_tm.tm_year))
+                        ? 12 : base_tm.tm_mon;
+                    next_tm.tm_mday = _bit_next_day(entry->schedDay,
+                                                    entry->schedWeekDay,
+                                                    base_tm.tm_mday,
+                                                    mon, base_tm.tm_year);
+                }
+            } else {
+                next_tm.tm_min  = _bit_next(entry->schedMinute, -1, 8);
+                next_tm.tm_hour = _bit_next(entry->schedHour,   -1, 3);
+                next_tm.tm_mday = -1;
+                next_tm.tm_mon  = base_tm.tm_mon;
+            }
+
+            {
+                int years_searched = 0;
+
+                while (next_tm.tm_mday == -1) {
+                    next_tm.tm_mon = _bit_next(entry->schedMonth,
+                                               next_tm.tm_mon, 2);
+                    if (next_tm.tm_mon == -1 || next_tm.tm_mon >= 12) {
+                        if (++years_searched > 400) {
+                            DEBUGMSGTL(("disman:schedule:time",
+                                        "calendar: no matching date found\n"));
+                            return;
+                        }
+                        next_tm.tm_year++;
+                        next_tm.tm_mon = _bit_next(entry->schedMonth, -1, 2);
+                        if (next_tm.tm_mon == -1 || next_tm.tm_mon >= 12)
+                            return;
+                    }
+                    mon = (next_tm.tm_mon == 1 &&
+                           _is_leap_year(next_tm.tm_year))
+                        ? 12 : next_tm.tm_mon;
+                    next_tm.tm_mday = _bit_next_day(entry->schedDay,
+                                                    entry->schedWeekDay,
+                                                    -1, mon, next_tm.tm_year);
+                }
+            }
+
+            cand_year = next_tm.tm_year;
+            cand_mon  = next_tm.tm_mon;
+            cand_mday = next_tm.tm_mday;
+            cand_hour = next_tm.tm_hour;
+            cand_min  = next_tm.tm_min;
+
+            cand_t = _sched_first_after(&next_tm, now);
+            if (cand_t == (time_t)-1) {
+                /* Retry from the next slot. */
+                if (_sched_advance_dst_base(&base_tm, cand_year, cand_mon,
+                                            cand_mday, cand_hour,
+                                            cand_min) < 0) {
+                    DEBUGMSGTL(("disman:schedule:time",
+                                "calendar: invalid time\n"));
+                    return;
+                }
+                continue;
+            }
+
+            entry->schedNextRun = cand_t;
+            {
+                uint64_t diff = _sched_time_diff_u64(entry->schedNextRun, now);
+
+                delay = (diff > UINT_MAX) ? UINT_MAX : (unsigned int)diff;
+            }
+            break;
+        }
+        if (attempt >= 512) {
+            DEBUGMSGTL(("disman:schedule:time",
+                        "calendar: exceeded DST adjustment attempts\n"));
+            return;
+        }
         DEBUGMSGTL(("disman:schedule:time", "calendar: (%ld) %s",
                     (long) entry->schedNextRun, ctime(&entry->schedNextRun)));
         break;
+    }
 
     default:
         DEBUGMSGTL(("disman:schedule:time", "unknown type (%ld)\n",

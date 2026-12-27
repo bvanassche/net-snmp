@@ -20,6 +20,20 @@ return 0;
 #include "disman/schedule/schedConf.h"
 #include "disman/schedule/schedTable.h"
 
+static struct tm *
+_t136_localtime(const time_t *t, struct tm *res)
+{
+#ifdef HAVE_LOCALTIME_R
+    return localtime_r(t, res);
+#else
+    struct tm *tmp = localtime(t);
+
+    if (res && tmp)
+        *res = *tmp;
+    return tmp;
+#endif
+}
+
 int
 test_main(void)
 {
@@ -116,6 +130,117 @@ init_schedTable();
             schedTable_removeEntry(row);
     }
 
+    {
+        netsnmp_tdata_row *row = schedTable_createEntry("o136", "sched_unit");
+        struct schedTable_entry *entry = (row && row->data) ? (struct schedTable_entry *)row->data : NULL;
+        if (entry) {
+            entry->schedStorageType = ST_READONLY;
+            entry->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                           SCHEDULE_FLAG_VALID;
+        /* 3. Cross-month calendar search must scan all 8 bytes of schedMinute. */
+        {
+            time_t    now = time(NULL);
+            struct tm now_tm, next_tm;
+            int       target_mon;
+
+            _t136_localtime(&now, &now_tm);
+            target_mon = (now_tm.tm_mon + 1) % 12;
+            entry->schedType = SCHED_TYPE_CALENDAR;
+            memset(entry->schedWeekDay, 0xfe, sizeof(entry->schedWeekDay));
+            memset(entry->schedMonth, 0, sizeof(entry->schedMonth));
+            entry->schedMonth[target_mon / 8] = 0x80 >> (target_mon % 8);
+            memset(entry->schedDay, 0xff, 4);
+            entry->schedDay[3] = 0xfe;
+            memset(entry->schedHour, 0xff, sizeof(entry->schedHour));
+            memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
+            entry->schedMinute[45 / 8] = 0x80 >> (45 % 8);
+
+            sched_nextTime(entry);
+            _t136_localtime(&entry->schedNextRun, &next_tm);
+            OK(entry->schedCallbackID != 0 &&
+               next_tm.tm_mon == target_mon && next_tm.tm_min == 45,
+               "sched_nextTime searches minute bits >= 16 across months");
+        }
+        }
+        if (row)
+            schedTable_removeEntry(row);
+    }
+
+    {
+        netsnmp_tdata_row *row = schedTable_createEntry("o136", "sched_unit");
+        struct schedTable_entry *entry = (row && row->data) ? (struct schedTable_entry *)row->data : NULL;
+        if (entry) {
+            entry->schedStorageType = ST_READONLY;
+            entry->flags = SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                           SCHEDULE_FLAG_VALID;
+        /* 4. Reverse-day r1, Feb 29 leap day, and unmatchable date bounds. */
+        {
+            static const int mdays[] = {
+                31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+            };
+            time_t    now = time(NULL);
+            struct tm now_tm, next_tm;
+            int       next_mon, exp_days, y;
+
+            _t136_localtime(&now, &now_tm);
+            next_mon = (now_tm.tm_mon + 1) % 12;
+            y = now_tm.tm_year + (next_mon <= now_tm.tm_mon ? 1 : 0) + 1900;
+            exp_days = mdays[next_mon];
+            if (next_mon == 1 &&
+                ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)))
+                exp_days = 29;
+
+            entry->schedType = SCHED_TYPE_CALENDAR;
+            memset(entry->schedWeekDay, 0xfe, sizeof(entry->schedWeekDay));
+            memset(entry->schedMonth, 0, sizeof(entry->schedMonth));
+            entry->schedMonth[next_mon / 8] = 0x80 >> (next_mon % 8);
+            memset(entry->schedDay, 0, sizeof(entry->schedDay));
+            entry->schedDay[3] = 0x01; /* bit 31 = r1 (last day of month) */
+            memset(entry->schedHour, 0x80, 1);
+            entry->schedHour[1] = 0;
+            entry->schedHour[2] = 0;
+            memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
+            entry->schedMinute[0] = 0x80;
+
+            sched_nextTime(entry);
+            _t136_localtime(&entry->schedNextRun, &next_tm);
+            OK(entry->schedCallbackID != 0 &&
+               next_tm.tm_mon == next_mon && next_tm.tm_mday == exp_days,
+               "sched_nextTime resolves reverse-day bit r1 to last day of month");
+
+            /* Feb 29 must schedule in Feb of a leap year (mon == 1, mday == 29) */
+            memset(entry->schedMonth, 0, sizeof(entry->schedMonth));
+            entry->schedMonth[0] = 0x40; /* bit 1 = February */
+            memset(entry->schedDay, 0, sizeof(entry->schedDay));
+            entry->schedDay[28 / 8] = 0x80 >> (28 % 8); /* d29 */
+            sched_nextTime(entry);
+            _t136_localtime(&entry->schedNextRun, &next_tm);
+            y = next_tm.tm_year + 1900;
+            OK(entry->schedCallbackID != 0 &&
+               next_tm.tm_mon == 1 && next_tm.tm_mday == 29 &&
+               ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)),
+               "sched_nextTime resolves Feb 29 to a valid Gregorian leap year");
+
+            /* Impossible date Feb 30 must terminate without scheduling */
+            memset(entry->schedDay, 0, sizeof(entry->schedDay));
+            entry->schedDay[29 / 8] = 0x80 >> (29 % 8); /* d30 */
+            sched_nextTime(entry);
+            OK(entry->schedCallbackID == 0,
+               "sched_nextTime exits cleanly on impossible calendar date (Feb 30)");
+
+            /* Unused trailing month bits (12..15) must not OOB or hang */
+            entry->schedMonth[0] = 0x00;
+            entry->schedMonth[1] = 0x0f;
+            memset(entry->schedDay, 0xff, 4);
+            sched_nextTime(entry);
+            OK(entry->schedCallbackID == 0,
+               "sched_nextTime ignores unused schedMonth trailing bits");
+        }
+        }
+        if (row)
+            schedTable_removeEntry(row);
+    }
+
     /* Config reload (free_config) frees static rows and resets names. */
     {
         char r1[] = "60 .1.3.6.1.2.1.1.4.0 = 1";
@@ -148,12 +273,15 @@ init_schedTable();
             schedTable_removeEntry(dyn_row);
     }
 
+#if !defined(WIN32) && defined(HAVE_SETENV)
     /* 12. Periodic monotonic timing & DST fall-back / spring-forward scheduling. */
     {
         const char *old_tz = getenv("TZ");
         char *saved_tz = old_tz ? strdup(old_tz) : NULL;
         netsnmp_tdata_row *row;
         struct schedTable_entry *entry;
+        struct tm tm_in, out_tm;
+        time_t t_wall, t_fall_dst, t_fall_std, t_spring;
 
         setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
         tzset();
@@ -193,6 +321,157 @@ init_schedTable();
                 entry->schedCallbackID = 0;
             }
 
+            /* Fall-back day 2025-11-02 01:15 PST (standard time, tm_isdst = 0) */
+            memset(&tm_in, 0, sizeof(tm_in));
+            tm_in.tm_year = 2025 - 1900;
+            tm_in.tm_mon = 10;
+            tm_in.tm_mday = 2;
+            tm_in.tm_hour = 1;
+            tm_in.tm_min = 15;
+            tm_in.tm_sec = 0;
+            tm_in.tm_isdst = 0;
+            t_fall_std = mktime(&tm_in);
+
+            tm_in.tm_isdst = 1;
+            t_fall_dst = mktime(&tm_in);
+            OK(t_fall_std > t_fall_dst, "verified fall-back timezone setup");
+
+            entry->schedType = SCHED_TYPE_CALENDAR;
+            memset(entry->schedWeekDay, 0xfe, sizeof(entry->schedWeekDay));
+            memset(entry->schedMonth, 0xff, sizeof(entry->schedMonth));
+            entry->schedMonth[1] &= 0xf0;
+            memset(entry->schedDay, 0xff, 4);
+            memset(entry->schedHour, 0xff, sizeof(entry->schedHour));
+            memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
+            entry->schedMinute[30 / 8] = 0x80 >> (30 % 8); /* :30 */
+
+            /* 00:45 PDT must hit the first pass of 01:30 */
+            _sched_nextTime_at(entry, t_fall_dst - 30 * 60, 2000);
+            OK(entry->schedCallbackID != 0 &&
+               entry->schedNextRun == t_fall_dst + 15 * 60,
+               "sched_nextTime does not skip the first pass of a repeated hour");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+
+            _sched_nextTime_at(entry, t_fall_std, 2000);
+            OK(entry->schedCallbackID != 0 &&
+               entry->schedNextRun == t_fall_std + 15 * 60,
+               "sched_nextTime resolves fall-back standard hour without 1s spin");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+
+            /* Fall-back day 2025-11-02 01:45 PDT must still hit repeated 01:30 PST */
+            memset(entry->schedHour, 0, sizeof(entry->schedHour));
+            entry->schedHour[0] = (0x80 >> 1); /* hour 1 only */
+            _sched_nextTime_at(entry, t_fall_dst + 30 * 60, 2000);
+            OK(entry->schedCallbackID != 0 &&
+               entry->schedNextRun == t_fall_std + 15 * 60,
+               "sched_nextTime finds repeated fall-back standard-time minute on same hour");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+
+            /* 30-minute partial fall-back (LHST+10:30/LHDT+11): 01:45 LHDT
+             * with bits :10 (unrepeated 01:10 LHST <= now) and :35 (repeated
+             * 01:35 LHST > now) must pick 01:35 LHST, not skip to 03:10. */
+            {
+                time_t t_lh_dst;
+
+                setenv("TZ", "LHST-10:30LHDT-11,M10.1.0,M4.1.0/2", 1);
+                tzset();
+                memset(&tm_in, 0, sizeof(tm_in));
+                tm_in.tm_year = 2025 - 1900;
+                tm_in.tm_mon = 3;  /* April 6 2025 */
+                tm_in.tm_mday = 6;
+                tm_in.tm_hour = 1;
+                tm_in.tm_min = 45;
+                tm_in.tm_isdst = 1;
+                t_lh_dst = mktime(&tm_in);
+
+                memset(entry->schedHour, 0, sizeof(entry->schedHour));
+                entry->schedHour[0] = (0x80 >> 1) | (0x80 >> 3); /* hours 1 and 3 */
+                memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
+                entry->schedMinute[10 / 8] |= (0x80 >> (10 % 8));
+                entry->schedMinute[35 / 8] |= (0x80 >> (35 % 8));
+                _sched_nextTime_at(entry, t_lh_dst, 2000);
+                t_wall = entry->schedNextRun;
+                _t136_localtime(&t_wall, &out_tm);
+                OK(entry->schedCallbackID != 0 &&
+                   t_wall == t_lh_dst + 20 * 60 &&
+                   out_tm.tm_hour == 1 && out_tm.tm_min == 35 &&
+                   out_tm.tm_isdst == 0,
+                   "sched_nextTime scans all minute bits for 30-min partial fall-back DST");
+                snmp_alarm_unregister(entry->schedCallbackID);
+                entry->schedCallbackID = 0;
+
+                setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+                tzset();
+                memset(entry->schedHour, 0xff, sizeof(entry->schedHour));
+                memset(entry->schedMinute, 0, sizeof(entry->schedMinute));
+                entry->schedMinute[30 / 8] = 0x80 >> (30 % 8);
+            }
+
+            /* Midnight DST transition must not skew _bit_next_day weekday match */
+            {
+                time_t t_mid;
+
+                setenv("TZ", "BRT3BRST,M11.1.0/0,M2.3.0/0", 1);
+                tzset();
+                memset(&tm_in, 0, sizeof(tm_in));
+                tm_in.tm_year = 2025 - 1900;
+                tm_in.tm_mon = 10; /* Nov 1 2025 (Sat) -> Nov 2 2025 (Sun midnight DST) */
+                tm_in.tm_mday = 1;
+                tm_in.tm_hour = 23;
+                tm_in.tm_min = 0;
+                tm_in.tm_isdst = -1;
+                t_mid = mktime(&tm_in);
+                memset(entry->schedWeekDay, 0, sizeof(entry->schedWeekDay));
+                entry->schedWeekDay[0] = 0x80; /* Sunday only */
+                memset(entry->schedHour, 0, sizeof(entry->schedHour));
+                entry->schedHour[0] = (0x80 >> 2); /* hour 2 */
+                _sched_nextTime_at(entry, t_mid, 2000);
+                t_wall = entry->schedNextRun;
+                _t136_localtime(&t_wall, &out_tm);
+                OK(entry->schedCallbackID != 0 &&
+                   out_tm.tm_mon == 10 && out_tm.tm_mday == 2 &&
+                   out_tm.tm_wday == 0 && out_tm.tm_hour == 2,
+                   "sched_nextTime picks Sunday correctly across midnight DST start");
+                snmp_alarm_unregister(entry->schedCallbackID);
+                entry->schedCallbackID = 0;
+
+                memset(entry->schedWeekDay, 0xfe, sizeof(entry->schedWeekDay));
+                setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+                tzset();
+            }
+
+            /* Spring-forward day 2025-03-09 01:55 PST, schedule :30 at 02:xx and 03:xx */
+            memset(&tm_in, 0, sizeof(tm_in));
+            tm_in.tm_year = 2025 - 1900;
+            tm_in.tm_mon = 2;
+            tm_in.tm_mday = 9;
+            tm_in.tm_hour = 1;
+            tm_in.tm_min = 55;
+            tm_in.tm_isdst = 0;
+            t_spring = mktime(&tm_in);
+
+            memset(entry->schedHour, 0, sizeof(entry->schedHour));
+            entry->schedHour[0] = (0x80 >> 2) | (0x80 >> 3); /* hours 2 and 3 */
+            _sched_nextTime_at(entry, t_spring, 2000);
+            t_wall = entry->schedNextRun;
+            _t136_localtime(&t_wall, &out_tm);
+            OK(entry->schedCallbackID != 0 &&
+               out_tm.tm_mon == 2 && out_tm.tm_mday == 9 &&
+               out_tm.tm_hour == 3 && out_tm.tm_min == 30 &&
+               out_tm.tm_isdst > 0,
+               "sched_nextTime skips nonexistent spring-forward hour 02:30 to 03:30 PDT");
+            snmp_alarm_unregister(entry->schedCallbackID);
+            entry->schedCallbackID = 0;
+
+            memset(entry->schedDay, 0, sizeof(entry->schedDay));
+            entry->schedDay[7] = 0x03; /* trailing unused bits only */
+            entry->schedNextRun = 0;
+            _sched_nextTime_at(entry, t_spring, 2000);
+            OK(entry->schedCallbackID == 0 && entry->schedNextRun == 0,
+               "sched_nextTime rejects calendar entry with only trailing unused schedDay bits");
         }
         if (row)
             schedTable_removeEntry(row);
@@ -205,6 +484,13 @@ init_schedTable();
         }
         tzset();
     }
+#else
+    OK(1, "skip DST timezone setup without POSIX TZ/setenv support");
+    OK(1, "skip DST monotonic timing test without POSIX TZ/setenv support");
+    OK(1, "skip DST timezone check without POSIX TZ/setenv support");
+    OK(1, "skip DST fall-back test without POSIX TZ/setenv support");
+    OK(1, "skip DST spring-forward test without POSIX TZ/setenv support");
+#endif
 
     shutdown_schedTable();
     OK(schedule_table == NULL,
