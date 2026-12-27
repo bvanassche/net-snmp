@@ -442,11 +442,10 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
          (obj->expObjDeltaD_len == OID_LENGTH(_exp_sysUpTime_inst) &&
           snmp_oid_compare(obj->expObjDeltaD, obj->expObjDeltaD_len,
                            _exp_sysUpTime_inst,
-                           OID_LENGTH(_exp_sysUpTime_inst)) == 0))) {
+                           OID_LENGTH(_exp_sysUpTime_inst)) == 0)) &&
+        (!(obj->flags & EXP_OBJ_FLAG_DWILD) || expr->expPrefix_len)) {
         need_dvars = 1;
         if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
-            if ( !expr->expPrefix_len )
-                goto out;
             new_dvars = _expObject_buildList(obj->expObjDeltaD,
                                              obj->expObjDeltaD_len,
                                              expr->expPrefix_len,

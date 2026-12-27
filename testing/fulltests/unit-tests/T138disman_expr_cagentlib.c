@@ -3084,6 +3084,48 @@ test_main(void)
            "expObject_createRow initializes expObjConditional to zeroDotZero");
         expObject_removeEntry(or_cd);
     }
+
+    /* DWILD set without expPrefix_len must skip discont query, not drop new_vars */
+    {
+        static const oid val_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+        static const oid dd_local[] = { 1, 3, 6, 1, 99, 138, 18, 1 };
+        netsnmp_session *srv_dw = NULL, *cli_dw = NULL;
+        netsnmp_tdata_row *er_dw = expExpression_createRow("o138", "dw_nopfx", 0);
+        netsnmp_tdata_row *or_dw = expObject_createRow("o138", "dw_nopfx", 1, 0);
+        struct expExpression *ed = er_dw ? (struct expExpression *)er_dw->data : NULL;
+        struct expObject *od = or_dw ? (struct expObject *)or_dw->data : NULL;
+
+        _t138_open_callback_pair(&srv_dw, &cli_dw);
+        if (ed && od && cli_dw) {
+            strlcpy(ed->expExpression, "$1", sizeof(ed->expExpression));
+            ed->expValueType = EXPVALTYPE_UNSIGNED;
+            ed->session = cli_dw;
+            ed->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            memcpy(od->expObjectID, val_oid, sizeof(val_oid));
+            od->expObjectID_len = OID_LENGTH(val_oid);
+            memcpy(od->expObjDeltaD, dd_local, sizeof(dd_local));
+            od->expObjDeltaD_len = OID_LENGTH(dd_local);
+            od->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+            od->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                        EXP_OBJ_FLAG_DDISC | EXP_OBJ_FLAG_DWILD;
+
+            expObject_getData(ed, od);
+            expObject_getData(ed, od);
+            OK(od->vars != NULL && od->old_vars != NULL && od->dvars == NULL,
+               "expObject_getData keeps sampling when DWILD lacks expPrefix_len");
+        } else {
+            OK(0, "setup DWILD without expPrefix_len test");
+        }
+        if (or_dw)
+            expObject_removeEntry(or_dw);
+        if (er_dw)
+            expExpression_removeEntry(er_dw);
+        if (cli_dw)
+            snmp_close(cli_dw);
+        if (srv_dw)
+            snmp_close(srv_dw);
+    }
     shutdown_expErrorTable();
     shutdown_expExpressionTable();
     shutdown_expObjectTable();
