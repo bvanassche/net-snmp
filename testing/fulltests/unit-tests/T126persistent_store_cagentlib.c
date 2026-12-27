@@ -3012,6 +3012,166 @@ run_t126(void)
     }
 #endif
 
+#if defined(USING_DISMAN_EVENT_MTEEVENT_MODULE) && defined(USING_DISMAN_EVENT_MTEEVENTCONF_MODULE) && defined(USING_DISMAN_EVENT_MTEOBJECTS_MODULE) && defined(USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE)
+    /*
+     * Oversized _mteETable/_mteESetTable/_mteOTable rows exceeding SNMP_MAXBUF.
+     */
+    {
+        FILE             *fp = fopen(pfile, "w");
+        netsnmp_tdata_row *erbig, *orbig;
+        char             *big_content;
+
+        if (fp)
+            fclose(fp);
+        init_event_table_data();
+        init_objects_table_data();
+        erbig = mteEvent_createEntry("o126big", "evbig", 0);
+        if (erbig && erbig->data) {
+            struct mteEvent *eb = (struct mteEvent *)erbig->data;
+            size_t           i;
+
+            memset(eb->mteEventComment, '\x0a', MTE_STR2_LEN);
+            eb->mteEventComment[MTE_STR2_LEN] = '\0';
+            eb->mteEventActions = MTE_EVENT_NOTIFICATION | MTE_EVENT_SET;
+            for (i = 0; i < MAX_OID_LEN; i++) {
+                eb->mteNotification[i] = MAX_SUBID;
+                eb->mteSetOID[i] = MAX_SUBID;
+            }
+            eb->mteNotification_len = MAX_OID_LEN;
+            eb->mteSetOID_len = MAX_OID_LEN;
+            strlcpy(eb->mteNotifyOwner, "o126big", sizeof(eb->mteNotifyOwner));
+            strlcpy(eb->mteNotifyObjects, "objbig",
+                    sizeof(eb->mteNotifyObjects));
+            memset(eb->mteSetTarget, '\x0a', MTE_STR2_LEN);
+            eb->mteSetTarget[MTE_STR2_LEN] = '\0';
+            memset(eb->mteSetContext, '\x0a', MTE_STR2_LEN);
+            eb->mteSetContext[MTE_STR2_LEN] = '\0';
+            eb->flags = MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                        MTE_EVENT_FLAG_VALID;
+#if defined(USING_UTILITIES_IQUERY_MODULE) && !defined(NETSNMP_NO_LISTEN_SUPPORT) && defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && !defined(NETSNMP_DISABLE_SNMPV3)
+            {
+                char    big_ctx[2048];
+                u_char  eid[5] = { 0x80, 0x00, 0x1f, 0x88, 0x04 };
+                netsnmp_session *bsess;
+
+                memset(big_ctx, '\x0b', sizeof(big_ctx) - 1);
+                big_ctx[sizeof(big_ctx) - 1] = '\0';
+                bsess = netsnmp_iquery_session("o126big", SNMP_VERSION_3,
+                                               SNMP_SEC_MODEL_USM,
+                                               SNMP_SEC_LEVEL_AUTHNOPRIV,
+                                               eid, sizeof(eid));
+                if (bsess) {
+                    free(bsess->contextName);
+                    bsess->contextName = strdup(big_ctx);
+                    bsess->contextNameLen = strlen(big_ctx);
+                    eb->session = bsess;
+                    eb->flags |= MTE_EVENT_FLAG_OWN_SESSION;
+                }
+            }
+#endif
+        }
+        orbig = mteObjects_createEntry("o126big", "obbig", 1, 0);
+        if (orbig && orbig->data) {
+            struct mteObject *ob = (struct mteObject *)orbig->data;
+            size_t            i;
+
+            for (i = 0; i < MAX_OID_LEN; i++)
+                ob->mteObjectID[i] = MAX_SUBID;
+            ob->mteObjectID_len = MAX_OID_LEN;
+            ob->flags = MTE_OBJECT_FLAG_ACTIVE | MTE_OBJECT_FLAG_VALID;
+        }
+        store_mteETable(0, 0, NULL, NULL);
+        store_mteOTable(0, 0, NULL, NULL);
+        big_content = t126_read_file(pfile);
+        if (big_content) {
+            char *el, *nl, *sl, *ol;
+
+            el = t126_find_line_payload(big_content, "_mteETable ",
+                                        NULL, NULL);
+            nl = t126_find_line_payload(big_content, "_mteENotTable ",
+                                        NULL, NULL);
+            sl = t126_find_line_payload(big_content, "_mteESetTable ",
+                                        NULL, NULL);
+            ol = t126_find_line_payload(big_content, "_mteOTable ",
+                                        NULL, NULL);
+
+            OK(el != NULL && nl != NULL && sl != NULL && ol != NULL &&
+               strlen(sl) > SNMP_MAXBUF_MEDIUM &&
+#ifndef EIGHTBIT_SUBIDS
+               strlen(ol) > SNMP_MAXBUF_MEDIUM
+#else
+               strlen(ol) > 512
+#endif
+#if defined(USING_UTILITIES_IQUERY_MODULE) && !defined(NETSNMP_NO_LISTEN_SUPPORT) && defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && !defined(NETSNMP_DISABLE_SNMPV3)
+               && strlen(el) > SNMP_MAXBUF
+#endif
+               ,
+               "store_mteETable and store_mteOTable persist oversized rows");
+            while ((erbig = netsnmp_tdata_row_first(event_table_data)) != NULL) {
+                struct mteEvent *e = (struct mteEvent *)
+                    netsnmp_tdata_remove_and_delete_row(event_table_data,
+                                                        erbig);
+                if (e && (e->flags & MTE_EVENT_FLAG_OWN_SESSION))
+                    netsnmp_iquery_close_session(&e->session);
+                free(e);
+            }
+            while ((orbig = netsnmp_tdata_row_first(objects_table_data)) != NULL) {
+                struct mteObject *o = (struct mteObject *)
+                    netsnmp_tdata_remove_and_delete_row(objects_table_data,
+                                                        orbig);
+                free(o);
+            }
+            if (el && nl && sl) {
+                parse_mteETable("_mteETable", el);
+                parse_mteENotTable("_mteENotTable", nl);
+                parse_mteESetTable("_mteESetTable", sl);
+            }
+            if (ol)
+                parse_mteOTable("_mteOTable", ol);
+            erbig = netsnmp_tdata_row_first(event_table_data);
+            orbig = netsnmp_tdata_row_first(objects_table_data);
+            OK(erbig && erbig->data &&
+               strlen(((struct mteEvent *)erbig->data)->mteEventComment) == MTE_STR2_LEN &&
+               strlen(((struct mteEvent *)erbig->data)->mteSetTarget) == MTE_STR2_LEN &&
+               strlen(((struct mteEvent *)erbig->data)->mteSetContext) == MTE_STR2_LEN &&
+               ((struct mteEvent *)erbig->data)->mteNotification_len == MAX_OID_LEN &&
+               ((struct mteEvent *)erbig->data)->mteSetOID_len == MAX_OID_LEN &&
+               orbig && orbig->data &&
+               ((struct mteObject *)orbig->data)->mteObjectID_len == MAX_OID_LEN,
+               "Event/Object tables reload oversized serialized rows cleanly");
+            free(el);
+            free(nl);
+            free(sl);
+            free(ol);
+            free(big_content);
+        }
+        while (event_table_data &&
+               (erbig = netsnmp_tdata_row_first(event_table_data)) != NULL) {
+            struct mteEvent *e = (struct mteEvent *)
+                netsnmp_tdata_remove_and_delete_row(event_table_data, erbig);
+            if (e && (e->flags & MTE_EVENT_FLAG_OWN_SESSION))
+                netsnmp_iquery_close_session(&e->session);
+            free(e);
+        }
+        while (objects_table_data &&
+               (orbig = netsnmp_tdata_row_first(objects_table_data)) != NULL) {
+            struct mteObject *o = (struct mteObject *)
+                netsnmp_tdata_remove_and_delete_row(objects_table_data, orbig);
+            free(o);
+        }
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
+        if (event_table_data) {
+            netsnmp_tdata_delete_table(event_table_data);
+            event_table_data = NULL;
+        }
+        if (objects_table_data) {
+            netsnmp_tdata_delete_table(objects_table_data);
+            objects_table_data = NULL;
+        }
+#endif
+    }
+#endif
+
 #ifdef USING_NOTIFICATION_SNMPNOTIFYFILTERPROFILETABLE_DATA_MODULE
     if (fp_ok)
         snmpNotifyFilterProfileTable_remove(fp_ok);

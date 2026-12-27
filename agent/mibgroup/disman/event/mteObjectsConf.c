@@ -208,14 +208,50 @@ parse_mteOTable(const char *token, char *line)
 
 
 
-int
-store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
+static char *
+_format_mteOTable(void *ctx, char *buf, size_t len)
 {
-    char            line[SNMP_MAXBUF];
-    const char     *const end = line + sizeof(line);
+    struct mteObject *entry = ctx;
+    const char     *const end = buf + len;
     char           *cptr, *cp;
     void           *vp;
     size_t          tint;
+    int             n;
+
+    n = snprintf(buf, len, "_mteOTable ");
+    if (n < 0 || (size_t)n >= len)
+        return NULL;
+    cptr = buf + n;
+
+    cp = entry->mteOwner; tint = strlen(cp);
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr, end - cptr,
+                                   &cp, &tint);
+    cp = entry->mteOName; tint = strlen(cp);
+    cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
+                                   cptr ? end - cptr : 0, &cp, &tint);
+    cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
+                                         cptr ? end - cptr : 0,
+                                         (u_long)entry->mteOIndex);
+    vp   = entry->mteObjectID;
+    cptr = read_config_store_data2(ASN_OBJECT_ID, cptr,
+                                   cptr ? end - cptr : 0, &vp,
+                                   &entry->mteObjectID_len);
+    cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
+                                         cptr ? end - cptr : 0,
+                                         entry->flags &
+                                         (MTE_OBJECT_FLAG_WILD |
+                                          MTE_OBJECT_FLAG_ACTIVE));
+    if (cptr && entry->session)
+        cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
+    else if (cptr && !(entry->flags & MTE_OBJECT_FLAG_DEF_SESSION))
+        /* An invalid version. Prevents that the default session is used. */
+        cptr = read_config_store_data2_long(cptr, end - cptr, -1);
+    return cptr;
+}
+
+int
+store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
+{
     netsnmp_tdata_row *row;
     struct mteObject  *entry;
 
@@ -237,36 +273,8 @@ store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
 
         DEBUGMSGTL(("disman:event:conf", "  Storing (%s %s %lu)\n",
                          entry->mteOwner, entry->mteOName, entry->mteOIndex));
-        memset(line, 0, sizeof(line));
-        strcat(line, "_mteOTable ");
-        cptr = line + strlen(line);
-
-        cp = entry->mteOwner; tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr, end - cptr,
-                                       &cp, &tint);
-        cp = entry->mteOName; tint = strlen( cp );
-        cptr = read_config_store_data2(ASN_OCTET_STR, cptr,
-                                       cptr ? end - cptr : 0, &cp, &tint);
-        cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
-                                             cptr ? end - cptr : 0,
-                                             (u_long)entry->mteOIndex);
-        vp   = entry->mteObjectID;
-        cptr = read_config_store_data2(ASN_OBJECT_ID, cptr,
-                                       cptr ? end - cptr : 0, &vp,
-                                       &entry->mteObjectID_len);
-        cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
-                                             cptr ? end - cptr : 0,
-                                             entry->flags &
-                                             (MTE_OBJECT_FLAG_WILD |
-                                              MTE_OBJECT_FLAG_ACTIVE));
-        if (cptr && entry->session)
-            cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
-        else if (cptr && !(entry->flags & MTE_OBJECT_FLAG_DEF_SESSION))
-            cptr = read_config_store_data2_long(cptr, end - cptr, -1);
-        if (cptr)
-            snmpd_store_config(line);
-        else
-            snmp_log(LOG_ERR, "store_mteOTable: line buffer too small\n");
+        snmpd_store_config_formatted("store_mteOTable",
+                                     _format_mteOTable, entry);
     }
 
     DEBUGMSGTL(("disman:event:conf", "  done.\n"));
