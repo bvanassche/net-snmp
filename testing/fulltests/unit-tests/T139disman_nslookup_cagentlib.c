@@ -378,6 +378,283 @@ test_main(void)
            d1->lookupCtlTargetAddress != d2->lookupCtlTargetAddress,
            "multi-row write_lookupCtlTargetAddress/Type UNDO restores distinct values");
     }
+    {
+        /* Multi-row TargetAddress/TargetAddressType SET+UNDO and validation */
+        oid r1_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'o', '1', 2, 'r', '1' };
+        oid r1_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'o', '1', 2, 'r', '1' };
+        oid r2_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 2, 'r', '2' };
+        oid r2_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'o', '1', 2, 'r', '2' };
+        oid cg_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 2, 'c', '1' };
+        oid cg_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'o', '1', 2, 'c', '1' };
+        oid cg_ta[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 4, 2, 'o', '1', 2, 'c', '1' };
+        oid long_idx[] = {
+            1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 33,
+            'a','a','a','a','a','a','a','a','a','a','a',
+            'a','a','a','a','a','a','a','a','a','a','a',
+            'a','a','a','a','a','a','a','a','a','a','a',
+            1, 'x'
+        };
+        long val_cw = RS_CREATEANDWAIT, val_cg = RS_CREATEANDGO;
+        long val_bad_at = 99, val_ipv6 = 2, val_dns = 16;
+        char long_addr[256];
+        struct lookupTable_data *d1 = NULL, *d2 = NULL, *dc = NULL;
+        struct header_complex_index *hc;
+        int rc;
+
+        /* Create two createAndWait rows with distinct initial addresses */
+        rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                      sizeof(val_cw), NULL, r1_rs, OID_LENGTH(r1_rs));
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, r1_ta, OID_LENGTH(r1_ta));
+        rc |= write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r2_rs, OID_LENGTH(r2_rs));
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, r2_ta, OID_LENGTH(r2_ta));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r1_rs, OID_LENGTH(r1_rs));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, r1_ta, OID_LENGTH(r1_ta));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r2_rs, OID_LENGTH(r2_rs));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, r2_ta, OID_LENGTH(r2_ta));
+        rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r1_rs, OID_LENGTH(r1_rs));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, r1_ta, OID_LENGTH(r1_ta));
+        rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r2_rs, OID_LENGTH(r2_rs));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, r2_ta, OID_LENGTH(r2_ta));
+        rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r1_rs, OID_LENGTH(r1_rs));
+        rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"orig1", ASN_OCTET_STR,
+                                           5, NULL, r1_ta, OID_LENGTH(r1_ta));
+        rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cw, ASN_INTEGER,
+                                       sizeof(val_cw), NULL, r2_rs, OID_LENGTH(r2_rs));
+        rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"orig2", ASN_OCTET_STR,
+                                           5, NULL, r2_ta, OID_LENGTH(r2_ta));
+        OK(rc == SNMP_ERR_NOERROR,
+           "single-PDU createAndWait + TargetAddress creates two lookupCtl rows");
+        for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
+            struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
+
+            if (p && strcmp(p->lookupCtlOperationName, "r1") == 0)
+                d1 = p;
+            else if (p && strcmp(p->lookupCtlOperationName, "r2") == 0)
+                d2 = p;
+        }
+
+        /* Input validation checks */
+        memset(long_addr, 'x', sizeof(long_addr));
+        OK(write_lookupCtlTargetAddressType(RESERVE1, NULL, ASN_INTEGER, 0,
+                                            NULL, r1_at, OID_LENGTH(r1_at)) == SNMP_ERR_WRONGTYPE &&
+           write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_bad_at,
+                                            ASN_INTEGER, sizeof(val_bad_at),
+                                            NULL, r1_at, OID_LENGTH(r1_at)) == SNMP_ERR_WRONGVALUE &&
+           write_lookupCtlTargetAddress(RESERVE1, (u_char *)long_addr,
+                                        ASN_OCTET_STR, sizeof(long_addr),
+                                        NULL, r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGLENGTH &&
+           write_lookupCtlTargetAddress(RESERVE1, (u_char *)"a\0b",
+                                        ASN_OCTET_STR, 3,
+                                        NULL, r1_ta, OID_LENGTH(r1_ta)) == SNMP_ERR_WRONGVALUE &&
+           write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                    sizeof(val_cw), NULL, long_idx,
+                                    OID_LENGTH(long_idx)) == SNMP_ERR_NOCREATION &&
+           write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_ipv6,
+                                            ASN_INTEGER, sizeof(val_ipv6),
+                                            NULL, r1_at, 3) == SNMP_ERR_NOSUCHNAME,
+           "write_lookupCtl* handlers enforce bounds, enums, NULs, and short OIDs");
+
+        /* Empty TargetAddress on createAndGo rejects INCONSISTENTVALUE in ACTION */
+        rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cg, ASN_INTEGER,
+                                      sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cg, ASN_INTEGER,
+                                       sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        OK(rc == SNMP_ERR_NOERROR &&
+           write_lookupCtlRowStatus(ACTION, (u_char *)&val_cg, ASN_INTEGER,
+                                    sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs)) ==
+           SNMP_ERR_INCONSISTENTVALUE,
+           "write_lookupCtlRowStatus rejects createAndGo without TargetAddress");
+        write_lookupCtlRowStatus(FREE, (u_char *)&val_cg, ASN_INTEGER,
+                                 sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+
+        /* Single-PDU createAndGo (RowStatus before AddressType/TargetAddress) */
+        rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cg, ASN_INTEGER,
+                                      sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_dns,
+                                               ASN_INTEGER, sizeof(val_dns),
+                                               NULL, cg_at, OID_LENGTH(cg_at));
+        rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"localhost",
+                                           ASN_OCTET_STR, 9, NULL,
+                                           cg_ta, OID_LENGTH(cg_ta));
+        rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cg, ASN_INTEGER,
+                                       sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_dns,
+                                               ASN_INTEGER, sizeof(val_dns),
+                                               NULL, cg_at, OID_LENGTH(cg_at));
+        rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"localhost",
+                                           ASN_OCTET_STR, 9, NULL,
+                                           cg_ta, OID_LENGTH(cg_ta));
+        rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_cg, ASN_INTEGER,
+                                       sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&val_dns,
+                                               ASN_INTEGER, sizeof(val_dns),
+                                               NULL, cg_at, OID_LENGTH(cg_at));
+        rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"localhost",
+                                           ASN_OCTET_STR, 9, NULL,
+                                           cg_ta, OID_LENGTH(cg_ta));
+        rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_cg, ASN_INTEGER,
+                                       sizeof(val_cg), NULL, cg_rs, OID_LENGTH(cg_rs));
+        rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&val_dns,
+                                               ASN_INTEGER, sizeof(val_dns),
+                                               NULL, cg_at, OID_LENGTH(cg_at));
+        rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"localhost",
+                                           ASN_OCTET_STR, 9, NULL,
+                                           cg_ta, OID_LENGTH(cg_ta));
+        for (hc = lookupCtlTableStorage; hc; hc = hc->next) {
+            struct lookupTable_data *p = (struct lookupTable_data *)hc->data;
+            if (p && strcmp(p->lookupCtlOperationName, "c1") == 0)
+                dc = p;
+        }
+        OK(rc == SNMP_ERR_NOERROR && dc != NULL &&
+           dc->lookupCtlRowStatus == RS_ACTIVE &&
+           dc->lookupCtlOperStatus == 3,
+           "single-PDU createAndGo succeeds in any varbind order and completes lookup");
+
+        /* Single-PDU NOTINSERVICE -> ACTIVE with RowStatus before siblings */
+        {
+            long val_act = RS_ACTIVE;
+
+            rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_act, ASN_INTEGER,
+                                          sizeof(val_act), NULL, r1_rs,
+                                          OID_LENGTH(r1_rs));
+            rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_dns,
+                                                   ASN_INTEGER, sizeof(val_dns),
+                                                   NULL, r1_at, OID_LENGTH(r1_at));
+            rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"localhost",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_act, ASN_INTEGER,
+                                           sizeof(val_act), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+            rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_dns,
+                                                   ASN_INTEGER, sizeof(val_dns),
+                                                   NULL, r1_at, OID_LENGTH(r1_at));
+            rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"localhost",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_act, ASN_INTEGER,
+                                           sizeof(val_act), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+            rc |= write_lookupCtlTargetAddressType(ACTION, (u_char *)&val_dns,
+                                                   ASN_INTEGER, sizeof(val_dns),
+                                                   NULL, r1_at, OID_LENGTH(r1_at));
+            rc |= write_lookupCtlTargetAddress(ACTION, (u_char *)"localhost",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               r1_ta, OID_LENGTH(r1_ta));
+            rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_act, ASN_INTEGER,
+                                           sizeof(val_act), NULL, r1_rs,
+                                           OID_LENGTH(r1_rs));
+            rc |= write_lookupCtlTargetAddressType(COMMIT, (u_char *)&val_dns,
+                                                   ASN_INTEGER, sizeof(val_dns),
+                                                   NULL, r1_at, OID_LENGTH(r1_at));
+            rc |= write_lookupCtlTargetAddress(COMMIT, (u_char *)"localhost",
+                                               ASN_OCTET_STR, 9, NULL,
+                                               r1_ta, OID_LENGTH(r1_ta));
+            OK(rc == SNMP_ERR_NOERROR && d1 != NULL &&
+               d1->lookupCtlRowStatus == RS_ACTIVE &&
+               d1->lookupCtlTargetAddressType == val_dns &&
+               d1->lookupCtlTargetAddress != NULL &&
+               strcmp(d1->lookupCtlTargetAddress, "localhost") == 0,
+               "single-PDU NOTINSERVICE->ACTIVE succeeds with RowStatus first");
+        }
+
+        /* Duplicate varbinds in a single SET PDU must fail in RESERVE2 and FREE cleanly */
+        {
+            oid r2_at[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 3, 2, 'o', '1', 2, 'r', '2' };
+            oid dup_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 3, 'd', 'u', 'p' };
+            int rc2;
+
+            rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                          sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            rc |= write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_cw, ASN_INTEGER,
+                                           sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                           sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            rc2 = write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_cw, ASN_INTEGER,
+                                           sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            write_lookupCtlRowStatus(FREE, (u_char *)&val_cw, ASN_INTEGER,
+                                     sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            write_lookupCtlRowStatus(FREE, (u_char *)&val_cw, ASN_INTEGER,
+                                     sizeof(val_cw), NULL, dup_rs, OID_LENGTH(dup_rs));
+            OK(rc == SNMP_ERR_NOERROR && rc2 == SNMP_ERR_INCONSISTENTVALUE,
+               "duplicate write_lookupCtlRowStatus varbind in SET PDU fails in RESERVE2");
+
+            rc = write_lookupCtlTargetAddress(RESERVE1, (u_char *)"dup1", ASN_OCTET_STR,
+                                              4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            rc |= write_lookupCtlTargetAddress(RESERVE1, (u_char *)"dup2", ASN_OCTET_STR,
+                                               4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            rc |= write_lookupCtlTargetAddress(RESERVE2, (u_char *)"dup1", ASN_OCTET_STR,
+                                               4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            rc2 = write_lookupCtlTargetAddress(RESERVE2, (u_char *)"dup2", ASN_OCTET_STR,
+                                               4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            write_lookupCtlTargetAddress(FREE, (u_char *)"dup1", ASN_OCTET_STR,
+                                         4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            write_lookupCtlTargetAddress(FREE, (u_char *)"dup2", ASN_OCTET_STR,
+                                         4, NULL, r2_ta, OID_LENGTH(r2_ta));
+            OK(rc == SNMP_ERR_NOERROR && rc2 == SNMP_ERR_INCONSISTENTVALUE &&
+               d2 != NULL && strcmp(d2->lookupCtlTargetAddress, "orig2") == 0,
+               "duplicate write_lookupCtlTargetAddress varbind in SET PDU fails in RESERVE2");
+
+            rc = write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_dns, ASN_INTEGER,
+                                                  sizeof(val_dns), NULL, r2_at, OID_LENGTH(r2_at));
+            rc |= write_lookupCtlTargetAddressType(RESERVE1, (u_char *)&val_ipv6, ASN_INTEGER,
+                                                   sizeof(val_ipv6), NULL, r2_at, OID_LENGTH(r2_at));
+            rc |= write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_dns, ASN_INTEGER,
+                                                   sizeof(val_dns), NULL, r2_at, OID_LENGTH(r2_at));
+            rc2 = write_lookupCtlTargetAddressType(RESERVE2, (u_char *)&val_ipv6, ASN_INTEGER,
+                                                   sizeof(val_ipv6), NULL, r2_at, OID_LENGTH(r2_at));
+            write_lookupCtlTargetAddressType(FREE, (u_char *)&val_dns, ASN_INTEGER,
+                                             sizeof(val_dns), NULL, r2_at, OID_LENGTH(r2_at));
+            write_lookupCtlTargetAddressType(FREE, (u_char *)&val_ipv6, ASN_INTEGER,
+                                             sizeof(val_ipv6), NULL, r2_at, OID_LENGTH(r2_at));
+            OK(rc == SNMP_ERR_NOERROR && rc2 == SNMP_ERR_INCONSISTENTVALUE,
+               "duplicate write_lookupCtlTargetAddressType varbind in SET PDU fails in RESERVE2");
+        }
+
+        /* ST_PERMANENT rejects RS_DESTROY while ST_VOLATILE permits RS_DESTROY */
+        {
+            struct lookupTable_data *perm, *vol;
+            oid perm_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 4, 'p', 'e', 'r', 'm' };
+            oid vol_rs[] = { 1, 3, 6, 1, 2, 1, 82, 1, 3, 1, 8, 2, 'o', '1', 3, 'v', 'o', 'l' };
+            long val_del = RS_DESTROY;
+
+            perm = _t139_make_ctl("o1", "perm", 1, "127.0.0.1");
+            vol = _t139_make_ctl("o1", "vol", 1, "127.0.0.1");
+            if (perm && vol) {
+                perm->storagetype = ST_PERMANENT;
+                vol->storagetype = ST_VOLATILE;
+                OK(write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_del, ASN_INTEGER,
+                                            sizeof(val_del), NULL, perm_rs,
+                                            OID_LENGTH(perm_rs)) == SNMP_ERR_NOTWRITABLE,
+                   "write_lookupCtlRowStatus rejects RS_DESTROY on ST_PERMANENT row");
+                rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_del, ASN_INTEGER,
+                                              sizeof(val_del), NULL, vol_rs, OID_LENGTH(vol_rs));
+                rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_del, ASN_INTEGER,
+                                               sizeof(val_del), NULL, vol_rs, OID_LENGTH(vol_rs));
+                rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_del, ASN_INTEGER,
+                                               sizeof(val_del), NULL, vol_rs, OID_LENGTH(vol_rs));
+                rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_del, ASN_INTEGER,
+                                               sizeof(val_del), NULL, vol_rs, OID_LENGTH(vol_rs));
+                OK(rc == SNMP_ERR_NOERROR,
+                   "write_lookupCtlRowStatus destroys ST_VOLATILE row cleanly");
+            } else {
+                OK(0, "setup ST_PERMANENT/ST_VOLATILE destroy test");
+            }
+        }
+    }
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
 
