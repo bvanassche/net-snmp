@@ -4900,7 +4900,7 @@ gethostinfo(char *hostname)
     char          **p = NULL;
     u_int32_t       addr, *ap = NULL;
 
-    if (!hostname || !*hostname || strlen(hostname) > 64) {
+    if (!hostname || !*hostname || strlen(hostname) > 255) {
         DEBUGMSGTL(("traceRouteCtlTable", "invalid hostname length\n"));
         return NULL;
     }

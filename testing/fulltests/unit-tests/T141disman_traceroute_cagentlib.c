@@ -2253,7 +2253,7 @@ test_main(void)
 #endif
         struct timeval t1, t2;
         char local_host[] = "localhost";
-        char long_host[80];
+        char long_host[260];
         char bad_host[] = "invalid..host..name";
         u_char rxbuf[512];
         int wf_bad, wf_null_tp, wf_v6_bad, wf_closed;
