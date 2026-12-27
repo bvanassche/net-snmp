@@ -848,6 +848,7 @@ run_lookup(struct lookupTable_data *item)
     if (item == NULL)
         return;
 
+    lookupResultsTable_del(item);
     modify_lookupCtlOperStatus(item, 1L);
 
     addressType = (long) item->lookupCtlTargetAddressType;
@@ -1859,14 +1860,13 @@ write_lookupCtlRowStatus(int action,
              * XXX: interaction with row storage type needed 
              */
 
-            if (StorageTmp->lookupCtlRowStatus == RS_ACTIVE &&
-                set_value != RS_DESTROY) {
-                /*
-                 * "Once made active an entry may not be modified except to 
-                 * delete it."  XXX: doesn't this in fact apply to ALL
-                 * columns of the table and not just this one?  
-                 */
-                return SNMP_ERR_INCONSISTENTVALUE;
+            if (StorageTmp->lookupCtlRowStatus == RS_ACTIVE) {
+                if (set_value == RS_NOTINSERVICE) {
+                    if (StorageTmp->lookupCtlOperStatus == 1L)
+                        return SNMP_ERR_INCONSISTENTVALUE;
+                } else if (set_value != RS_DESTROY && set_value != RS_ACTIVE) {
+                    return SNMP_ERR_INCONSISTENTVALUE;
+                }
             }
             if (set_value == RS_DESTROY &&
                 StorageTmp->storagetype != ST_NONVOLATILE &&
@@ -2052,6 +2052,8 @@ write_lookupCtlRowStatus(int action,
         op = lookup_rowstatus_find_op(name, name_len);
         if (op != NULL) {
             int             destroy = op->destroy_pending;
+            int             old_value = op->modified_existing ?
+                op->old_value : 0;
 
             lookup_rowstatus_remove_op(op);
             if (destroy) {
@@ -2072,6 +2074,12 @@ write_lookupCtlRowStatus(int action,
                         free_lookupTable_data(StorageTmp);
                     }
                 }
+                snmp_store_needed(NULL);
+                return SNMP_ERR_NOERROR;
+            }
+            if (StorageTmp != NULL &&
+                StorageTmp->lookupCtlRowStatus == RS_ACTIVE &&
+                old_value == RS_ACTIVE) {
                 snmp_store_needed(NULL);
                 return SNMP_ERR_NOERROR;
             }

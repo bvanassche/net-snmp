@@ -802,6 +802,117 @@ test_main(void)
                                                sizeof(val_del), NULL, vol_rs, OID_LENGTH(vol_rs));
                 OK(rc == SNMP_ERR_NOERROR,
                    "write_lookupCtlRowStatus destroys ST_VOLATILE row cleanly");
+                {
+                    long val_act = RS_ACTIVE;
+                    long val_nis = RS_NOTINSERVICE;
+                    int cnt1, cnt2;
+
+                    perm->lookupCtlOperStatus = 3L;
+                    rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_act,
+                                                  ASN_INTEGER, sizeof(val_act),
+                                                  NULL, perm_rs,
+                                                  OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    OK(rc == SNMP_ERR_NOERROR &&
+                       perm->lookupCtlRowStatus == RS_ACTIVE,
+                       "write_lookupCtlRowStatus accepts idempotent RS_ACTIVE");
+
+                    perm->lookupCtlOperStatus = 1L;
+                    OK(write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_nis,
+                                                ASN_INTEGER, sizeof(val_nis),
+                                                NULL, perm_rs,
+                                                OID_LENGTH(perm_rs)) ==
+                       SNMP_ERR_INCONSISTENTVALUE,
+                       "write_lookupCtlRowStatus rejects RS_NOTINSERVICE while running");
+
+                    perm->lookupCtlOperStatus = 3L;
+                    rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_nis,
+                                                  ASN_INTEGER, sizeof(val_nis),
+                                                  NULL, perm_rs,
+                                                  OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    OK(rc == SNMP_ERR_NOERROR &&
+                       perm->lookupCtlRowStatus == RS_NOTINSERVICE,
+                       "write_lookupCtlRowStatus allows RS_ACTIVE->RS_NOTINSERVICE");
+
+                    rc = write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_act,
+                                                  ASN_INTEGER, sizeof(val_act),
+                                                  NULL, perm_rs,
+                                                  OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    cnt1 = _t139_count_results("o1", "perm");
+
+                    rc |= write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_nis,
+                                                   ASN_INTEGER, sizeof(val_nis),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE1, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(RESERVE2, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(ACTION, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    rc |= write_lookupCtlRowStatus(COMMIT, (u_char *)&val_act,
+                                                   ASN_INTEGER, sizeof(val_act),
+                                                   NULL, perm_rs,
+                                                   OID_LENGTH(perm_rs));
+                    cnt2 = _t139_count_results("o1", "perm");
+                    OK(rc == SNMP_ERR_NOERROR &&
+                       perm->lookupCtlRowStatus == RS_ACTIVE &&
+                       cnt1 == cnt2,
+                       "re-activating via RS_NOTINSERVICE->RS_ACTIVE replaces results cleanly");
+                }
             } else {
                 OK(0, "setup ST_PERMANENT/ST_VOLATILE destroy test");
             }
