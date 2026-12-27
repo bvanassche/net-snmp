@@ -75,6 +75,10 @@ static int _t137_phase = 0;
 static int _t137_set_calls = 0;
 static int _t137_link_admin_queries = 0;
 static struct mteTrigger *_t137_self_dis_trig = NULL;
+static struct mteTrigger *_t137_dis_only_trig = NULL;
+static struct mteTrigger *_t137_lose_owner_trig = NULL;
+static struct mteTrigger *_t137_set_lose_owner_trig = NULL;
+static int _t137_sysut_queries = 0;
 static struct mteEvent *_t137_reselect_ev = NULL;
 static netsnmp_session *_t137_reselect_new_sess = NULL;
 
@@ -327,6 +331,14 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 mteTrigger_disable(_t137_self_dis_trig);
                 _t137_self_dis_trig = NULL;
             }
+            if (_t137_dis_only_trig) {
+                mteTrigger_disable(_t137_dis_only_trig);
+                _t137_dis_only_trig = NULL;
+            }
+            if (_t137_set_lose_owner_trig) {
+                _t137_set_lose_owner_trig->flags |= MTE_TRIGGER_FLAG_NO_OWNER;
+                _t137_set_lose_owner_trig = NULL;
+            }
             val = 1;
             snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                   &val, sizeof(val));
@@ -428,8 +440,31 @@ _t137_cb_noop(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
                 val = (_t137_phase == 90) ? 100 : 90;
                 snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
                                       &val, sizeof(val));
-            } else if (_t137_phase == 95 && req_len == 9 && req_oid[7] == 3) {
-                resp->errstat = SNMP_ERR_GENERR;
+            } else if (req_len == 10 && req_oid[8] == 27) {
+                if (_t137_lose_owner_trig) {
+                    if (_t137_lose_owner_trig->flags &
+                        MTE_TRIGGER_FLAG_OWN_SESSION)
+                        netsnmp_iquery_close_session(
+                            &_t137_lose_owner_trig->session);
+                    else
+                        _t137_lose_owner_trig->session = NULL;
+                    _t137_lose_owner_trig->flags &=
+                        ~MTE_TRIGGER_FLAG_OWN_SESSION;
+                    _t137_lose_owner_trig->flags |= MTE_TRIGGER_FLAG_NO_OWNER;
+                    _t137_lose_owner_trig = NULL;
+                }
+                val = 10;
+                snmp_pdu_add_variable(resp, req_oid, req_len, ASN_INTEGER,
+                                      &val, sizeof(val));
+            } else if (req_len == 9 && req_oid[7] == 3) {
+                _t137_sysut_queries++;
+                if (_t137_phase == 95) {
+                    resp->errstat = SNMP_ERR_GENERR;
+                } else {
+                    val = 100;
+                    snmp_pdu_add_variable(resp, req_oid, req_len,
+                                          ASN_TIMETICKS, &val, sizeof(val));
+                }
             } else if (_t137_phase == 96 && req_len == 10 && req_oid[8] == 24) {
                 resp->errstat = SNMP_ERR_GENERR;
             } else if (req_len == 10 && req_oid[8] == 25) {
@@ -2618,6 +2653,161 @@ test_main(void)
                 mteEvent_removeEntry(ev_re);
             if (tr_re)
                 mteTrigger_removeEntry(tr_re);
+        }
+
+        /*
+         * Re-entrant query stripping trigger owner or disabling trigger must
+         * abort before sysUpTime / discont queries or sampling updates.
+         */
+        {
+            static const oid lose_oid[] = {
+                1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 27, 0
+            };
+            netsnmp_tdata_row *tr_lo;
+            netsnmp_session *s_lo;
+
+            tr_lo = mteTrigger_createEntry("o137", "lo_trig", 0);
+            s_lo = netsnmp_callback_open(srv->local_port, NULL, NULL, NULL);
+            if (tr_lo && tr_lo->data && s_lo) {
+                struct mteTrigger *tl = (struct mteTrigger *)tr_lo->data;
+
+                s_lo->timeout = 50000;
+                s_lo->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+                s_lo->version = SNMP_VERSION_2c;
+                free(s_lo->community);
+                s_lo->community = (u_char *)strdup("public");
+                s_lo->community_len = 6;
+#else
+                s_lo->version = SNMP_VERSION_3;
+                s_lo->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+                s_lo->securityName = strdup("t137");
+                s_lo->securityNameLen = 4;
+#endif
+                tl->session = s_lo;
+                s_lo = NULL;
+                tl->mteTriggerTest = MTE_TRIGGER_EXISTENCE;
+                tl->mteTExTest = MTE_EXIST_PRESENT;
+                tl->mteTExStartup = MTE_EXIST_PRESENT;
+                memcpy(tl->mteTriggerValueID, lose_oid, sizeof(lose_oid));
+                tl->mteTriggerValueID_len = OID_LENGTH(lose_oid);
+                tl->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_ENABLED |
+                            MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID |
+                            MTE_TRIGGER_FLAG_OWN_SESSION;
+
+                _t137_sysut_queries = 0;
+                _t137_lose_owner_trig = tl;
+                mteTrigger_run(0, tl);
+                OK(_t137_lose_owner_trig == NULL && _t137_sysut_queries == 0 &&
+                   tl->old_results == NULL &&
+                   !(tl->flags & MTE_TRIGGER_FLAG_SAMPLED),
+                   "re-entrant owner loss in trigger query aborts before sysUpTime");
+
+                /* Re-entrant disable during value query aborts before sysUpTime/SAMPLED */
+                tl->flags = MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_ENABLED |
+                            MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_VALID |
+                            MTE_TRIGGER_FLAG_FIXED;
+                tl->session = cli;
+                _t137_sysut_queries = 0;
+                _t137_self_dis_trig = tl;
+                {
+                    static const oid sd25_oid[] = {
+                        1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 25, 0
+                    };
+                    memcpy(tl->mteTriggerValueID, sd25_oid, sizeof(sd25_oid));
+                    tl->mteTriggerValueID_len = OID_LENGTH(sd25_oid);
+                }
+                mteTrigger_run(0, tl);
+                OK(_t137_self_dis_trig == NULL && _t137_sysut_queries == 0 &&
+                   tl->old_results == NULL &&
+                   !(tl->flags & MTE_TRIGGER_FLAG_SAMPLED) &&
+                   !(tl->flags & MTE_TRIGGER_FLAG_ENABLED),
+                   "re-entrant disable in value query aborts before sysUpTime/SAMPLED");
+                _t137_self_dis_trig = NULL;
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+                /*
+                 * Re-entrant mteTrigger_disable() or NO_OWNER during startup
+                 * mteEvent_fire() must abort subsequent trigger evaluations and
+                 * leave old_results / SAMPLED untouched.
+                 */
+                {
+                    static const oid set_oid[] = {
+                        1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 99, 0
+                    };
+                    static const oid val29_oid[] = {
+                        1, 3, 6, 1, 4, 1, T137_ENT_SUBID, 99, 29, 0
+                    };
+                    netsnmp_tdata_row *ev_ab;
+
+                    ev_ab = mteEvent_createEntry("o137", "ab_ev", 0);
+                    if (ev_ab && ev_ab->data) {
+                        struct mteEvent *eab = (struct mteEvent *)ev_ab->data;
+
+                        eab->mteEventActions = MTE_EVENT_SET;
+                        memcpy(eab->mteSetOID, set_oid, sizeof(set_oid));
+                        eab->mteSetOID_len = OID_LENGTH(set_oid);
+                        eab->mteSetValue = 1;
+                        eab->session = cli;
+                        eab->flags |= MTE_EVENT_FLAG_ENABLED |
+                                      MTE_EVENT_FLAG_ACTIVE |
+                                      MTE_EVENT_FLAG_VALID |
+                                      MTE_EVENT_FLAG_FIXED;
+
+                        mteTrigger_disable(tl);
+                        memcpy(tl->mteTriggerValueID, val29_oid,
+                               sizeof(val29_oid));
+                        tl->mteTriggerValueID_len = OID_LENGTH(val29_oid);
+                        tl->mteTriggerTest = MTE_TRIGGER_EXISTENCE |
+                                             MTE_TRIGGER_BOOLEAN;
+                        tl->mteTExTest = MTE_EXIST_PRESENT;
+                        tl->mteTExStartup = MTE_EXIST_PRESENT;
+                        strlcpy(tl->mteTExEvOwner, "o137",
+                                sizeof(tl->mteTExEvOwner));
+                        strlcpy(tl->mteTExEvent, "ab_ev",
+                                sizeof(tl->mteTExEvent));
+                        tl->mteTBoolComparison = MTE_BOOL_EQUAL;
+                        tl->mteTBoolValue = 90;
+                        tl->flags = MTE_TRIGGER_FLAG_ENABLED |
+                                    MTE_TRIGGER_FLAG_ACTIVE |
+                                    MTE_TRIGGER_FLAG_VALID |
+                                    MTE_TRIGGER_FLAG_FIXED |
+                                    MTE_TRIGGER_FLAG_BSTART;
+                        strlcpy(tl->mteTBoolEvOwner, "o137",
+                                sizeof(tl->mteTBoolEvOwner));
+                        strlcpy(tl->mteTBoolEvent, "ab_ev",
+                                sizeof(tl->mteTBoolEvent));
+
+                        _t137_phase = 0;
+                        _t137_set_calls = 0;
+                        _t137_dis_only_trig = tl;
+                        mteTrigger_run(0, tl);
+                        OK(_t137_dis_only_trig == NULL &&
+                           _t137_set_calls == 1 && tl->old_results == NULL &&
+                           !(tl->flags & MTE_TRIGGER_FLAG_SAMPLED),
+                           "startup mteTrigger_disable() during mteEvent_fire aborts cleanly");
+                        _t137_dis_only_trig = NULL;
+
+                        mteTrigger_disable(tl);
+                        _t137_set_calls = 0;
+                        _t137_set_lose_owner_trig = tl;
+                        mteTrigger_run(0, tl);
+                        OK(_t137_set_lose_owner_trig == NULL &&
+                           _t137_set_calls == 1 && tl->old_results == NULL &&
+                           !(tl->flags & MTE_TRIGGER_FLAG_SAMPLED),
+                           "startup NO_OWNER during mteEvent_fire aborts cleanly");
+                        _t137_set_lose_owner_trig = NULL;
+
+                        mteEvent_removeEntry(ev_ab);
+                    }
+                }
+#endif
+            }
+            _t137_lose_owner_trig = NULL;
+            if (s_lo)
+                snmp_close(s_lo);
+            if (tr_lo)
+                mteTrigger_removeEntry(tr_lo);
         }
     }
 

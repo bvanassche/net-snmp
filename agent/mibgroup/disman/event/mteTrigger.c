@@ -536,6 +536,18 @@ _mteTrigger_discont_changed(const struct mteTrigger *entry,
     return *dv1->val.integer != *dv2->val.integer;
 }
 
+static int
+_mteTrigger_run_aborted(const struct mteTrigger *entry)
+{
+    return !entry || entry->deleted ||
+        (entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
+        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
+        (entry->flags & (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                         MTE_TRIGGER_FLAG_VALID)) !=
+        (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+         MTE_TRIGGER_FLAG_VALID);
+}
+
 static void
 _mteTrigger_run_entry(struct mteTrigger *entry)
 {
@@ -555,11 +567,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
 
     memset(&sysUT_var, 0, sizeof(netsnmp_variable_list));
 
-    if ((entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
-        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
-        !(entry->flags & MTE_TRIGGER_FLAG_ENABLED ) ||
-        !(entry->flags & MTE_TRIGGER_FLAG_ACTIVE  ) ||
-        !(entry->flags & MTE_TRIGGER_FLAG_VALID  )) {
+    if (_mteTrigger_run_aborted(entry)) {
         return;
     }
 
@@ -595,7 +603,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
     } else {
         n = netsnmp_query_get(  var, entry->session );
     }
-    if (entry->deleted)
+    if (_mteTrigger_run_aborted(entry))
         goto out;
     if ( n != SNMP_ERR_NOERROR ) {
         DEBUGMSGTL(( "disman:event:trigger:monitor", "Trigger query (%s) failed: %d\n",
@@ -643,7 +651,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
         snmp_set_var_objid(&sysUT_var, _sysUpTime_instance,
                            _sysUpTime_inst_len);
         n = netsnmp_query_get(&sysUT_var, entry->session);
-        if (entry->deleted)
+        if (_mteTrigger_run_aborted(entry))
             goto out;
         if (n != SNMP_ERR_NOERROR || !sysUT_var.val.integer) {
             _mteTrigger_failure("failed to retrieve mteTrigger sysUpTime");
@@ -675,7 +683,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
             } else {
                 n = netsnmp_query_get(dvar, entry->session);
             }
-            if (entry->deleted)
+            if (_mteTrigger_run_aborted(entry))
                 goto out;
             if (n != SNMP_ERR_NOERROR) {
                 _mteTrigger_failure("failed to run mteTrigger delta query");
@@ -895,10 +903,7 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
      *   (Even if the trigger matched, nothing would be done anyway).
      */
 #define _MTE_ENTRY_ABORTED(e, res, dd)                              \
-    ((e)->deleted ||                                                 \
-     ((e)->flags & (MTE_TRIGGER_FLAG_ENABLED |                       \
-                    MTE_TRIGGER_FLAG_ACTIVE)) !=                     \
-     (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE) ||         \
+    (_mteTrigger_run_aborted(e) || !(e)->mteTriggerFired ||          \
      (e)->old_results != (res) || (e)->old_deltaDs != (dd))
 
     orig_old_res = entry->old_results;
