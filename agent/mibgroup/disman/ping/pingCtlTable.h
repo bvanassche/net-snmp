@@ -94,8 +94,14 @@
 # include <linux/errqueue.h>
 #endif
 
-#include <netinet/ip6.h>
-#include <netinet/icmp6.h>
+#ifdef NETSNMP_ENABLE_IPV6
+#ifdef HAVE_NETINET_IP6_H
+# include <netinet/ip6.h>
+#endif
+#ifdef HAVE_NETINET_ICMP6_H
+# include <netinet/icmp6.h>
+#endif
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 
 /*
@@ -394,23 +400,24 @@ unsigned long   round_double(double);
 #define MULTICAST_TTL		0x002
 #define MULTICAST_IF		0x004
 
+#ifdef NETSNMP_ENABLE_IPV6
 int             __schedule_exit(int, long *, long *);
 int             pinger(int, int, int, char *, struct sockaddr_in6 *, int *,
                        int, int, int, int, int, char *, int *, int *,
-                       int *, int *, __u16 *, long *, long *, long *,
+                       int *, int *, uint16_t *, long *, long *, long *,
                        long *, int *, int *, int *, struct timeval *);
 void            sock_setbufs(int, int, int);
 void            setup(int, int, int, int, int, int, int, char *, int *,
                       struct timeval *, int *, int *);
-void            main_loop(struct pingCtlTable_data *, int, int, __u8 *,
+void            main_loop(struct pingCtlTable_data *, int, int, uint8_t *,
                           int, int, char *, struct sockaddr_in6 *, int,
                           int, char *, int, int, int, int, char *, int *,
                           struct timeval *, int *, int *);
 int             gather_statistics(int *, struct pingCtlTable_data *,
-                                  __u8 *, int, __u16, int, int,
+                                  uint8_t *, int, uint16_t, int, int,
                                   struct timeval *, time_t, int *, int,
                                   int, char *, int, int, int, char *,
-                                  int *, __u16 *, long *, long *, long *,
+                                  int *, uint16_t *, long *, long *, long *,
                                   long *, long *, long *, long long *,
                                   long long *, int *, int *, int *);
 void            finish(int, char *, int, int, int *, struct timeval *,
@@ -419,9 +426,6 @@ void            finish(int, char *, int, int, int *, struct timeval *,
                        int *, struct timeval *);
 void            status(int, int *, long *, long *, long *, long *, long *,
                        long long *, long long *);
-size_t          inet6_srcrt_space(int, int);
-struct cmsghdr *inet6_srcrt_init(void *, int);
-int             inet6_srcrt_add(struct cmsghdr *, const struct in6_addr *);
 int             receive_error_msg(int, struct sockaddr_in6 *, int, int *,
                                   long *);
 int             send_v6(int, int, char *, struct sockaddr_in6 *, int, int,
@@ -430,10 +434,11 @@ int             parse_reply(int *, struct pingCtlTable_data *,
                             struct msghdr *, int, void *, struct timeval *,
                             time_t, int, struct sockaddr_in6 *, int *, int,
                             int, int, int, int, char *, int *, int *,
-                            __u16 *, long *, long *, long *, long *,
+                            uint16_t *, long *, long *, long *, long *,
                             long *, long *, long *, long long *,
                             long long *, int *, int *, int *);
 void            install_filter(int, int *);
+#endif /* NETSNMP_ENABLE_IPV6 */
 
 #endif
 /*

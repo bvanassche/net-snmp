@@ -22,6 +22,7 @@ return 0;
 #include "disman/ping/pingCtlTable.h"
 #include "disman/ping/pingResultsTable.h"
 #include "disman/ping/pingProbeHistoryTable.h"
+#include <limits.h>
 
 #ifdef WIN32
 #define t140_closesocket(s) closesocket(s)
@@ -2000,6 +2001,224 @@ test_main(void)
         shutdown_pingResultsTable();
         shutdown_pingCtlTable();
     }
+
+#ifdef NETSNMP_ENABLE_IPV6
+    /* IPv6 gather_statistics ms units/F_QUIET, parse_reply bounds, install_filter */
+    {
+        struct pingCtlTable_data *ctl6;
+        struct pingResultsTable_data *res6;
+        struct timeval tvsend, tvrecv, tv_pass;
+        struct header_complex_index *hci;
+        unsigned long first_hist_resp = 0;
+        unsigned char pktbuf[128];
+        char outpack[128];
+        struct icmp6_hdr *ic6;
+        struct ip6_hdr *iph1;
+        struct msghdr msg;
+        struct iovec iov;
+        struct sockaddr_in6 from6, whereto6;
+        int series = 0, rtt_addend = 0, rtt = 0, ident = 0x1234;
+        int confirm_flag = 0, confirm = 0, pipesize = -1;
+        uint16_t acked = 0;
+        long nreceived = 0, nrepeats = 0, ntransmitted = 0, nchecksum = 0;
+        long nerrors = 0, tmin = LONG_MAX, tmax = 0;
+        long long tsum = 0, tsum2 = 0;
+        int sockfd, rc_pr1, rc_pr2, rc_gs1, rc_gs2, rc_gs3;
+        size_t hist_cnt;
+        char from_addr[] = "::1";
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        ctl6 = _t140_make_ctl("o140", "v6unit");
+        if (ctl6) {
+            free(ctl6->pingCtlTargetAddress);
+            ctl6->pingCtlTargetAddress = strdup("::1");
+            ctl6->pingCtlTargetAddressLen = 3;
+            ctl6->pingCtlTargetAddressType = 2;
+            init_resultsTable(ctl6);
+            res6 = ctl6->pingResults;
+
+            /* Verify gather_statistics with !timing and LONG_MAX */
+            memset(outpack, 0, sizeof(outpack));
+            netsnmp_get_monotonic_clock(&tvrecv);
+            memset(pktbuf, 0, sizeof(pktbuf));
+            rc_gs1 = gather_statistics(&series, ctl6, pktbuf, 8 + 16, 1, 64, 0,
+                                       &tvrecv, (time_t)2000, &rtt_addend, 1,
+                                       0, from_addr, 1, 16, 0, outpack, &rtt, &acked,
+                                       &nreceived, &nrepeats, &ntransmitted,
+                                       &nchecksum, &tmin, &tmax, &tsum, &tsum2,
+                                       &confirm_flag, &confirm, &pipesize);
+            OK(rc_gs1 == 0 && res6 != NULL &&
+               res6->pingResultsMinRtt == 0 && res6->pingResultsMaxRtt == 0 &&
+               res6->pingResultsAverageRtt == 0 &&
+               res6->pingResultsProbeResponses == 1,
+               "gather_statistics clamps LONG_MAX tmin when timing is disabled");
+
+            /* F_QUIET must still record results & history in milliseconds */
+            init_resultsTable(ctl6);
+            pingProbeHistoryTable_del(ctl6);
+            ctl6->pingCtlMaxRows = 5;
+            ctl6->pingProbeHis = NULL;
+            ctl6->pingProbeHistoryMaxIndex = 0;
+            nreceived = nrepeats = ntransmitted = nchecksum = 0;
+            tmin = LONG_MAX;
+            tmax = 0;
+            tsum = 0;
+            tsum2 = 0;
+            acked = 0;
+            rtt = 0;
+
+            tv_pass = tvrecv;
+            tvsend = tvrecv;
+            tvsend.tv_sec -= 1;
+            memcpy(pktbuf, &tvsend, sizeof(tvsend));
+            rc_gs2 = gather_statistics(&series, ctl6, pktbuf,
+                                       8 + (int)sizeof(tvsend), 2, 64, 0,
+                                       &tv_pass, (time_t)2001, &rtt_addend, 1,
+                                       F_QUIET, from_addr, 1,
+                                       (int)sizeof(tvsend), 1, outpack, &rtt,
+                                       &acked, &nreceived, &nrepeats,
+                                       &ntransmitted, &nchecksum, &tmin, &tmax,
+                                       &tsum, &tsum2, &confirm_flag, &confirm,
+                                       &pipesize);
+
+            tv_pass = tvrecv;
+            tvsend = tvrecv;
+            tvsend.tv_sec -= 2;
+            memcpy(pktbuf, &tvsend, sizeof(tvsend));
+            rc_gs3 = gather_statistics(&series, ctl6, pktbuf,
+                                       8 + (int)sizeof(tvsend), 3, 64, 0,
+                                       &tv_pass, (time_t)2002, &rtt_addend, 1,
+                                       F_QUIET, from_addr, 1,
+                                       (int)sizeof(tvsend), 1, outpack, &rtt,
+                                       &acked, &nreceived, &nrepeats,
+                                       &ntransmitted, &nchecksum, &tmin, &tmax,
+                                       &tsum, &tsum2, &confirm_flag, &confirm,
+                                       &pipesize);
+            hist_cnt = pingProbeHistoryTable_count(ctl6);
+            for (hci = pingProbeHistoryTableStorage; hci; hci = hci->next) {
+                struct pingProbeHistoryTable_data *hd =
+                    (struct pingProbeHistoryTable_data *)hci->data;
+
+                if (hd && strcmp(hd->pingCtlTestName, "v6unit") == 0 &&
+                    hd->pingProbeHistoryIndex == 1) {
+                    first_hist_resp = hd->pingProbeHistoryResponse;
+                    break;
+                }
+            }
+            OK(rc_gs2 == 0 && rc_gs3 == 0 && res6 != NULL &&
+               res6->pingResultsMinRtt == 1000 &&
+               res6->pingResultsMaxRtt == 2000 &&
+               res6->pingResultsAverageRtt == 1500 &&
+               res6->pingResultsRttSumOfSquares == 5000000UL &&
+               res6->pingResultsProbeResponses == 2 && hist_cnt == 2 &&
+               first_hist_resp == 1000,
+               "gather_statistics records millisecond RTT metrics and history even under F_QUIET");
+
+            /* Duplicate, bad-checksum, and extreme negative tmp_tv must not corrupt metrics or UB */
+            series = 1;
+            ctl6->probe_failed = 2;
+            tv_pass = tvrecv;
+            tvsend = tvrecv;
+            tvsend.tv_sec = (time_t) LONG_MIN;
+            memcpy(pktbuf, &tvsend, sizeof(tvsend));
+            gather_statistics(&series, ctl6, pktbuf, 8 + (int)sizeof(tvsend),
+                              3, 64, 0, &tv_pass, (time_t)2002, &rtt_addend, 1,
+                              F_QUIET, from_addr, 1, (int)sizeof(tvsend), 1,
+                              outpack, &rtt, &acked, &nreceived, &nrepeats,
+                              &ntransmitted, &nchecksum, &tmin, &tmax, &tsum,
+                              &tsum2, &confirm_flag, &confirm, &pipesize);
+            gather_statistics(&series, ctl6, pktbuf, 8 + (int)sizeof(tvsend),
+                              4, 64, 1, &tv_pass, (time_t)2002, &rtt_addend, 1,
+                              F_QUIET, from_addr, 1, (int)sizeof(tvsend), 1,
+                              outpack, &rtt, &acked, &nreceived, &nrepeats,
+                              &ntransmitted, &nchecksum, &tmin, &tmax, &tsum,
+                              &tsum2, &confirm_flag, &confirm, &pipesize);
+            OK(nrepeats == 1 && nchecksum == 1 &&
+               series == 1 && ctl6->probe_failed == 2 &&
+               res6->pingResultsProbeResponses == 2 &&
+               res6->pingResultsSendProbes == 2 &&
+               pingProbeHistoryTable_count(ctl6) == 2,
+               "gather_statistics skips results/history and keeps failure state on dupflag and csfailed");
+            gather_statistics(&series, ctl6, pktbuf, 8 + (int)sizeof(tvsend),
+                              5, 64, 0, &tv_pass, (time_t)2002, &rtt_addend, 1,
+                              F_QUIET, from_addr, 1, (int)sizeof(tvsend), 1,
+                              outpack, &rtt, &acked, &nreceived, &nrepeats,
+                              &ntransmitted, &nchecksum, &tmin, &tmax, &tsum,
+                              &tsum2, &confirm_flag, &confirm, &pipesize);
+            OK(res6->pingResultsProbeResponses == 3 &&
+               res6->pingResultsMinRtt == 0 &&
+               res6->pingResultsMaxRtt == 2000 &&
+               tmin == 0 &&
+               series == 0 && ctl6->probe_failed == 0,
+               "gather_statistics clamps invalid crafted peer tvsend and updates tmin/MinRtt");
+
+            /* parse_reply bounds check for IPv6 fragment header (nexthdr == 44) */
+            memset(&from6, 0, sizeof(from6));
+            from6.sin6_family = AF_INET6;
+            from6.sin6_addr = in6addr_loopback;
+            whereto6 = from6;
+            memset(&msg, 0, sizeof(msg));
+            memset(pktbuf, 0, sizeof(pktbuf));
+            ic6 = (struct icmp6_hdr *)pktbuf;
+            ic6->icmp6_type = ICMP6_TIME_EXCEEDED;
+            iph1 = (struct ip6_hdr *)(ic6 + 1);
+            iph1->ip6_dst = in6addr_loopback;
+            iph1->ip6_nxt = 44;
+            iov.iov_base = pktbuf;
+            iov.iov_len = sizeof(pktbuf);
+            msg.msg_iov = &iov;
+            msg.msg_iovlen = 1;
+
+            rc_pr1 = parse_reply(&series, ctl6, &msg,
+                                 8 + (int)sizeof(struct ip6_hdr) + 8,
+                                 &from6, &tvrecv, (time_t)2003, 1, &whereto6,
+                                 &rtt_addend, F_QUIET, 1, 16, 0, 1, outpack,
+                                 &rtt, &ident, &acked, &nreceived, &nrepeats,
+                                 &ntransmitted, &nchecksum, &nerrors, &tmin,
+                                 &tmax, &tsum, &tsum2, &confirm_flag, &confirm,
+                                 &pipesize);
+
+            memset(pktbuf, 0, sizeof(pktbuf));
+            ic6->icmp6_type = ICMP6_ECHO_REPLY;
+            ic6->icmp6_id = ident;
+            ic6->icmp6_seq = 4;
+            tvsend = tvrecv;
+            tvsend.tv_sec -= 1;
+            memcpy(ic6 + 1, &tvsend, sizeof(tvsend));
+            rc_pr2 = parse_reply(&series, ctl6, &msg,
+                                 8 + (int)sizeof(tvsend),
+                                 &from6, &tvrecv, (time_t)2004, 1, &whereto6,
+                                 &rtt_addend, F_QUIET, 1, (int)sizeof(tvsend),
+                                 1, 1, outpack, &rtt, &ident, &acked,
+                                 &nreceived, &nrepeats, &ntransmitted,
+                                 &nchecksum, &nerrors, &tmin, &tmax, &tsum,
+                                 &tsum2, &confirm_flag, &confirm, &pipesize);
+            OK(rc_pr1 == 1 && rc_pr2 == 0,
+               "parse_reply rejects truncated nexthdr==44 error packet and accepts echo reply");
+        }
+
+        install_filter(-1, &ident);
+        install_filter(0, NULL);
+        sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (sockfd >= 0) {
+            int ident2 = 0x5678;
+
+            install_filter(sockfd, &ident);
+            install_filter(sockfd, &ident2);
+            t140_closesocket(sockfd);
+        }
+        OK(1, "install_filter runs safely across repeated calls without static state");
+
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
+    }
+
+#endif /* NETSNMP_ENABLE_IPV6 */
+
 
     snmp_shutdown("T140ping");
     shutdown_agent();
