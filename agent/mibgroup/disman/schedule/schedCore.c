@@ -113,8 +113,11 @@ sched_callback( unsigned int reg, void *magic )
     entry->has_last_run_mono = 1;
     entry->in_use++;
     entry->schedLastRun = time(NULL);
-    if (entry->schedType == SCHED_TYPE_ONESHOT)
+    if (entry->schedType == SCHED_TYPE_ONESHOT) {
         entry->flags |= SCHEDULE_FLAG_DONE;
+        if (entry->schedStorageType == ST_NONVOLATILE)
+            snmp_store_needed(NULL);
+    }
     entry->schedTriggers++;
 
     DEBUGMSGTL(( "disman:schedule:callback", "assignment "));

@@ -31,6 +31,19 @@ static int  _t136_cb_calls;
 static int  _t136_drop_resp;
 
 static int
+_t136_store_cb(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    int *cnt = (int *)clientarg;
+
+    (void)majorID;
+    (void)minorID;
+    (void)serverarg;
+    if (cnt)
+        (*cnt)++;
+    return 0;
+}
+
+static int
 _t136_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
              void *magic)
 {
@@ -487,6 +500,26 @@ init_schedTable();
             _t136_drop_resp = 0;
             OK(ce->schedFailures == 1 && ce->schedLastFailure == -1,
                "sched_callback maps STAT_TIMEOUT to noResponse(-1) in schedLastFailure");
+
+            {
+                int store_calls = 0;
+
+                snmp_store_if_needed();
+                snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                                       SNMP_CALLBACK_STORE_DATA,
+                                       _t136_store_cb, &store_calls);
+                ce->schedType = SCHED_TYPE_ONESHOT;
+                ce->schedStorageType = ST_NONVOLATILE;
+                ce->flags &= ~SCHEDULE_FLAG_DONE;
+                ce->session->timeout = 50000;
+                sched_callback(0, ce);
+                snmp_store_if_needed();
+                snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                         SNMP_CALLBACK_STORE_DATA,
+                                         _t136_store_cb, &store_calls, 1);
+                OK((ce->flags & SCHEDULE_FLAG_DONE) != 0 && store_calls == 1,
+                   "sched_callback calls snmp_store_needed when ST_NONVOLATILE oneshot completes");
+            }
         }
         if (cli)
             snmp_close(cli);
