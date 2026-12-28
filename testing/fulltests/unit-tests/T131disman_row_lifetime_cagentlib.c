@@ -2545,6 +2545,48 @@ test_main(void)
         }
 #endif
 
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        /*
+         * 3b2. sched_callback() must not issue a SET while another SET is
+         *      being processed.
+         */
+        cli_ss = _t131_open_cb_client(ag_srv);
+        srow = schedTable_createEntry("o131", "sched_defer");
+        if (srow && srow->data && cli_ss) {
+            extern netsnmp_agent_session *netsnmp_processing_set;
+            netsnmp_agent_session dummy_set;
+
+            sched = (struct schedTable_entry *)srow->data;
+            sched->schedType = SCHED_TYPE_PERIODIC;
+            sched->schedInterval = 60;
+            memcpy(sched->schedVariable, sched_oid, sizeof(sched_oid));
+            sched->schedVariable_len = OID_LENGTH(sched_oid);
+            sched->schedValue = 5;
+            sched->session = cli_ss;
+            sched->flags |= SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                            SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_OWN_SESSION;
+            memset(&ctx, 0, sizeof(ctx));
+            memset(&dummy_set, 0, sizeof(dummy_set));
+            _t131_srv_calls = 0;
+            netsnmp_processing_set = &dummy_set;
+            sched_callback(0, sched);
+            netsnmp_processing_set = NULL;
+            OK(_t131_srv_calls == 0 && sched->schedTriggers == 0 &&
+               sched->schedCallbackID != 0,
+               "sched_callback defers execution during netsnmp_processing_set");
+            sched_callback(sched->schedCallbackID, sched);
+            OK(_t131_srv_calls == 1 && sched->schedTriggers == 1,
+               "sched_callback executes once netsnmp_processing_set clears");
+            schedTable_removeEntry(srow);
+        } else {
+            OK(0, "setup sched_callback deferral test");
+            if (srow)
+                schedTable_removeEntry(srow);
+            if (cli_ss)
+                snmp_close(cli_ss);
+        }
+#endif
+
         /*
          * 3c. Dynamic (non-ST_READONLY) schedTable entry with NULL session
          *     must never fall back to the default query session.

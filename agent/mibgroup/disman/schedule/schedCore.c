@@ -8,6 +8,7 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include <limits.h>
+#include "agent_global_vars.h"
 #include "disman/schedule/schedCore.h"
 #include "utilities/iquery.h"
 
@@ -147,6 +148,20 @@ sched_callback( unsigned int reg, void *magic )
          (entry->flags & SCHEDULE_FLAG_DONE)) ||
         (entry->schedStorageType != ST_READONLY && !entry->session))
         return;
+    if (netsnmp_processing_set) {
+        DEBUGMSGTL(("disman:schedule:callback",
+                    "Deferring schedule (%s, %s) while netsnmp_processing_set\n",
+                    entry->schedOwner, entry->schedName));
+        if (entry->schedCallbackID)
+            snmp_alarm_unregister(entry->schedCallbackID);
+        entry->schedCallbackID =
+            snmp_alarm_register(1, 0, sched_callback, entry);
+        if (!entry->schedCallbackID)
+            DEBUGMSGTL(("disman:schedule:callback",
+                        "Failed to defer schedule (%s, %s)\n",
+                        entry->schedOwner, entry->schedName));
+        return;
+    }
 
     netsnmp_get_monotonic_clock(&entry->schedLastRunMono);
     entry->has_last_run_mono = 1;
