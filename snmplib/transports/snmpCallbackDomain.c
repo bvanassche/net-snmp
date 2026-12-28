@@ -629,6 +629,10 @@ netsnmp_callback_hook_build(netsnmp_session * sp,
     case SNMP_VERSION_2c:
 #endif
     case SNMP_VERSION_3:
+        /* An empty but non-NULL context name selects the default context. */
+        if (pdu->contextName && pdu->contextName[0] == '\0' &&
+            pdu->contextNameLen == 0)
+            break;
         if (_callback_copy_str_field(sp, &pdu->contextName,
                                      &pdu->contextNameLen,
                                      sp->contextName,

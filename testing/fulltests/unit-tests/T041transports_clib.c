@@ -268,6 +268,23 @@ run_t041(void)
                  seen.secName ? seen.secName : "(null)", seen.secNameLen,
                  seen.ctxName ? seen.ctxName : "(null)", seen.ctxNameLen));
 
+            /* An explicit empty context must not be replaced */
+            pdu = snmp_pdu_create(SNMP_MSG_TRAP2);
+            pdu->version = SNMP_VERSION_2c;
+            pdu->contextName = strdup("");
+            rc = snmp_send(cli_ss, pdu);
+            if (rc == 0)
+                snmp_free_pdu(pdu);
+            FD_ZERO(&fds);
+            tv.tv_sec = 0;
+            tv.tv_usec = 100000;
+            block = 0;
+            snmp_select_info(&numfds, &fds, &tv, &block);
+            if (select(numfds, &fds, NULL, NULL, &tv) > 0)
+                snmp_read(&fds);
+            OK(rc != 0 && seen.called == 2 && seen.ctxNameLen == 0,
+               "callback transport preserves an explicit empty contextName");
+
             /* Non-SNMP (e.g. AGENTX_VERSION_1 == 193) PDUs must not inherit session defContext */
             cli_ss->version = 193;
             pdu = snmp_pdu_create(SNMP_MSG_TRAP2);
@@ -284,7 +301,7 @@ run_t041(void)
             snmp_select_info(&numfds, &fds, &tv, &block);
             if (select(numfds, &fds, NULL, NULL, &tv) > 0)
                 snmp_read(&fds);
-            OK(seen.called == 2 && seen.ctxName == NULL &&
+            OK(seen.called == 3 && seen.ctxName == NULL &&
                seen.ctxNameLen == 0,
                "callback transport does not copy contextName to AGENTX_VERSION_1 PDUs");
         }
