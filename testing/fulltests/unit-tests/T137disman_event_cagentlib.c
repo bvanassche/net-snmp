@@ -2520,6 +2520,19 @@ test_main(void)
         OK(CONTAINER_SIZE(trigger_table_data->container) == before,
            "parse_mteMonitor rejects invalid boolean operators and values");
 
+        parse_mteMonitor("monitor", "-D dcomb .1.3.6.1.2.1.1.3.0 > 5");
+        parse_mteMonitor("monitor", "dcomb .1.3.6.1.2.1.1.3.0 10 20 1 2");
+        for (row = netsnmp_tdata_row_first(trigger_table_data); row;
+             row = netsnmp_tdata_row_next(trigger_table_data, row)) {
+            te = (struct mteTrigger *)row->data;
+            if (te && strcmp(te->mteTName, "dcomb") == 0)
+                break;
+        }
+        OK(row && te->mteTriggerTest == MTE_TRIGGER_BOOLEAN,
+           "parse_mteMonitor rejects delta thresholds for a delta trigger");
+        if (row)
+            mteTrigger_removeEntry(row);
+
         parse_mteMonitor("monitor", "th1 .1.3.6.1.2.1.1.3.0 10x 20");
         parse_mteMonitor("monitor", "th2 .1.3.6.1.2.1.1.3.0 10 abc");
         parse_mteMonitor("monitor", "th3 .1.3.6.1.2.1.1.3.0 10 20 x 40");
@@ -3324,6 +3337,55 @@ test_main(void)
            objects_table_data == NULL,
            "Event core and conf shutdown free unused containers cleanly");
     }
+#if defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE) && defined(USING_DISMAN_EVENT_MTETRIGGER_MODULE)
+    /*
+     * Combining monitor directives preserves discontinuity flags and rejects
+     * delta sampling combined with delta thresholds in either order.
+     */
+    {
+        netsnmp_tdata_row *mrow;
+        struct mteTrigger *mt;
+        netsnmp_session *saved_def = netsnmp_query_get_default_session_unchecked();
+        netsnmp_session *fake_def = netsnmp_iquery_user_session("t137_def");
+
+        if (fake_def) {
+            netsnmp_query_set_default_session(fake_def);
+            init_mteTriggerConf();
+            parse_mteMonitor("monitor",
+                "-d .1.3.6.1.2.1.2.2.1.19 comb_d .1.3.6.1.2.1.2.2.1.10 > 5");
+            parse_mteMonitor("monitor",
+                "-di .1.3.6.1.2.1.1.3.0 comb_d != .1.3.6.1.2.1.2.2.1.10");
+            mrow = netsnmp_tdata_row_first(trigger_table_data);
+            mt = mrow ? (struct mteTrigger *)mrow->data : NULL;
+            OK(mt != NULL &&
+               (mt->flags & MTE_TRIGGER_FLAG_SYSUPT) != 0 &&
+               (mt->flags & MTE_TRIGGER_FLAG_DWILD) == 0,
+               "monitor -di overrides earlier -d SYSUPT and DWILD flags");
+            parse_mteMonitor("monitor",
+                "-t comb_dt .1.3.6.1.2.1.2.2.1.10 1 2 3 4");
+            parse_mteMonitor("monitor",
+                "-D comb_dt .1.3.6.1.2.1.2.2.1.10 != 0");
+            {
+                netsnmp_variable_list ovar, nvar;
+
+                memset(&ovar, 0, sizeof(ovar));
+                memset(&nvar, 0, sizeof(nvar));
+                snmp_set_var_typed_value(&ovar, ASN_OCTET_STR, "snmpd.conf", 10);
+                snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                         "comb_dt", 7);
+                ovar.next_variable = &nvar;
+                mrow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
+                mt = mrow ? (struct mteTrigger *)mrow->data : NULL;
+                OK(mt != NULL && !(mt->flags & MTE_TRIGGER_FLAG_DELTA),
+                   "monitor -D rejected on trigger with existing delta thresholds");
+            }
+            shutdown_mteTriggerConf();
+            shutdown_mteTrigger();
+            netsnmp_query_set_default_session(saved_def);
+            snmp_close(fake_def);
+        }
+    }
+#endif
     snmp_shutdown("T137event");
     shutdown_agent();
     SOCK_CLEANUP;

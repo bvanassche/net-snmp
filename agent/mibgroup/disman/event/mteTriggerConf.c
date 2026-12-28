@@ -292,6 +292,7 @@ parse_mteMonitor(const char *token, const char *line)
     netsnmp_session *sess = NULL;
 
     int    seen_name = 0;
+    int    seen_discont = 0;
     int    have_expr = 0;
     int    dthresh_err = 0;
     char   oid_name_buf[SPRINT_MAX_LEN];
@@ -496,7 +497,10 @@ parse_mteMonitor(const char *token, const char *line)
 
             case 'd':   /* discontinuity OID (implies delta sample) */
                 flags |= MTE_TRIGGER_FLAG_DELTA;
-                if (buf[2] != 'i')
+                seen_discont = 1;
+                if (buf[2] == 'i')
+                    flags &= ~MTE_TRIGGER_FLAG_DWILD;
+                else
                     flags |= MTE_TRIGGER_FLAG_DWILD;
                 memset( oid_name_buf, 0, sizeof(oid_name_buf));
                 memset( doid,         0, sizeof(doid));
@@ -512,6 +516,8 @@ parse_mteMonitor(const char *token, const char *line)
                                        _sysUpTime_instance,
                                        _sysUpTime_inst_len) != 0 )
                     flags &= ~MTE_TRIGGER_FLAG_SYSUPT;
+                else
+                    flags |= MTE_TRIGGER_FLAG_SYSUPT;
                 oid_name_buf[0] = '\0';
                 break;
     
@@ -787,24 +793,62 @@ parse_mteMonitor(const char *token, const char *line)
     entry = _find_typed_mteTrigger_entry( "snmpd.conf", tname+2, test );
     if (!entry)
         goto err;
+    if ((has_delta_thresh && (entry->flags & MTE_TRIGGER_FLAG_DELTA)) ||
+        ((flags & MTE_TRIGGER_FLAG_DELTA) &&
+         (entry->mteTThDRiseEvent[0] != '\0' ||
+          entry->mteTThDFallEvent[0] != '\0'))) {
+        /* Reject combining delta sampling with delta thresholds. */
+        config_perror("Delta-threshold on delta-samples not supported");
+        goto err;
+    }
 
     /*
      *  ... populate the type-independent fields...
      *     (setting the delta discontinuity OID first)
      */
-    if ( (flags & MTE_TRIGGER_FLAG_DELTA) &&
-        !(flags & MTE_TRIGGER_FLAG_SYSUPT)) {
-        memset( entry->mteDeltaDiscontID, 0, sizeof(entry->mteDeltaDiscontID));
-        memcpy( entry->mteDeltaDiscontID, doid, doid_len*sizeof(oid));
-        entry->mteDeltaDiscontID_len = doid_len;
-    }
     if (entry->session && (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION) &&
         entry->session != sess) {
         netsnmp_iquery_close_session(&entry->session);
         entry->flags &= ~MTE_TRIGGER_FLAG_OWN_SESSION;
     }
     entry->session               = sess;
-    entry->flags                |= flags;
+    if (entry->flags & MTE_TRIGGER_FLAG_VALID) {
+        if ((flags & MTE_TRIGGER_FLAG_DELTA) &&
+            !(entry->flags & MTE_TRIGGER_FLAG_DELTA) && !seen_discont)
+            entry->flags = (entry->flags & ~MTE_TRIGGER_FLAG_DWILD) |
+                           MTE_TRIGGER_FLAG_SYSUPT;
+        if (seen_discont) {
+            entry->flags &= ~(MTE_TRIGGER_FLAG_SYSUPT |
+                              MTE_TRIGGER_FLAG_DWILD);
+            entry->flags |= flags & (MTE_TRIGGER_FLAG_SYSUPT |
+                                     MTE_TRIGGER_FLAG_DWILD);
+            if (!(flags & MTE_TRIGGER_FLAG_SYSUPT)) {
+                memset(entry->mteDeltaDiscontID, 0,
+                       sizeof(entry->mteDeltaDiscontID));
+                memcpy(entry->mteDeltaDiscontID, doid,
+                       doid_len * sizeof(oid));
+                entry->mteDeltaDiscontID_len = doid_len;
+            } else {
+                memset(entry->mteDeltaDiscontID, 0,
+                       sizeof(entry->mteDeltaDiscontID));
+                memcpy(entry->mteDeltaDiscontID, _sysUpTime_instance,
+                       _sysUpTime_inst_len * sizeof(oid));
+                entry->mteDeltaDiscontID_len = _sysUpTime_inst_len;
+            }
+        }
+        entry->flags &= ~MTE_TRIGGER_FLAG_VWILD;
+        entry->flags |= flags & ~(MTE_TRIGGER_FLAG_SYSUPT |
+                                  MTE_TRIGGER_FLAG_DWILD);
+    } else {
+        if ((flags & MTE_TRIGGER_FLAG_DELTA) &&
+            !(flags & MTE_TRIGGER_FLAG_SYSUPT)) {
+            memset(entry->mteDeltaDiscontID, 0,
+                   sizeof(entry->mteDeltaDiscontID));
+            memcpy(entry->mteDeltaDiscontID, doid, doid_len * sizeof(oid));
+            entry->mteDeltaDiscontID_len = doid_len;
+        }
+        entry->flags |= flags;
+    }
     entry->mteTriggerTest       |= test;
     entry->mteTriggerFrequency   = repeat;
     entry->mteTriggerValueID_len = name_buf_len;
