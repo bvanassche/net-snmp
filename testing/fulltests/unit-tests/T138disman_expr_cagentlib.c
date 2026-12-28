@@ -3360,6 +3360,35 @@ test_main(void)
             snmp_close(srv);
     }
 
+    /* An active row without expression must be skipped without error */
+    {
+        netsnmp_tdata_row *er = expExpression_createRow("o138", "noexpr", 0);
+        struct expExpression *ee = er ? (struct expExpression *)er->data : NULL;
+        static const oid zero_inst[] = { 0, 0, 0 };
+        netsnmp_variable_list io, in, ii, *res;
+
+        if (ee) {
+            ee->expValueType = EXPVALTYPE_UNSIGNED;
+            ee->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID | EXP_FLAG_FIXED;
+            memset(&io, 0, sizeof(io));
+            memset(&in, 0, sizeof(in));
+            memset(&ii, 0, sizeof(ii));
+            snmp_set_var_typed_value(&io, ASN_OCTET_STR, "o138", 4);
+            snmp_set_var_typed_value(&in, ASN_OCTET_STR, "noexpr", 6);
+            snmp_set_var_typed_value(&ii, ASN_PRIV_IMPLIED_OBJECT_ID,
+                                     zero_inst, sizeof(zero_inst));
+            io.next_variable = &in;
+            in.next_variable = &ii;
+            res = expValueTable_getEntry(&io, MODE_GET,
+                                         COLUMN_EXPVALUEUNSIGNED32VAL);
+            OK(res == NULL && ee->expErrorCount == 0,
+               "expValueTable_getEntry skips an empty expression silently");
+            snmp_free_varbind(res);
+            snmp_reset_var_buffers(&io);
+            expExpression_removeEntry(er);
+        }
+    }
+
     /* DWILD set without expPrefix_len must skip discont query, not drop new_vars */
     {
         static const oid val_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };

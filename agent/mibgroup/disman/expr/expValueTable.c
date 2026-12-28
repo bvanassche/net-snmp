@@ -217,7 +217,7 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
 
         exp = expExpression_getEntry(owner_buf, name_buf);
         DEBUGMSGTL(("disman:expr:val", "using entry (%p)\n", exp));
-        if (!exp ||
+        if (!exp || exp->expExpression[0] == '\0' ||
             (exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) !=
             (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) ||
             exp->expValueType != type) {
@@ -290,7 +290,8 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
     }
 
     while (exp) {
-        if ((exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) !=
+        if (exp->expExpression[0] == '\0' ||
+            (exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) !=
             (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) ||
             exp->expValueType != type) {
             exp = expExpression_getNextEntry(exp->expOwner, exp->expName);
