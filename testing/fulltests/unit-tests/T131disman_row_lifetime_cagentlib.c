@@ -96,7 +96,16 @@ int test_main(void);
 
 static int _t131_srv_calls = 0;
 
-#if !defined(NETSNMP_NO_WRITE_SUPPORT) && !defined(NETSNMP_DISABLE_SET_SUPPORT)
+#if !defined(NETSNMP_NO_WRITE_SUPPORT) && \
+    !defined(NETSNMP_DISABLE_SET_SUPPORT) && \
+    ((defined(USING_DISMAN_EXPR_EXPOBJECTTABLE_MODULE) && \
+      defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE)) || \
+     (defined(USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE) && \
+      defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE) && \
+      defined(USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE) && \
+      defined(USING_DISMAN_EVENT_MTEEVENTCONF_MODULE) && \
+      defined(USING_DISMAN_EVENT_MTEOBJECTSTABLE_MODULE) && \
+      defined(USING_DISMAN_EVENT_MTEOBJECTSCONF_MODULE)))
 static void
 _t131_remove_dyn_event_rows(void)
 {
