@@ -457,33 +457,37 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
         return 1;
     if (!strcmp(oname, "_triggerFire")) {
 
-        snmp_varlist_add_variable( &var,
-               mteHotTrigger, OID_LENGTH(mteHotTrigger),
-               ASN_OCTET_STR, trigger->mteTName,
-                       strlen(trigger->mteTName));
-        snmp_varlist_add_variable( &var,
-               mteHotTarget,  OID_LENGTH(mteHotTarget),
-               ASN_OCTET_STR, trigger->mteTriggerTarget,
-                       strlen(trigger->mteTriggerTarget));
-        snmp_varlist_add_variable( &var,
-               mteHotContext, OID_LENGTH(mteHotContext),
-               ASN_OCTET_STR, trigger->mteTriggerContext,
-                       strlen(trigger->mteTriggerContext));
-        snmp_varlist_add_variable( &var,
-               mteHotOID,     OID_LENGTH(mteHotOID),
-               ASN_OBJECT_ID, (char *)trigger->mteTriggerFired->name,
-                              trigger->mteTriggerFired->name_length*sizeof(oid));
-        snmp_varlist_add_variable( &var,
-               mteHotValue,   OID_LENGTH(mteHotValue),
-                              trigger->mteTriggerFired->type,
-                              trigger->mteTriggerFired->val.string,
-                              trigger->mteTriggerFired->val_len);
+        if (!snmp_varlist_add_variable(&var,
+                mteHotTrigger, OID_LENGTH(mteHotTrigger),
+                ASN_OCTET_STR, trigger->mteTName,
+                strlen(trigger->mteTName)) ||
+            !snmp_varlist_add_variable(&var,
+                mteHotTarget, OID_LENGTH(mteHotTarget),
+                ASN_OCTET_STR, trigger->mteTriggerTarget,
+                strlen(trigger->mteTriggerTarget)) ||
+            !snmp_varlist_add_variable(&var,
+                mteHotContext, OID_LENGTH(mteHotContext),
+                ASN_OCTET_STR, trigger->mteTriggerContext,
+                strlen(trigger->mteTriggerContext)) ||
+            !snmp_varlist_add_variable(&var,
+                mteHotOID, OID_LENGTH(mteHotOID),
+                ASN_OBJECT_ID, trigger->mteTriggerFired->name,
+                trigger->mteTriggerFired->name_length * sizeof(oid)) ||
+            !snmp_varlist_add_variable(&var,
+                mteHotValue, OID_LENGTH(mteHotValue),
+                trigger->mteTriggerFired->type,
+                trigger->mteTriggerFired->val.string,
+                trigger->mteTriggerFired->val_len))
+            goto err;
     } else if ((!strcmp(oname, "_linkUpDown"  ))) {
+        netsnmp_variable_list *admin_vp;
+        const netsnmp_variable_list *fired = trigger->mteTriggerFired;
         long if_idx;
-        long oper_val;
-        int fixed_flag;
+        long oper_val = 0;
+        int  have_oper;
+        int  fixed_flag;
 
-        if (trigger->mteTriggerFired->name_length <= 10)
+        if (fired->name_length <= 10)
             return 1;
         /*
          * The ifOperStatus varbind that triggered this entry
@@ -497,29 +501,36 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
          * Unfortunately we don't have the current AdminStatus value,
          *  so we'll need to make another query to retrieve that.
          */
-        if_index = trigger->mteTriggerFired->name[10];
+        if_index = fired->name[10];
         if_idx   = (long)if_index;
-        oper_val = trigger->mteTriggerFired->val.integer ?
-                   *trigger->mteTriggerFired->val.integer : 0;
+        have_oper = fired->type == ASN_INTEGER && fired->val.integer &&
+            fired->val_len >= sizeof(long);
+        if (have_oper)
+            oper_val = *fired->val.integer;
         fixed_flag = (trigger->flags & MTE_TRIGGER_FLAG_FIXED);
         ifIndexOid[    10 ] = if_index;
         ifAdminStatus[ 10 ] = if_index;
         ifOperStatus[  10 ] = if_index;
-        snmp_varlist_add_variable( &var,
-               ifIndexOid, OID_LENGTH(ifIndexOid),
-               ASN_INTEGER, &if_idx, sizeof(if_idx));
+        if (!snmp_varlist_add_variable(&var,
+                ifIndexOid, OID_LENGTH(ifIndexOid),
+                ASN_INTEGER, &if_idx, sizeof(if_idx)))
+            goto err;
 
-               /* Set up a dummy varbind for ifAdminStatus... */
-        snmp_varlist_add_variable( &var,
-               ifAdminStatus, OID_LENGTH(ifAdminStatus),
-               ASN_INTEGER, &oper_val, sizeof(oper_val));
-               /* ... then retrieve the actual value */
-        if (var && var->next_variable && (sess || fixed_flag))
-            netsnmp_query_get( var->next_variable, sess );
+        /* Set up a dummy varbind for ifAdminStatus... */
+        admin_vp = snmp_varlist_add_variable(&var,
+                ifAdminStatus, OID_LENGTH(ifAdminStatus), ASN_NULL, NULL, 0);
+        if (!admin_vp)
+            goto err;
+        /* ... then retrieve the actual value */
+        if (sess || fixed_flag)
+            netsnmp_query_get(admin_vp, sess);
 
-        snmp_varlist_add_variable( &var,
-               ifOperStatus, OID_LENGTH(ifOperStatus),
-               ASN_INTEGER, &oper_val, sizeof(oper_val));
+        if (!snmp_varlist_add_variable(&var,
+                ifOperStatus, OID_LENGTH(ifOperStatus),
+                have_oper ? ASN_INTEGER : ASN_NULL,
+                have_oper ? &oper_val : NULL,
+                have_oper ? sizeof(oper_val) : 0))
+            goto err;
     } else {
         DEBUGMSGTL(("disman:event:objects",
                     "Unknown internal objects tag (%s)\n", oname));
@@ -538,6 +549,10 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
     vp->next_variable     = vblist->next_variable;
     vblist->next_variable = var;
     return 0;
+
+err:
+    snmp_free_varbind(var);
+    return 1;
 }
 
 int

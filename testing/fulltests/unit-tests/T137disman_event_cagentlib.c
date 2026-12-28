@@ -1576,6 +1576,24 @@ test_main(void)
         trig.mteTriggerFired = &fired;
         OK(mteObjects_internal_vblist(&head, obj_lu, &trig, NULL) == 1,
            "mteObjects_internal_vblist(_linkUpDown) rejects name_length <= 10");
+        {
+            static const oid oper_oid[] = { 1, 3, 6, 1, 2, 1, 2, 2, 1, 8, 3 };
+            netsnmp_variable_list *vp;
+            int rc;
+
+            /* No session and hence no ifAdminStatus value */
+            snmp_set_var_objid(&fired, oper_oid, OID_LENGTH(oper_oid));
+            snmp_set_var_typed_integer(&fired, ASN_INTEGER, 2);
+            rc = mteObjects_internal_vblist(&head, obj_lu, &trig, NULL);
+            vp = head.next_variable;
+            OK(rc == 0 && vp && *vp->val.integer == 3 &&
+               vp->next_variable && vp->next_variable->type == ASN_NULL &&
+               vp->next_variable->next_variable &&
+               *vp->next_variable->next_variable->val.integer == 2,
+               "_linkUpDown does not report ifOperStatus as ifAdminStatus");
+            snmp_free_varbind(head.next_variable);
+            head.next_variable = NULL;
+        }
         snmp_reset_var_buffers(&fired);
     }
 
