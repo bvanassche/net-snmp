@@ -1409,18 +1409,24 @@ static int _query(netsnmp_variable_list *list,
         return SNMP_ERR_GENERR;
     }
 
-#ifndef NETSNMP_NO_WRITE_SUPPORT
-retry:
-#endif
-    if ( session )
-        ret = snmp_synch_response(            session, pdu, &response );
-    else if (_def_query_session)
-        ret = snmp_synch_response( _def_query_session, pdu, &response );
-    else {
+    if (!session)
+        session = _def_query_session;
+    if (!session) {
         /* No session specified */
         snmp_free_pdu(pdu);
         return SNMP_ERR_GENERR;
     }
+
+    /*
+     * Requests processed while waiting for a response can close the session.
+     * Defer freeing it until this function no longer needs it.
+     */
+    _netsnmp_sess_pin_read_depth(NULL, session);
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+retry:
+#endif
+    ret = snmp_synch_response(session, pdu, &response);
     DEBUGMSGTL(("iquery", "query returned %d\n", ret));
 
     /*
@@ -1484,6 +1490,7 @@ retry:
         ret = -ret;
     }
     snmp_free_pdu( response );
+    _netsnmp_sess_unpin_read_depth(NULL, session);
     return ret;
 }
 
@@ -1525,6 +1532,14 @@ int netsnmp_query_walk(netsnmp_variable_list *list,
     int ret;
 
     /*
+     * Keep the session valid between queries, see also _query().
+     */
+    if (!session)
+        session = _def_query_session;
+    if (session)
+        _netsnmp_sess_pin_read_depth(NULL, session);
+
+    /*
      * Now walk the tree as usual
      */
     ret = _query( vb, SNMP_MSG_GETNEXT, session );
@@ -1561,6 +1576,8 @@ int netsnmp_query_walk(netsnmp_variable_list *list,
         snmp_free_varbind( res_list );
     }
     snmp_free_varbind( vb );
+    if (session)
+        _netsnmp_sess_unpin_read_depth(NULL, session);
     return ret;
 }
 

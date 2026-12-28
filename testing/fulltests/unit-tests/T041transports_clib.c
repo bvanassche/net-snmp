@@ -157,6 +157,55 @@ struct t041_cb_seen {
     size_t     ctxNameLen;
 };
 
+static netsnmp_session *_t041_walk_ss;
+static int _t041_walk_countdown;
+
+/* Answers each GETNEXT request with the next instance of the same object */
+static int
+_t041_walk_srv(int op, netsnmp_session *session, int reqid, netsnmp_pdu *pdu,
+               void *magic)
+{
+    netsnmp_variable_list *vb;
+    netsnmp_pdu *resp;
+    oid          name[MAX_OID_LEN];
+    size_t       len;
+    long         val = 1;
+
+    (void)reqid;
+    (void)magic;
+    if (op != NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE || !pdu || !pdu->variables)
+        return 1;
+    vb = pdu->variables;
+    len = vb->name_length;
+    memcpy(name, vb->name, len * sizeof(oid));
+    if (len == 7)
+        name[len++] = 1;
+    else if (++name[len - 1] > 5)
+        name[len - 2]++;
+    resp = snmp_clone_pdu(pdu);
+    if (!resp)
+        return 1;
+    resp->command = SNMP_MSG_RESPONSE;
+    resp->errstat = 0;
+    resp->errindex = 0;
+    snmp_free_varbind(resp->variables);
+    resp->variables = NULL;
+    snmp_pdu_add_variable(resp, name, len, ASN_INTEGER, &val, sizeof(val));
+    if (!snmp_send(session, resp))
+        snmp_free_pdu(resp);
+    return 1;
+}
+
+/* Mimics a SET request that replaces the session a query is using */
+static void
+_t041_walk_close(void)
+{
+    if (_t041_walk_ss && --_t041_walk_countdown == 0) {
+        snmp_close(_t041_walk_ss);
+        _t041_walk_ss = NULL;
+    }
+}
+
 static int
 _t041_cb_recv(int op, netsnmp_session *session, int reqid,
               netsnmp_pdu *pdu, void *magic)
@@ -304,6 +353,51 @@ run_t041(void)
             OK(seen.called == 3 && seen.ctxName == NULL &&
                seen.ctxNameLen == 0,
                "callback transport does not copy contextName to AGENTX_VERSION_1 PDUs");
+        }
+
+        {
+            static const oid walk_oid[] = { 1, 3, 6, 1, 99, 41, 1 };
+            netsnmp_session *wsrv;
+            int i, all = 0;
+
+            wsrv = netsnmp_callback_open(0, _t041_walk_srv, NULL, NULL);
+            for (i = 1; wsrv && i <= 20; i++) {
+                netsnmp_variable_list *vb;
+
+                _t041_walk_ss = netsnmp_callback_open(wsrv->local_port, NULL,
+                                                      NULL, NULL);
+                if (!_t041_walk_ss)
+                    break;
+                _t041_walk_ss->version = SNMP_VERSION_2c;
+                free(_t041_walk_ss->community);
+                _t041_walk_ss->community = (u_char *)strdup("public");
+                _t041_walk_ss->community_len = 6;
+                _t041_walk_ss->timeout = 500000;
+                _t041_walk_ss->retries = 0;
+                _t041_walk_ss->myvoid = (void *)_t041_walk_close;
+                _t041_walk_ss->flags |= SNMP_FLAGS_RESP_CALLBACK;
+                _t041_walk_countdown = i;
+                vb = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+                snmp_set_var_objid(vb, walk_oid, OID_LENGTH(walk_oid));
+                rc = netsnmp_query_walk(vb, _t041_walk_ss);
+                if (_t041_walk_ss) {
+                    int cnt = 0;
+                    netsnmp_variable_list *vp;
+
+                    for (vp = vb; vp; vp = vp->next_variable)
+                        cnt++;
+                    if (rc == 0 && cnt == 5)
+                        all++;
+                    snmp_close(_t041_walk_ss);
+                    _t041_walk_ss = NULL;
+                }
+                snmp_free_varbind(vb);
+            }
+            OKF(wsrv && i == 21 && all > 0,
+                ("closing a session during netsnmp_query_walk() is safe "
+                 "(i = %d, %d complete walks)", i, all));
+            if (wsrv)
+                snmp_close(wsrv);
         }
 
         free(seen.secName);
