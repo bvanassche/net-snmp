@@ -2275,6 +2275,23 @@ test_main(void)
                 OK(oa->vars == NULL && oa->old_vars == NULL,
                    "expObjectTable COMMIT expObjectID update clears stale sample varbinds");
 
+                {
+                    long nis = RS_NOTINSERVICE;
+
+                    snmp_varlist_add_variable(&oa->vars, zero_oid, 2,
+                                              ASN_INTEGER, NULL, 0);
+                    snmp_varlist_add_variable(&oa->old_vars, zero_oid, 2,
+                                              ASN_INTEGER, NULL, 0);
+                    snmp_set_var_typed_value(&vb, ASN_INTEGER, &nis,
+                                             sizeof(nis));
+                    req->processed = 0;
+                    req->status = 0;
+                    tinfo->colnum = COLUMN_EXPOBJECTENTRYSTATUS;
+                    netsnmp_call_handler(obj_h, obj_reg, reqinfo, req);
+                    OK(oa->vars == NULL && oa->old_vars == NULL,
+                       "expObjectTable COMMIT notInService clears samples");
+                }
+
                 snmp_reset_var_buffers(&vb);
                 snmp_free_varbind(tinfo->indexes);
                 free(tinfo);

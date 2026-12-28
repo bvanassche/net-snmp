@@ -588,6 +588,9 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     break;
                 case RS_NOTINSERVICE:
                     entry->flags &= ~EXP_OBJ_FLAG_ACTIVE;
+                    _expObject_clear_vars(&entry->vars, &entry->old_vars);
+                    _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
+                    _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
                     ret |= 3;
                     break;
                 case RS_CREATEANDGO:
