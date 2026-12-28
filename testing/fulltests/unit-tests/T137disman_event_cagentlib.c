@@ -2519,6 +2519,28 @@ test_main(void)
                          "bval3 .1.3.6.1.2.1.1.3.0 > 99999999999999999999");
         OK(CONTAINER_SIZE(trigger_table_data->container) == before,
            "parse_mteMonitor rejects invalid boolean operators and values");
+
+        parse_mteMonitor("monitor", "th1 .1.3.6.1.2.1.1.3.0 10x 20");
+        parse_mteMonitor("monitor", "th2 .1.3.6.1.2.1.1.3.0 10 abc");
+        parse_mteMonitor("monitor", "th3 .1.3.6.1.2.1.1.3.0 10 20 x 40");
+        parse_mteMonitor("monitor", "th4 .1.3.6.1.2.1.1.3.0 10 20 30 40abc");
+        parse_mteMonitor("monitor",
+                         "th5 .1.3.6.1.2.1.1.3.0 10 99999999999999999999");
+        OK(CONTAINER_SIZE(trigger_table_data->container) == before,
+           "parse_mteMonitor rejects invalid threshold values");
+        parse_mteMonitor("monitor",
+                         "th_ok .1.3.6.1.2.1.1.3.0 -5 \"10\" 1 5");
+        for (row = netsnmp_tdata_row_first(trigger_table_data); row;
+             row = netsnmp_tdata_row_next(trigger_table_data, row)) {
+            te = (struct mteTrigger *)row->data;
+            if (te && strcmp(te->mteTName, "th_ok") == 0)
+                break;
+        }
+        OK(row && te->mteTThFallValue == -5 && te->mteTThRiseValue == 10 &&
+           te->mteTThDFallValue == 1 && te->mteTThDRiseValue == 5,
+           "parse_mteMonitor accepts valid threshold values");
+        if (row)
+            mteTrigger_removeEntry(row);
     }
 
     if (cli) {

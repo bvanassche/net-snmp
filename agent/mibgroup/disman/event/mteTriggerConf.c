@@ -155,6 +155,33 @@ _mteTConf_read_col_str(char **linep, char *buf, size_t size, int *errp)
     }
 }
 
+static int
+_mteTConf_parse_next_long(const char **cpp, long *val)
+{
+    const char *tok;
+    char       *buf;
+    size_t      len;
+    int         ok;
+
+    if (!cpp || !*cpp)
+        return 0;
+    tok = skip_white_const(*cpp);
+    if (!tok || !*tok)
+        return 0;
+    len = strlen(tok) + 1;
+    buf = malloc(len);
+    if (!buf)
+        return 0;
+    buf[0] = '\0';
+    tok = copy_nword_const(tok, buf, len);
+    ok = mteObjects_parse_long(buf, val);
+    free(buf);
+    if (!ok)
+        return 0;
+    *cpp = tok ? skip_white_const(tok) : NULL;
+    return 1;
+}
+
 struct mteTrigger *
 _find_typed_mteTrigger_entry( const char *owner, char *tname, int type )
 {
@@ -275,12 +302,17 @@ parse_mteMonitor(const char *token, const char *line)
     size_t doid_len = 0;
     u_char op    = 0;
     long   value = 0;
+    long   rise  = 0, dfall = 0, drise = 0;
+    int    has_delta_thresh = 0;
+    const char *thresh_rest = NULL;
 
     struct mteObject  *object;
     struct mteTrigger *entry;
 
-    if (!line)
+    if (!line) {
+        config_perror("missing monitor specification");
         return;
+    }
 
     DEBUGMSGTL(("disman:event:conf", "Parsing disman monitor config (%s)\n", line));
 
@@ -672,7 +704,10 @@ parse_mteMonitor(const char *token, const char *line)
                         goto err;
                     }
                     cp  = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                    value = strtol(buf, NULL, 0);
+                    if (!mteObjects_parse_long(buf, &value)) {
+                        config_perror("invalid threshold fall value");
+                        goto err;
+                    }
     
                     /*
                      * ... then save the rest of the line for later.
@@ -681,10 +716,11 @@ parse_mteMonitor(const char *token, const char *line)
                         config_perror("missing threshold rise value");
                         goto err;
                     }
-                    strlcpy(buf, cp, sizeof(buf));
+                    thresh_rest = cp;
                     cp = NULL;  /* To terminate the processing loop */
                     DEBUGMSGTL(("disman:event:conf", "%s: Thresh (%s, %ld, %s)\n",
-                                              tname, oid_name_buf, value, buf));
+                                              tname, oid_name_buf, value,
+                                              thresh_rest));
                     break;
                 }
             }
@@ -704,15 +740,28 @@ parse_mteMonitor(const char *token, const char *line)
         goto err;
     }
     if (test == MTE_TRIGGER_THRESHOLD) {
-        const char *dcp = skip_token_const(buf);
+        const char *dcp = thresh_rest;
 
+        if (!_mteTConf_parse_next_long(&dcp, &rise)) {
+            config_perror("invalid threshold rise value");
+            goto err;
+        }
         if (dcp && *dcp != '\0') {
+            has_delta_thresh = 1;
             if (flags & MTE_TRIGGER_FLAG_DELTA) {
                 dthresh_err = 1;
             } else {
-                dcp = skip_token_const(dcp);
-                if (!dcp || *dcp == '\0')
+                if (!_mteTConf_parse_next_long(&dcp, &dfall)) {
+                    config_perror("invalid delta fall threshold");
+                    goto err;
+                }
+                if (!dcp || *dcp == '\0') {
                     dthresh_err = 2;
+                } else if (!_mteTConf_parse_next_long(&dcp, &drise) ||
+                           (dcp && *dcp != '\0')) {
+                    config_perror("invalid delta rise threshold");
+                    goto err;
+                }
             }
         }
     }
@@ -834,8 +883,7 @@ parse_mteMonitor(const char *token, const char *line)
         break;
     case MTE_TRIGGER_THRESHOLD:
             entry->mteTThFallValue  = value;
-            value = strtol(buf, NULL, 0);
-            entry->mteTThRiseValue  = value;
+            entry->mteTThRiseValue  = rise;
             if (!startup)
                 entry->mteTThStartup = 0;
             if ( idx > 0 ) {
@@ -876,17 +924,13 @@ parse_mteMonitor(const char *token, const char *line)
                 memcpy(entry->mteTThRiseEvent,  "_mteTriggerRising", 17);
                 memcpy(entry->mteTThFallEvent,  "_mteTriggerFalling", 18);
             }
-            cp = skip_token(buf);   /* skip riseThreshold value */
 
         /*
-         * Parse and set (optional) Delta thresholds & events
+         * Set (optional) Delta thresholds & events
          */
-        if ( cp && *cp != '\0' ) {
-            value = strtol(cp, NULL, 0);
-            entry->mteTThDFallValue  = value;
-            cp = skip_token_const(cp);
-            value = strtol(cp, NULL, 0);
-            entry->mteTThDRiseValue  = value;
+        if (has_delta_thresh) {
+            entry->mteTThDFallValue  = dfall;
+            entry->mteTThDRiseValue  = drise;
             /*
              * Set the events in the same way as before
              */
