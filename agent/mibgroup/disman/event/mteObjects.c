@@ -4,6 +4,7 @@
  */
 
 #include <net-snmp/net-snmp-config.h>
+#include <errno.h>
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
@@ -562,4 +563,24 @@ mteObjects_read_str(char **linep, char *buf, size_t buf_size)
     }
     free(str);
     return ret;
+}
+
+/*
+ * Converts a configuration token into an integer. Returns 1 upon success and
+ * 0 if the token is empty, out of range or has trailing characters.
+ */
+int
+mteObjects_parse_long(const char *arg, long *val)
+{
+    char *endp;
+    long  res;
+
+    if (!arg || !*arg)
+        return 0;
+    errno = 0;
+    res = strtol(arg, &endp, 0);
+    if (errno == ERANGE || endp == arg || *endp != '\0')
+        return 0;
+    *val = res;
+    return 1;
 }

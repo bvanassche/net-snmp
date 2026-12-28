@@ -2202,6 +2202,29 @@ test_main(void)
         parse_setEvent("setEvent", line_trail);
         parse_setEvent("setEvent", line_badflag);
         parse_setEvent("setEvent", line_inst);
+        {
+            char bad_val[] = "ev_badv 1.3.6.1.2.1.1.3.0 = 42abc";
+            char ovf_val[] = "ev_ovf 1.3.6.1.2.1.1.3.0 = 99999999999999999999";
+            char quoted[]  = "ev_quot 1.3.6.1.2.1.1.3.0 = \"-5\"";
+            size_t cnt = CONTAINER_SIZE(event_table_data->container);
+            struct mteEvent *qe;
+
+            parse_setEvent("setEvent", bad_val);
+            parse_setEvent("setEvent", ovf_val);
+            OK(CONTAINER_SIZE(event_table_data->container) == cnt,
+               "parse_setEvent rejects invalid integer set values");
+            parse_setEvent("setEvent", quoted);
+            for (erow = netsnmp_tdata_row_first(event_table_data); erow;
+                 erow = netsnmp_tdata_row_next(event_table_data, erow)) {
+                qe = (struct mteEvent *)erow->data;
+                if (qe && strcmp(qe->mteEName, "ev_quot") == 0)
+                    break;
+            }
+            OK(erow && ((struct mteEvent *)erow->data)->mteSetValue == -5,
+               "parse_setEvent accepts a quoted set value");
+            if (erow)
+                mteEvent_removeEntry(erow);
+        }
         parse_mteETable("mteEventTable", line_empty_ev);
         {
             char buf[9], *p;

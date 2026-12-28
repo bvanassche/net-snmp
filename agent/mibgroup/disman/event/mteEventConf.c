@@ -380,7 +380,14 @@ parse_setEvent( const char *token, char *line )
         return;
     }
 
-    value = strtol( cp, NULL, 0);
+    buf[0] = '\0';
+    cp = copy_nword(cp, buf, sizeof(buf));
+    if (cp)
+        cp = skip_white(cp);
+    if (!mteObjects_parse_long(buf, &value) || (cp && *cp != '\0')) {
+        config_perror("invalid set value");
+        return;
+    }
 
     /*
      *  If the entry has parsed successfully, then create,
