@@ -90,6 +90,7 @@ struct expExpression {
     long            count;
     long            flags;
     uint64_t        sample_gen;
+    u_int           config_gen;    /* incremented if sampling changes */
     struct expTempSample *temp_samples;
 };
 
@@ -107,6 +108,8 @@ void             expExpression_cleanup_table(void);
 /*
  * function declarations
  */
+int              expExpression_aborted(const struct expExpression *entry,
+                                       u_int config_gen);
 void             init_expExpression(void);
 void             shutdown_expExpression(void);
 

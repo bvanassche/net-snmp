@@ -372,6 +372,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
     netsnmp_variable_list *new_cvars = NULL;
     int need_dvars = 0;
     int need_cvars = 0;
+    u_int config_gen;
     int ret;
 
     if (!expr || !obj || expr->deleted || obj->deleted ||
@@ -379,6 +380,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
         return;
 
     obj->in_use++;
+    config_gen = expr->config_gen;
 
     /*
      * Retrieve and store the basic object value(s)
@@ -403,7 +405,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                                             obj->expObjectID_len, 0, NULL);
             if (new_vars) {
                 ret = netsnmp_query_walk(new_vars, expr->session);
-                if (obj->deleted || expr->deleted)
+                if (obj->deleted || expExpression_aborted(expr, config_gen))
                     goto out;
                 if (ret != SNMP_ERR_NOERROR && ret != SNMP_ERR_NOSUCHNAME)
                     goto out;
@@ -439,7 +441,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                 }
             }
         }
-        if (obj->deleted || expr->deleted)
+        if (obj->deleted || expExpression_aborted(expr, config_gen))
             goto out;
     }
 
@@ -481,7 +483,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                 goto out;
             }
         }
-        if (obj->deleted || expr->deleted)
+        if (obj->deleted || expExpression_aborted(expr, config_gen))
             goto out;
     }
 
@@ -546,7 +548,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                 }
             }
         }
-        if (obj->deleted || expr->deleted)
+        if (obj->deleted || expExpression_aborted(expr, config_gen))
             goto out;
     }
 

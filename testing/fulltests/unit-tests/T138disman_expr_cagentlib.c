@@ -206,6 +206,25 @@ _t138_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
     return 1;
 }
 
+static struct expExpression *_t138_edit_exp;
+static int _t138_edit_mode;
+static int _t138_edit_calls;
+
+/* Modifies an expression while one of its queries is in progress */
+static int
+_t138_edit_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
+                  void *magic)
+{
+    if (op == NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE && pdu) {
+        _t138_edit_calls++;
+        if (_t138_edit_exp && _t138_edit_mode == 1)
+            _t138_edit_exp->config_gen++;
+        else if (_t138_edit_exp && _t138_edit_mode == 2)
+            _t138_edit_exp->session = NULL;
+    }
+    return _t138_srv_cb(op, sess, reqid, pdu, magic);
+}
+
 static void
 _t138_open_callback_pair(netsnmp_session **srv_out,
                          netsnmp_session **cli_out)
@@ -3251,6 +3270,77 @@ test_main(void)
            oc->expObjCond[0] == 0 && oc->expObjCond[1] == 0,
            "expObject_createRow initializes expObjConditional to zeroDotZero");
         expObject_removeEntry(or_cd);
+    }
+
+    /* Samples must be discarded if the expression changes during a query */
+    {
+        static const oid val_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+        netsnmp_session *srv = NULL, *cli = NULL, *srv2;
+        netsnmp_tdata_row *er = expExpression_createRow("o138", "edit", 0);
+        netsnmp_tdata_row *or = expObject_createRow("o138", "edit", 1, 0);
+        struct expExpression *ee = er ? (struct expExpression *)er->data : NULL;
+        struct expObject *oe = or ? (struct expObject *)or->data : NULL;
+
+        _t138_open_callback_pair(&srv2, &cli);
+        if (cli)
+            snmp_close(cli);
+        cli = NULL;
+        if (srv2) {
+            srv = srv2;
+            srv->callback = _t138_edit_srv_cb;
+            cli = netsnmp_callback_open(srv->local_port, NULL, NULL, NULL);
+        }
+        if (ee && oe && cli) {
+            cli->timeout = 50000;
+            cli->retries = 0;
+#ifndef NETSNMP_DISABLE_SNMPV2C
+            cli->version = SNMP_VERSION_2c;
+            free(cli->community);
+            cli->community = (u_char *)strdup("public");
+            cli->community_len = 6;
+#endif
+            strlcpy(ee->expExpression, "$1", sizeof(ee->expExpression));
+            ee->session = cli;
+            ee->flags = EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            memcpy(oe->expObjectID, val_oid, sizeof(val_oid));
+            oe->expObjectID_len = OID_LENGTH(val_oid);
+            memcpy(oe->expObjCond, val_oid, sizeof(val_oid));
+            oe->expObjCond_len = OID_LENGTH(val_oid);
+            oe->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+            oe->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+            _t138_edit_exp = ee;
+            _t138_edit_mode = 1;
+            _t138_edit_calls = 0;
+            expObject_getData(ee, oe);
+            OK(_t138_edit_calls == 1 && oe->vars == NULL,
+               "expObject_getData discards samples of a modified expression");
+
+            _t138_edit_mode = 2;
+            _t138_edit_calls = 0;
+            netsnmp_query_set_default_session(cli);
+            expObject_getData(ee, oe);
+            netsnmp_query_set_default_session(NULL);
+            OK(_t138_edit_calls == 1 && oe->vars == NULL,
+               "expObject_getData stops if the owner session disappears");
+
+            ee->session = cli;
+            _t138_edit_mode = 0;
+            expObject_getData(ee, oe);
+            OK(oe->vars != NULL, "expObject_getData stores unmodified samples");
+            ee->session = NULL;
+        } else {
+            OK(0, "setup expression modification test");
+        }
+        _t138_edit_exp = NULL;
+        if (or)
+            expObject_removeEntry(or);
+        if (er)
+            expExpression_removeEntry(er);
+        if (cli)
+            snmp_close(cli);
+        if (srv)
+            snmp_close(srv);
     }
 
     /* DWILD set without expPrefix_len must skip discont query, not drop new_vars */

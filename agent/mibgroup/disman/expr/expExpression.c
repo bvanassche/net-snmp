@@ -419,12 +419,15 @@ expExpression_updatePrefix(const char *owner, const char *name)
             memcpy(exp->expPrefix, chosen->expObjectID,
                    chosen->expObjectID_len * sizeof(oid));
             exp->expPrefix_len = chosen->expObjectID_len;
+            exp->config_gen++;
             if (exp->pvars) {
                 snmp_free_varbind(exp->pvars);
                 exp->pvars = NULL;
             }
         }
     } else {
+        if (exp->expPrefix_len)
+            exp->config_gen++;
         memset(exp->expPrefix, 0, sizeof(exp->expPrefix));
         exp->expPrefix_len = 0;
         if (exp->pvars) {
@@ -466,6 +469,20 @@ expExpression_getEntry(const char *owner, const char *name )
 
 
 /*
+ * Whether sampling must be abandoned after having run a query because, while
+ * that query was in progress, the expression has been deleted or modified or
+ * lost its owner session. In the latter case no further queries may be sent
+ * because these would use the default session.
+ */
+int
+expExpression_aborted(const struct expExpression *entry, u_int config_gen)
+{
+    return entry->deleted || entry->config_gen != config_gen ||
+        (entry->flags & EXP_FLAG_NO_OWNER) ||
+        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session);
+}
+
+/*
  *  Gather the data necessary for evaluating an expression.
  *
  *  This will retrieve *all* the data relevant for all
@@ -481,6 +498,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
     long inst_count = 0;
     int ret;
     int own_eval = 0;
+    u_int config_gen;
 
     if ( !entry ) {
         if ( reg )
@@ -537,6 +555,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
     }
 
     entry->in_use++;
+    config_gen = entry->config_gen;
 
     /*
      * XXX - may want to implement caching for on-demand evaluation
@@ -573,7 +592,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
         snmp_set_var_objid( var, entry->expPrefix, entry->expPrefix_len);
         ret = netsnmp_query_walk( var, entry->session );
         DEBUGMSGTL(("disman:expr:run", "Walk returned %d\n", ret ));
-        if (entry->deleted || (entry->flags & EXP_FLAG_REC_HIT)) {
+        if (expExpression_aborted(entry, config_gen) ||
+            (entry->flags & EXP_FLAG_REC_HIT)) {
             snmp_free_varbind(var);
             goto out;
         }
@@ -604,7 +624,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
             snmp_set_var_objid(var, _expr_sysUT_oid,
                                OID_LENGTH(_expr_sysUT_oid));
             ret = netsnmp_query_get(var, entry->session);
-            if (entry->deleted || (entry->flags & EXP_FLAG_REC_HIT)) {
+            if (expExpression_aborted(entry, config_gen) ||
+                (entry->flags & EXP_FLAG_REC_HIT)) {
                 snmp_free_varbind(var);
                 goto out;
             }
@@ -628,7 +649,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
      *   and retrieve the corresponding values.
      */
     for ( row = expObject_getFirst(  entry->expOwner, entry->expName );
-          row && !entry->deleted && !(entry->flags & EXP_FLAG_REC_HIT); ) {
+          row && !expExpression_aborted(entry, config_gen) &&
+          !(entry->flags & EXP_FLAG_REC_HIT); ) {
         struct expObject *obj = (struct expObject *)row->data;
         u_long cur_idx;
         netsnmp_variable_list owner_var, name_var, idx_var;
@@ -679,7 +701,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
                 row = NULL;
         }
     }
-    if (!entry->deleted && !(entry->flags & EXP_FLAG_REC_HIT)) {
+    if (!expExpression_aborted(entry, config_gen) &&
+        !(entry->flags & EXP_FLAG_REC_HIT)) {
         entry->count = inst_count;
         (void)expExpression_getNumEntries(0);
         if (++entry->sample_gen == 0)
