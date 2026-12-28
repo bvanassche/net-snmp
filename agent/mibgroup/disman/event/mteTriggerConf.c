@@ -625,22 +625,19 @@ parse_mteMonitor(const char *token, const char *line)
                         goto err;
                     }
                     cp = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                    if (buf[0] == '!') {
+                    if (strcmp(buf, "!=") == 0) {
                        op = MTE_BOOL_UNEQUAL;
-                    } else if (buf[0] == '=') {
+                    } else if (strcmp(buf, "==") == 0 ||
+                               strcmp(buf, "=") == 0) {
                        op = MTE_BOOL_EQUAL;
-                    } else if (buf[0] == '<') {
-                       if (buf[1] == '=') {
-                           op = MTE_BOOL_LESSEQUAL;
-                       } else {
-                           op = MTE_BOOL_LESS;
-                       }
-                    } else if (buf[0] == '>') {
-                       if (buf[1] == '=') {
-                           op = MTE_BOOL_GREATEREQUAL;
-                       } else {
-                           op = MTE_BOOL_GREATER;
-                       }
+                    } else if (strcmp(buf, "<=") == 0) {
+                       op = MTE_BOOL_LESSEQUAL;
+                    } else if (strcmp(buf, "<") == 0) {
+                       op = MTE_BOOL_LESS;
+                    } else if (strcmp(buf, ">=") == 0) {
+                       op = MTE_BOOL_GREATEREQUAL;
+                    } else if (strcmp(buf, ">") == 0) {
+                       op = MTE_BOOL_GREATER;
                     } else {
                         config_perror("unknown boolean operator");
                         goto err;
@@ -654,7 +651,10 @@ parse_mteMonitor(const char *token, const char *line)
                      *     (ignoring anything that remains)
                      */
                     cp    = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
-                    value = strtol(buf, NULL, 0);
+                    if (!mteObjects_parse_long(buf, &value)) {
+                        config_perror("invalid boolean comparison value");
+                        goto err;
+                    }
                     cp = NULL;  /* To terminate the processing loop */
                     DEBUGMSGTL(("disman:event:conf", "%s: Bool (%s, %d, %ld)\n",
                                               tname, oid_name_buf, op, value));

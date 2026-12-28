@@ -2510,6 +2510,15 @@ test_main(void)
                     mteTrigger_removeEntry(row);
             }
         }
+
+        parse_mteMonitor("monitor", "bop1 .1.3.6.1.2.1.1.3.0 <> 5");
+        parse_mteMonitor("monitor", "bop2 .1.3.6.1.2.1.1.3.0 => 5");
+        parse_mteMonitor("monitor", "bval1 .1.3.6.1.2.1.1.3.0 > abc");
+        parse_mteMonitor("monitor", "bval2 .1.3.6.1.2.1.1.3.0 > 10x");
+        parse_mteMonitor("monitor",
+                         "bval3 .1.3.6.1.2.1.1.3.0 > 99999999999999999999");
+        OK(CONTAINER_SIZE(trigger_table_data->container) == before,
+           "parse_mteMonitor rejects invalid boolean operators and values");
     }
 
     if (cli) {
