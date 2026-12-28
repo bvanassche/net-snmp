@@ -270,6 +270,7 @@ mteEvent_createEntry(const char *mteOwner, const char *mteEName, int fixed)
 static void
 _mteEvent_freeEntry(struct mteEvent *entry)
 {
+    netsnmp_assert(entry->in_use == 0);
     if (entry->flags & MTE_EVENT_FLAG_OWN_SESSION)
         netsnmp_iquery_close_session(&entry->session);
     else
@@ -398,6 +399,7 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
     }
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
+    netsnmp_assert(entry->in_use > 0);
     if (--entry->in_use == 0 && entry->deleted)
         _mteEvent_freeEntry(entry);
 

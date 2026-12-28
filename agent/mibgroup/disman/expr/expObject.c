@@ -170,6 +170,7 @@ _expObject_freeEntry(struct expObject *entry)
     if (!entry)
         return;
 
+    netsnmp_assert(entry->in_use == 0);
     if (entry->vars)
         snmp_free_varbind(entry->vars);
     if (entry->old_vars)
@@ -188,7 +189,10 @@ _expObject_freeEntry(struct expObject *entry)
 void
 expObject_release(struct expObject *entry)
 {
-    if (entry && --entry->in_use == 0 && entry->deleted)
+    if (!entry)
+        return;
+    netsnmp_assert(entry->in_use > 0);
+    if (--entry->in_use == 0 && entry->deleted)
         _expObject_freeEntry(entry);
 }
 

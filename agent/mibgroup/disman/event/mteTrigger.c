@@ -209,6 +209,7 @@ mteTrigger_createEntry(const char *mteOwner, const char *mteTName, int fixed)
 static void
 _mteTrigger_freeEntry(struct mteTrigger *entry)
 {
+    netsnmp_assert(entry->in_use == 0);
     mteTrigger_disable(entry);
     if (entry->enable_cb) {
         snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
@@ -1657,6 +1658,7 @@ mteTrigger_run(unsigned int reg, void *clientarg)
         return;
     entry->in_use++;
     _mteTrigger_run_entry(entry);
+    netsnmp_assert(entry->in_use > 0);
     if (--entry->in_use == 0 && entry->deleted)
         _mteTrigger_freeEntry(entry);
 }

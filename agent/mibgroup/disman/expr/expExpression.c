@@ -197,6 +197,7 @@ _expExpression_freeEntry(struct expExpression *entry)
     if (!entry)
         return;
 
+    netsnmp_assert(entry->in_use == 0);
     expExpression_disable(entry);
     expExpression_resetTemporal(entry);
     if (entry->flags & EXP_FLAG_OWN_SESSION)
@@ -213,7 +214,10 @@ _expExpression_freeEntry(struct expExpression *entry)
 void
 expExpression_release(struct expExpression *entry)
 {
-    if (entry && --entry->in_use == 0 && entry->deleted)
+    if (!entry)
+        return;
+    netsnmp_assert(entry->in_use > 0);
+    if (--entry->in_use == 0 && entry->deleted)
         _expExpression_freeEntry(entry);
 }
 

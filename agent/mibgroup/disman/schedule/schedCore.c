@@ -122,6 +122,7 @@ init_schedCore(void)
 static void
 _schedTable_freeEntry(struct schedTable_entry *entry)
 {
+    netsnmp_assert(entry->in_use == 0);
     if (entry->schedCallbackID) {
         snmp_alarm_unregister(entry->schedCallbackID);
         entry->schedCallbackID = 0;
@@ -251,6 +252,7 @@ sched_callback( unsigned int reg, void *magic )
         sched_nextTime( entry );
     }
 
+    netsnmp_assert(entry->in_use > 0);
     if (--entry->in_use == 0 && entry->deleted)
         _schedTable_freeEntry(entry);
 }
