@@ -42,6 +42,7 @@ struct expTempSample {
     int64_t         sbest;
     int             is_c64;
     int             is_signed;
+    int             has_unsigned;
     int             uacc_neg;
     int             has_neg_best;
     int64_t         neg_best;

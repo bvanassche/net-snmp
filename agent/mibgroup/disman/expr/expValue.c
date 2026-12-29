@@ -1402,6 +1402,7 @@ _expValue_aggReset(struct expTempSample *acc)
     acc->sbest = 0;
     acc->is_c64 = 0;
     acc->is_signed = 0;
+    acc->has_unsigned = 0;
     acc->uacc_neg = 0;
     acc->has_neg_best = 0;
     acc->neg_best = 0;
@@ -1466,6 +1467,7 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
         acc->is_signed = 1;
         sval = (int64_t)(int32_t)*pvar->val.integer;
     } else {
+        acc->has_unsigned = 1;
         sval = (int64_t)(uint32_t)(u_long)*pvar->val.integer;
     }
     if (acc->is_c64) {
@@ -1552,7 +1554,7 @@ _expValue_aggResult(const struct expTempSample *acc, const char *fname, void *po
     else
         sval = acc->sacc;
 
-    if (acc->is_signed)
+    if (acc->is_signed && (!acc->has_unsigned || sval < 0))
         snmp_set_var_typed_integer(res, ASN_INTEGER,
                                    (long)(int32_t)(uint64_t)sval);
     else

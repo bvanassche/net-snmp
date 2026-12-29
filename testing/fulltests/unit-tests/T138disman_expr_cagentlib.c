@@ -3529,6 +3529,65 @@ test_main(void)
                "missing object preserves prior expErrorCode and expErrorCount");
             snmp_free_varbind(res);
 
+            /* Counter64 shifts on OCTET STRING, >16 hex octet strings, mixed agg */
+            strlcpy(em->expExpression, "\"ab\" << counter64(8)",
+                    sizeof(em->expExpression));
+            em->expValueType = EXPVALTYPE_STRING;
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res != NULL && res->type == ASN_OCTET_STR &&
+               res->val_len == 2 && res->val.string[0] == 'b' &&
+               res->val.string[1] == 0,
+               "OCTET STRING << accepts Counter64 shift count");
+            snmp_free_varbind(res);
+
+            strlcpy(em->expExpression, "\"ab\" >> counter64(0x100000000)",
+                    sizeof(em->expExpression));
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res != NULL && res->type == ASN_OCTET_STR &&
+               res->val_len == 2 && res->val.string[0] == 0 &&
+               res->val.string[1] == 0,
+               "OCTET STRING >> zeroes cleanly for large Counter64 shift");
+            snmp_free_varbind(res);
+
+            strlcpy(em->expExpression, "0x414243444546474849 == \"ABCDEFGHI\"",
+                    sizeof(em->expExpression));
+            em->expValueType = EXPVALTYPE_UNSIGNED;
+            res = expValue_evaluateExpression(em, NULL, 0);
+            OK(res != NULL && res->type == ASN_UNSIGNED &&
+               res->val.integer && *res->val.integer == 1,
+               ">16-digit hex constant evaluates as OCTET STRING bytes");
+            snmp_free_varbind(res);
+
+            {
+                static const oid mx_pfx[] = { 1, 3, 6, 1, 99, 138, 17 };
+                static const oid mx_v1[]  = { 1, 3, 6, 1, 99, 138, 17, 1 };
+                static const oid mx_v2[]  = { 1, 3, 6, 1, 99, 138, 17, 2 };
+                long s10 = 10;
+                u_long u20 = 20;
+
+                em->session = NULL;
+                em->expValueType = EXPVALTYPE_UNSIGNED;
+                strlcpy(em->expExpression, "sum($1)", sizeof(em->expExpression));
+                om->expObjectID_len = OID_LENGTH(mx_pfx);
+                memcpy(om->expObjectID, mx_pfx, sizeof(mx_pfx));
+                om->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                om->flags = EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                            EXP_OBJ_FLAG_OWILD;
+                snmp_free_varbind(om->vars);
+                om->vars = NULL;
+                snmp_varlist_add_variable(&om->vars, mx_v1, OID_LENGTH(mx_v1),
+                                          ASN_INTEGER,
+                                          (const u_char *)&s10, sizeof(s10));
+                snmp_varlist_add_variable(&om->vars, mx_v2, OID_LENGTH(mx_v2),
+                                          ASN_UNSIGNED,
+                                          (const u_char *)&u20, sizeof(u20));
+                res = expValue_evaluateExpression(em, NULL, 0);
+                OK(res != NULL && res->type == ASN_UNSIGNED &&
+                   res->val.integer && *res->val.integer == 30,
+                   "mixed signed + unsigned aggregate promotes to ASN_UNSIGNED");
+                snmp_free_varbind(res);
+            }
+
             _t138_inst1 = saved_inst1;
         } else {
             OK(0, "setup missing object expErrorCount test");
