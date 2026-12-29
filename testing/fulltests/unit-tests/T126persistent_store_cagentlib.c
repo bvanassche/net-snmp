@@ -1273,44 +1273,85 @@ run_t126(void)
         p_big->pingCtlTargetAddressType = 1;
         p_big->pingCtlTargetAddressLen = 255;
         p_big->pingCtlTargetAddress = malloc(p_big->pingCtlTargetAddressLen + 1);
-        memset(p_big->pingCtlTargetAddress, '\x0a', p_big->pingCtlTargetAddressLen);
-        p_big->pingCtlTargetAddress[p_big->pingCtlTargetAddressLen] = '\0';
-        p_big->pingCtlTimeOut = 3;
-        p_big->pingCtlProbeCount = 1;
-        p_big->pingCtlAdminStatus = 2;
         p_big->pingCtlDataFillLen = 1024;
         p_big->pingCtlDataFill = malloc(p_big->pingCtlDataFillLen);
-        memset(p_big->pingCtlDataFill, '\x0a', p_big->pingCtlDataFillLen);
         p_big->pingCtlStorageType = ST_NONVOLATILE;
         p_big->pingCtlTrapGeneration = strdup("");
         p_big->pingCtlTypeLen = MAX_OID_LEN;
         p_big->pingCtlType = malloc(p_big->pingCtlTypeLen * sizeof(oid));
-        {
-            size_t ti;
-
-            for (ti = 0; ti < p_big->pingCtlTypeLen; ti++)
-                p_big->pingCtlType[ti] = MAX_SUBID;
-        }
         p_big->pingCtlDescrLen = 255;
         p_big->pingCtlDescr = malloc(p_big->pingCtlDescrLen);
-        memset(p_big->pingCtlDescr, '\x0a', p_big->pingCtlDescrLen);
         p_big->pingCtlSourceAddressType = 1;
         p_big->pingCtlSourceAddressLen = 255;
         p_big->pingCtlSourceAddress = malloc(p_big->pingCtlSourceAddressLen + 1);
-        memset(p_big->pingCtlSourceAddress, '\x0a', p_big->pingCtlSourceAddressLen);
-        p_big->pingCtlSourceAddress[p_big->pingCtlSourceAddressLen] = '\0';
+        p_big->pingCtlTimeOut = 3;
+        p_big->pingCtlProbeCount = 1;
+        p_big->pingCtlAdminStatus = 2;
         p_big->pingCtlByPassRouteTable = 2;
         p_big->pingCtlRowStatus = RS_ACTIVE;
         p_big->storageType = ST_NONVOLATILE;
         p_big->pingProbeHistoryMaxIndex = 77;
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  p_big->pingCtlOwnerIndex,
-                                  p_big->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  p_big->pingCtlTestName,
-                                  p_big->pingCtlTestNameLen);
-        if (header_complex_add_data(&pingCtlTableStorage, vars, p_big) == NULL)
-            snmp_free_varbind(vars);
+        if (p_big->pingCtlOwnerIndex && p_big->pingCtlTestName &&
+            p_big->pingCtlTargetAddress && p_big->pingCtlDataFill &&
+            p_big->pingCtlTrapGeneration && p_big->pingCtlType &&
+            p_big->pingCtlDescr && p_big->pingCtlSourceAddress) {
+            size_t ti;
+
+            memset(p_big->pingCtlTargetAddress, '\x0a',
+                   p_big->pingCtlTargetAddressLen);
+            p_big->pingCtlTargetAddress[p_big->pingCtlTargetAddressLen] = '\0';
+            memset(p_big->pingCtlDataFill, '\x0a', p_big->pingCtlDataFillLen);
+            for (ti = 0; ti < p_big->pingCtlTypeLen; ti++)
+                p_big->pingCtlType[ti] = MAX_SUBID;
+            memset(p_big->pingCtlDescr, '\x0a', p_big->pingCtlDescrLen);
+            memset(p_big->pingCtlSourceAddress, '\x0a',
+                   p_big->pingCtlSourceAddressLen);
+            p_big->pingCtlSourceAddress[p_big->pingCtlSourceAddressLen] = '\0';
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      p_big->pingCtlOwnerIndex,
+                                      p_big->pingCtlOwnerIndexLen);
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      p_big->pingCtlTestName,
+                                      p_big->pingCtlTestNameLen);
+            if (vars && vars->next_variable) {
+                if (header_complex_add_data(&pingCtlTableStorage, vars,
+                                            p_big) == NULL) {
+                    free(p_big->pingCtlOwnerIndex);
+                    free(p_big->pingCtlTestName);
+                    free(p_big->pingCtlTargetAddress);
+                    free(p_big->pingCtlDataFill);
+                    free(p_big->pingCtlTrapGeneration);
+                    free(p_big->pingCtlType);
+                    free(p_big->pingCtlDescr);
+                    free(p_big->pingCtlSourceAddress);
+                    free(p_big);
+                    p_big = NULL;
+                }
+            } else {
+                snmp_free_varbind(vars);
+                free(p_big->pingCtlOwnerIndex);
+                free(p_big->pingCtlTestName);
+                free(p_big->pingCtlTargetAddress);
+                free(p_big->pingCtlDataFill);
+                free(p_big->pingCtlTrapGeneration);
+                free(p_big->pingCtlType);
+                free(p_big->pingCtlDescr);
+                free(p_big->pingCtlSourceAddress);
+                free(p_big);
+                p_big = NULL;
+            }
+        } else {
+            free(p_big->pingCtlOwnerIndex);
+            free(p_big->pingCtlTestName);
+            free(p_big->pingCtlTargetAddress);
+            free(p_big->pingCtlDataFill);
+            free(p_big->pingCtlTrapGeneration);
+            free(p_big->pingCtlType);
+            free(p_big->pingCtlDescr);
+            free(p_big->pingCtlSourceAddress);
+            free(p_big);
+            p_big = NULL;
+        }
     }
     p_ascii = SNMP_MALLOC_TYPEDEF(struct pingCtlTable_data);
     if (p_ascii) {
@@ -1328,12 +1369,9 @@ run_t126(void)
         p_ascii->pingCtlAdminStatus = 2;
         p_ascii->pingCtlDataFillLen = 4200;
         p_ascii->pingCtlDataFill = malloc(p_ascii->pingCtlDataFillLen);
-        memset(p_ascii->pingCtlDataFill, 'A', p_ascii->pingCtlDataFillLen);
         p_ascii->pingCtlStorageType = ST_NONVOLATILE;
         p_ascii->pingCtlTrapGeneration = strdup("");
         p_ascii->pingCtlType = malloc(2 * sizeof(oid));
-        p_ascii->pingCtlType[0] = 0;
-        p_ascii->pingCtlType[1] = 0;
         p_ascii->pingCtlTypeLen = 2;
         p_ascii->pingCtlDescr = strdup("pascii descr");
         p_ascii->pingCtlDescrLen = strlen("pascii descr");
@@ -1343,14 +1381,43 @@ run_t126(void)
         p_ascii->pingCtlRowStatus = RS_ACTIVE;
         p_ascii->storageType = ST_NONVOLATILE;
         p_ascii->pingProbeHistoryMaxIndex = 78;
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  p_ascii->pingCtlOwnerIndex,
-                                  p_ascii->pingCtlOwnerIndexLen);
-        snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                  p_ascii->pingCtlTestName,
-                                  p_ascii->pingCtlTestNameLen);
-        if (header_complex_add_data(&pingCtlTableStorage, vars, p_ascii) == NULL)
+        if (p_ascii->pingCtlOwnerIndex && p_ascii->pingCtlTestName &&
+            p_ascii->pingCtlTargetAddress && p_ascii->pingCtlDataFill &&
+            p_ascii->pingCtlTrapGeneration && p_ascii->pingCtlType &&
+            p_ascii->pingCtlDescr && p_ascii->pingCtlSourceAddress &&
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      p_ascii->pingCtlOwnerIndex,
+                                      p_ascii->pingCtlOwnerIndexLen) &&
+            snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
+                                      p_ascii->pingCtlTestName,
+                                      p_ascii->pingCtlTestNameLen)) {
+            memset(p_ascii->pingCtlDataFill, 'A', p_ascii->pingCtlDataFillLen);
+            p_ascii->pingCtlType[0] = 0;
+            p_ascii->pingCtlType[1] = 0;
+            if (header_complex_add_data(&pingCtlTableStorage, vars,
+                                        p_ascii) == NULL) {
+                free(p_ascii->pingCtlOwnerIndex);
+                free(p_ascii->pingCtlTestName);
+                free(p_ascii->pingCtlTargetAddress);
+                free(p_ascii->pingCtlDataFill);
+                free(p_ascii->pingCtlTrapGeneration);
+                free(p_ascii->pingCtlType);
+                free(p_ascii->pingCtlDescr);
+                free(p_ascii->pingCtlSourceAddress);
+                free(p_ascii);
+            }
+        } else {
             snmp_free_varbind(vars);
+            free(p_ascii->pingCtlOwnerIndex);
+            free(p_ascii->pingCtlTestName);
+            free(p_ascii->pingCtlTargetAddress);
+            free(p_ascii->pingCtlDataFill);
+            free(p_ascii->pingCtlTrapGeneration);
+            free(p_ascii->pingCtlType);
+            free(p_ascii->pingCtlDescr);
+            free(p_ascii->pingCtlSourceAddress);
+            free(p_ascii);
+        }
     }
     store_pingCtlTable(0, 0, NULL, NULL);
 #endif
@@ -1400,9 +1467,15 @@ run_t126(void)
                 !pr_big->pingCtlTestName ||
                 !pr_big->pingResultsIpTargetAddress ||
                 !pr_big->pingResultsLastGoodProbe ||
-                header_complex_add_data(&pingResultsTableStorage, vars,
-                                        pr_big) == NULL) {
+                !vars || !vars->next_variable) {
                 snmp_free_varbind(vars);
+                free(pr_big->pingCtlOwnerIndex);
+                free(pr_big->pingCtlTestName);
+                free(pr_big->pingResultsIpTargetAddress);
+                free(pr_big->pingResultsLastGoodProbe);
+                free(pr_big);
+            } else if (header_complex_add_data(&pingResultsTableStorage, vars,
+                                               pr_big) == NULL) {
                 free(pr_big->pingCtlOwnerIndex);
                 free(pr_big->pingCtlTestName);
                 free(pr_big->pingResultsIpTargetAddress);
@@ -1422,10 +1495,21 @@ run_t126(void)
             t126_fmt_with_hex("\"lo\" \"phover\" 1 42 5 -12 ", 2100, "");
 
         parse_pingProbeHistoryTable("pingProbeHistoryTable", ok);
+        OK(over != NULL,
+           "allocate oversized pingProbeHistoryTable line");
         if (over) {
             parse_pingProbeHistoryTable("pingProbeHistoryTable", over);
             free(over);
         }
+        OK(pingProbeHistoryTableStorage &&
+           !pingProbeHistoryTableStorage->next &&
+           pingProbeHistoryTableStorage->data &&
+           ((struct pingProbeHistoryTable_data *)
+            pingProbeHistoryTableStorage->data)->pingCtlTestName &&
+           strcmp(((struct pingProbeHistoryTable_data *)
+                   pingProbeHistoryTableStorage->data)->pingCtlTestName,
+                  "phok") == 0,
+           "parse_pingProbeHistoryTable accepts phok and rejects oversized row");
         store_pingProbeHistoryTable(0, 0, NULL, NULL);
         t126_clear_ping_history();
     }
@@ -2131,7 +2215,7 @@ run_t126(void)
 
             OK(line != NULL && strstr(line, "\"phok\"") != NULL &&
                strstr(content, "phover") == NULL,
-               "store_pingProbeHistoryTable persists valid row and drops oversized row");
+               "store_pingProbeHistoryTable persists valid row and parse rejects oversized row");
             if (line) {
                 parse_pingProbeHistoryTable("pingProbeHistoryTable", line);
                 free(line);
