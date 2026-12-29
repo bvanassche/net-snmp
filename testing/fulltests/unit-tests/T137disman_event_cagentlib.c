@@ -2889,8 +2889,8 @@ test_main(void)
                 _t137_reselect_ev = ev;
                 _t137_reselect_new_sess = s_bad;
                 s_bad = NULL;
-                mteEvent_fire("o137", "re_ev", tr, NULL, 0);
-                OK(_t137_link_admin_queries == 0 &&
+                OK(mteEvent_fire("o137", "re_ev", tr, NULL, 0) == 0 &&
+                   _t137_link_admin_queries == 0 &&
                    _t137_reselect_ev == NULL,
                    "re-entrant notify caller mismatch aborts internal objects query");
                 tr->mteTriggerFired = NULL;

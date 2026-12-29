@@ -347,9 +347,7 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
 {
     struct mteEvent *entry;
     int fired = 0;
-#ifndef NETSNMP_NO_WRITE_SUPPORT
     int trig_was_active;
-#endif
     netsnmp_variable_list owner_var, event_var;
 
     DEBUGMSGTL(("disman:event:fire", "Event fired (%s, %s)\n",
@@ -379,25 +377,24 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
         return -1;
     }
 
-#ifndef NETSNMP_NO_WRITE_SUPPORT
     trig_was_active = trigger &&
         ((trigger->flags & (MTE_TRIGGER_FLAG_ENABLED |
                             MTE_TRIGGER_FLAG_ACTIVE)) ==
          (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE));
-#endif
     entry->in_use++;
 
-    if (entry->mteEventActions & MTE_EVENT_NOTIFICATION) {
+    if (!_mteEvent_aborted(entry, 1, trigger, trig_was_active) &&
+        (entry->mteEventActions & MTE_EVENT_NOTIFICATION)) {
         DEBUGMSGTL(("disman:event:fire", "Firing notification event\n"));
-        _mteEvent_fire_notify( entry, trigger, suffix, s_len );
-        fired = 1;
+        if (_mteEvent_fire_notify( entry, trigger, suffix, s_len ) == 0)
+            fired = 1;
     }
 #ifndef NETSNMP_NO_WRITE_SUPPORT
     if (!_mteEvent_aborted(entry, 1, trigger, trig_was_active) &&
         (entry->mteEventActions & MTE_EVENT_SET)) {
         DEBUGMSGTL(("disman:event:fire", "Firing set event\n"));
-        _mteEvent_fire_set( entry, trigger, suffix, s_len );
-        fired = 1;
+        if (_mteEvent_fire_set( entry, trigger, suffix, s_len ) == 0)
+            fired = 1;
     }
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
@@ -405,7 +402,7 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
         _mteEvent_freeEntry(entry);
 
     if (!fired)
-        DEBUGMSGTL(("disman:event:fire", "Matched event is empty\n"));
+        DEBUGMSGTL(("disman:event:fire", "No event action fired\n"));
 
     return fired;
 }
@@ -589,11 +586,11 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
         if (_mteEvent_aborted(entry, ev_was_active, trigger,
                               trig_was_active)) {
             snmp_free_varbind(var);
-            return 0;
+            return -1;
         }
         if (_mteEvent_select_session(entry, trigger, &s) < 0) {
             snmp_free_varbind(var);
-            return 0;
+            return -1;
         }
     }
 
@@ -613,7 +610,7 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
         if (_mteEvent_aborted(entry, ev_was_active, trigger,
                               trig_was_active)) {
             snmp_free_varbind(var);
-            return 0;
+            return -1;
         }
     }
 

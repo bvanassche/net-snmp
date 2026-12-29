@@ -1485,7 +1485,7 @@ test_main(void)
                     _t131_srv_calls = 0;
                     netsnmp_query_set_default_session(cli_ss);
                     OK(mteEvent_fire(owner, ev_notif_obj, NULL, NULL,
-                                     0) == 1 && _t131_srv_calls == 0,
+                                     0) == 0 && _t131_srv_calls == 0,
                        "dynamic mteEvent_fire with NULL session refuses default query session");
                     netsnmp_query_set_default_session(NULL);
                 }
@@ -1553,7 +1553,7 @@ test_main(void)
 
                     memset(&ctx, 0, sizeof(ctx));
                     netsnmp_query_set_default_session(cli_ss);
-                    OK(mteEvent_fire(owner, ev_set_null, NULL, NULL, 0) == 1 &&
+                    OK(mteEvent_fire(owner, ev_set_null, NULL, NULL, 0) == 0 &&
                        ctx.set_calls == 0,
                        "dynamic mteEvent SET with NULL session refuses default query session");
                     netsnmp_query_set_default_session(NULL);
@@ -1584,7 +1584,7 @@ test_main(void)
                        "fixed mteEvent_fire handles SET event with NULL trigger/session");
                     netsnmp_query_set_default_session(NULL);
                     ctx.set_calls = 0;
-                    OK(mteEvent_fire(owner, ev_set_fixed, NULL, NULL, 0) == 1 &&
+                    OK(mteEvent_fire(owner, ev_set_fixed, NULL, NULL, 0) == 0 &&
                        ctx.set_calls == 0,
                        "fixed mteEvent_fire handles SET event without default session");
                 }
