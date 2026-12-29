@@ -23,6 +23,85 @@ netsnmp_feature_require(table_tdata_delete_table);
 static int schedEntries;
 static int _schedConf_init;
 
+/*
+ * State of the snmpd.conf schedules, kept while the configuration files are
+ * being re-read.
+ */
+struct sched_saved {
+    struct sched_saved     *next;
+    struct schedTable_entry entry;
+};
+static struct sched_saved *saved_scheds;
+
+static void
+_sched_save_state(const struct schedTable_entry *entry)
+{
+    struct sched_saved **pp, *saved = calloc(1, sizeof(*saved));
+
+    if (!saved)
+        return;
+    saved->entry = *entry;
+    for (pp = &saved_scheds; *pp; pp = &(*pp)->next)
+        ;
+    *pp = saved;
+}
+
+/*
+ * If the same schedule was present before the configuration files were
+ * re-read, continue where that schedule left off.
+ */
+static void
+_sched_restore_state(struct schedTable_entry *entry)
+{
+    struct sched_saved **pp, *saved;
+
+    for (pp = &saved_scheds; (saved = *pp) != NULL; pp = &saved->next) {
+        const struct schedTable_entry *old = &saved->entry;
+
+        if (old->schedType != entry->schedType ||
+            old->schedInterval != entry->schedInterval ||
+            old->schedValue != entry->schedValue ||
+            memcmp(old->schedWeekDay, entry->schedWeekDay,
+                   sizeof(entry->schedWeekDay)) != 0 ||
+            memcmp(old->schedMonth, entry->schedMonth,
+                   sizeof(entry->schedMonth)) != 0 ||
+            memcmp(old->schedDay, entry->schedDay,
+                   sizeof(entry->schedDay)) != 0 ||
+            memcmp(old->schedHour, entry->schedHour,
+                   sizeof(entry->schedHour)) != 0 ||
+            memcmp(old->schedMinute, entry->schedMinute,
+                   sizeof(entry->schedMinute)) != 0 ||
+            snmp_oid_compare(old->schedVariable, old->schedVariable_len,
+                             entry->schedVariable,
+                             entry->schedVariable_len) != 0)
+            continue;
+        entry->schedFailures     = old->schedFailures;
+        entry->schedLastFailure  = old->schedLastFailure;
+        entry->schedLastFailed   = old->schedLastFailed;
+        entry->schedTriggers     = old->schedTriggers;
+        entry->schedLastRun      = old->schedLastRun;
+        entry->schedNextRun      = old->schedNextRun;
+        entry->schedLastRunMono  = old->schedLastRunMono;
+        entry->has_last_run_mono = old->has_last_run_mono;
+        entry->flags            |= old->flags & SCHEDULE_FLAG_DONE;
+        *pp = saved->next;
+        free(saved);
+        return;
+    }
+}
+
+static int
+_sched_free_saved(int majorID, int minorID, void *serverarg, void *clientarg)
+{
+    struct sched_saved *saved;
+
+    while ((saved = saved_scheds) != NULL) {
+        saved_scheds = saved->next;
+        free(saved);
+    }
+    return SNMPERR_SUCCESS;
+}
+
 static void
 free_sched(void)
 {
@@ -37,8 +116,10 @@ free_sched(void)
     for (row = netsnmp_tdata_row_first(schedule_table); row; row = next) {
         next = netsnmp_tdata_row_next(schedule_table, row);
         entry = (struct schedTable_entry *)row->data;
-        if (entry && entry->schedStorageType == ST_READONLY)
+        if (entry && entry->schedStorageType == ST_READONLY) {
+            _sched_save_state(entry);
             schedTable_removeEntry(row);
+        }
     }
     schedEntries = 0;
 }
@@ -75,6 +156,9 @@ init_schedConf(void)
     snmpd_register_config_handler("_schedTable", parse_schedTable, NULL, NULL);
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                                      store_schedTable, NULL);
+    snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                           SNMP_CALLBACK_POST_READ_CONFIG,
+                           _sched_free_saved, NULL);
     schedEntries = 0;
 }
 
@@ -91,6 +175,10 @@ shutdown_schedConf(void)
     snmpd_unregister_config_handler("_schedTable");
     snmp_unregister_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                              store_schedTable, NULL, 1);
+    snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                             SNMP_CALLBACK_POST_READ_CONFIG,
+                             _sched_free_saved, NULL, 1);
+    _sched_free_saved(0, 0, NULL, NULL);
     schedEntries = 0;
     sched_release_container();
 }
@@ -206,6 +294,10 @@ parse_sched_periodic( const char *token, char *line )
                                SCHEDULE_FLAG_ACTIVE  |
                                SCHEDULE_FLAG_VALID;
     entry->session           = netsnmp_query_get_default_session();
+    /* The first interval starts now */
+    netsnmp_get_monotonic_clock(&entry->schedLastRunMono);
+    entry->has_last_run_mono = 1;
+    _sched_restore_state( entry );
     sched_nextTime( entry );
 }
 
@@ -408,6 +500,7 @@ parse_sched_timed( const char *token, char *line )
                                SCHEDULE_FLAG_ACTIVE  |
                                SCHEDULE_FLAG_VALID;
     entry->session           = netsnmp_query_get_default_session();
+    _sched_restore_state( entry );
     sched_nextTime( entry );
 }
 

@@ -2017,6 +2017,83 @@ init_schedTable();
     }
 }
 
+/* A reload of the configuration files must not restart the schedules. */
+{
+    struct config_line *cl;
+    void (*free_func)(void) = NULL;
+    netsnmp_tdata_row *row;
+    struct schedTable_entry *e1 = NULL, *e2 = NULL;
+    char   rep[] = "1h .1.3.6.1.4.1.8072.9999.136 = 1";
+    char   rep2[] = "1h .1.3.6.1.4.1.8072.9999.136 = 1";
+    char   at[] = "0 3 * * * .1.3.6.1.4.1.8072.9999.136 = 2";
+    char   at2[] = "0 3 * * * .1.3.6.1.4.1.8072.9999.136 = 2";
+    char   at3[] = "0 4 * * * .1.3.6.1.4.1.8072.9999.136 = 2";
+
+    init_schedConf();
+    for (cl = read_config_get_handlers("T136sched"); cl; cl = cl->next)
+        if (cl->config_token && strcmp(cl->config_token, "repeat") == 0)
+            free_func = cl->free_func;
+    parse_sched_periodic("repeat", rep);
+    parse_sched_timed("at", at);
+    row = schedTable_findEntry("snmpd.conf", "_conf001");
+    e1 = row ? (struct schedTable_entry *)row->data : NULL;
+    row = schedTable_findEntry("snmpd.conf", "_conf002");
+    e2 = row ? (struct schedTable_entry *)row->data : NULL;
+    OK(e1 && e2 && free_func, "created the snmpd.conf schedules");
+    if (e1 && e2 && free_func) {
+        time_t now = time(NULL);
+        struct snmp_alarm *sa;
+
+        /* Pretend that the first interval started 50 minutes ago. */
+        e1->schedLastRunMono.tv_sec -= 3000;
+        e2->flags |= SCHEDULE_FLAG_DONE;
+        e2->schedTriggers = 1;
+        free_func();
+        OK(!schedTable_findEntry("snmpd.conf", "_conf001"),
+           "the free function removes the snmpd.conf schedules");
+        parse_sched_periodic("repeat", rep2);
+        parse_sched_timed("at", at2);
+        parse_sched_timed("at", at3);
+        snmp_call_callbacks(SNMP_CALLBACK_LIBRARY,
+                            SNMP_CALLBACK_POST_READ_CONFIG, NULL);
+        row = schedTable_findEntry("snmpd.conf", "_conf001");
+        e1 = row ? (struct schedTable_entry *)row->data : NULL;
+        row = schedTable_findEntry("snmpd.conf", "_conf002");
+        e2 = row ? (struct schedTable_entry *)row->data : NULL;
+        OK(e1 && e1->schedNextRun >= now + 590 &&
+           e1->schedNextRun <= now + 610,
+           "a reload does not restart the interval of a periodic schedule");
+        OK(e2 && (e2->flags & SCHEDULE_FLAG_DONE) &&
+           e2->schedCallbackID == 0 && e2->schedTriggers == 1,
+           "a reload does not repeat a completed one-shot schedule");
+        row = schedTable_findEntry("snmpd.conf", "_conf003");
+        e2 = row ? (struct schedTable_entry *)row->data : NULL;
+        OK(e2 && !(e2->flags & SCHEDULE_FLAG_DONE) && e2->schedCallbackID,
+           "a reload activates a new one-shot schedule");
+
+        /* An alarm of a calendar schedule only fires if the time matches. */
+        if (e2) {
+            sa = sa_find_specific(e2->schedCallbackID);
+            OK(sa && sa->t.tv_sec <= 60,
+               "a calendar schedule regularly checks the wall clock");
+            e2->schedNextRun = now + 1000;
+            sched_callback(e2->schedCallbackID, e2);
+            OK(e2->schedTriggers == 0 && !(e2->flags & SCHEDULE_FLAG_DONE) &&
+               e2->schedCallbackID && e2->schedNextRun > now,
+               "a calendar schedule does not fire too early");
+            e2->schedNextRun = 1000;
+            sched_callback(e2->schedCallbackID, e2);
+            OK(e2->schedTriggers == 0 && !(e2->flags & SCHEDULE_FLAG_DONE) &&
+               e2->schedCallbackID && e2->schedNextRun > now,
+               "a calendar schedule is recalculated after a large clock step");
+            e2->schedNextRun = now;
+            sched_callback(e2->schedCallbackID, e2);
+            OK(e2->schedTriggers == 1 && (e2->flags & SCHEDULE_FLAG_DONE),
+               "a calendar schedule fires when it is due");
+        }
+    }
+    shutdown_schedConf();
+
     /* shutdown_schedTable() while schedConf holds a ref keeps container intact */
     {
         netsnmp_tdata_row *crow;
