@@ -305,6 +305,25 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                           SNMP_ERR_NOTWRITABLE);
                 return SNMP_ERR_NOERROR;
             }
+            if (tinfo->indexes && tinfo->indexes->next_variable &&
+                tinfo->indexes->val_len <= EXP_STR1_LEN &&
+                tinfo->indexes->next_variable->val_len <= EXP_STR1_LEN) {
+                memset(expOwner, 0, sizeof(expOwner));
+                if (tinfo->indexes->val_len > 0 && tinfo->indexes->val.string)
+                    memcpy(expOwner, tinfo->indexes->val.string,
+                           tinfo->indexes->val_len);
+                memset(expName, 0, sizeof(expName));
+                if (tinfo->indexes->next_variable->val_len > 0 &&
+                    tinfo->indexes->next_variable->val.string)
+                    memcpy(expName, tinfo->indexes->next_variable->val.string,
+                           tinfo->indexes->next_variable->val_len);
+                exp = expExpression_getEntry(expOwner, expName);
+                if (exp && (exp->flags & EXP_FLAG_FIXED)) {
+                    netsnmp_set_request_error(reqinfo, request,
+                                              SNMP_ERR_NOTWRITABLE);
+                    return SNMP_ERR_NOERROR;
+                }
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTID:
@@ -416,6 +435,12 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                                   SNMP_ERR_NOACCESS);
                         return SNMP_ERR_NOERROR;
                     }
+                    exp = expExpression_getEntry(expOwner, expName);
+                    if (exp && (exp->flags & EXP_FLAG_FIXED)) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOTWRITABLE);
+                        return SNMP_ERR_NOERROR;
+                    }
 
                     row = expObject_createRow(expOwner, expName, objIndex, 0);
                     if (!row) {
@@ -495,7 +520,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
                 *request->requestvb->val.integer != RS_DESTROY) {
                 exp = expExpression_getEntry(entry->expOwner, entry->expName);
-                if (exp) {
+                if (exp && !(exp->flags & EXP_FLAG_FIXED)) {
                     netsnmp_iquery_update_pdu_session(request,
                                                       &exp->session,
                                                       reqinfo->asp ?
