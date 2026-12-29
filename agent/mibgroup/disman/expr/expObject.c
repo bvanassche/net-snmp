@@ -331,7 +331,10 @@ _expObject_buildList( oid *root, size_t root_len, size_t prefix_len,
             if ( sfx_len > 0 )
                 memcpy( name + root_len, vp1->name + prefix_len,
                         sfx_len * sizeof(oid) );
-            snmp_set_var_objid( vp2, name, root_len+sfx_len );
+            if (snmp_set_var_objid(vp2, name, root_len + sfx_len)) {
+                snmp_free_varbind(query_list);
+                return NULL;
+            }
         }
     } else {
         /*
@@ -341,7 +344,10 @@ _expObject_buildList( oid *root, size_t root_len, size_t prefix_len,
                                  SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
         if (!query_list)
             return NULL;
-        snmp_set_var_objid( query_list, root, root_len );
+        if (snmp_set_var_objid(query_list, root, root_len)) {
+            snmp_free_varbind(query_list);
+            return NULL;
+        }
     }
     return query_list;
 }
