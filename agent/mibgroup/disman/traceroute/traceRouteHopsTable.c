@@ -322,7 +322,7 @@ parse_traceRouteHopsTable(const char *token, char *line)
             config_perror("invalid specification for traceRouteHopsStorageType");
             goto fail;
         }
-        StorageTmp->storageType = (int) st;
+        StorageTmp->storageType = (st == ST_OTHER) ? ST_NONVOLATILE : (int) st;
     }
 
     if (traceRouteHopsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {

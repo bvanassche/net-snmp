@@ -1518,7 +1518,9 @@ parse_traceRouteCtlTable(const char *token, char *line)
 
     if (StorageTmp->traceRouteCtlStorageType >= ST_OTHER &&
         StorageTmp->traceRouteCtlStorageType <= ST_READONLY)
-        StorageTmp->storageType = (int) StorageTmp->traceRouteCtlStorageType;
+        StorageTmp->storageType =
+            (StorageTmp->traceRouteCtlStorageType == ST_OTHER) ?
+            ST_NONVOLATILE : (int) StorageTmp->traceRouteCtlStorageType;
     else
         StorageTmp->storageType = ST_NONVOLATILE;
     if (traceRouteCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
@@ -2339,7 +2341,7 @@ _validate_storage_type(const struct traceRouteCtlTable_data *row,
     if (val < ST_VOLATILE || val > ST_READONLY)
         return SNMP_ERR_WRONGVALUE;
     cur = row ? row->traceRouteCtlStorageType : ST_NONVOLATILE;
-    if ((cur == ST_VOLATILE || cur == ST_NONVOLATILE) &&
+    if ((cur == ST_OTHER || cur == ST_VOLATILE || cur == ST_NONVOLATILE) &&
         (val == ST_PERMANENT || val == ST_READONLY))
         return SNMP_ERR_WRONGVALUE;
     if ((cur == ST_PERMANENT || cur == ST_READONLY) &&

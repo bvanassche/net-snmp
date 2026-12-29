@@ -336,7 +336,7 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
                 ("invalid specification for traceRouteProbeHistoryStorageType");
             goto fail;
         }
-        StorageTmp->storageType = (int) st;
+        StorageTmp->storageType = (st == ST_OTHER) ? ST_NONVOLATILE : (int) st;
     }
 
 

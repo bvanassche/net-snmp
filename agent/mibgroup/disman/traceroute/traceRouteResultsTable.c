@@ -328,7 +328,7 @@ parse_traceRouteResultsTable(const char *token, char *line)
                 ("invalid specification for traceRouteResultsStorageType");
             goto fail;
         }
-        StorageTmp->storageType = (int) st;
+        StorageTmp->storageType = (st == ST_OTHER) ? ST_NONVOLATILE : (int) st;
     }
 
 
