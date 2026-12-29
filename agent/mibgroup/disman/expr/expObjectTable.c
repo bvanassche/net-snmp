@@ -499,6 +499,9 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
          */
         ret = 0;  /* Flag to re-check expExpressionPrefix settings */
         for (request = requests; request; request = request->next) {
+            int req_ret = 0;
+            int was_active;
+
             if (request->processed)
                 continue;
 
@@ -516,6 +519,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expObject *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+            was_active = (entry->flags & EXP_OBJ_FLAG_ACTIVE) != 0;
 
             if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
                 *request->requestvb->val.integer != RS_DESTROY) {
@@ -544,7 +548,12 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                    exp->expDeltaInterval > 0) {
                             expExpression_enable_deferred(exp);
                         }
-                    } else {
+                    } else if (!(tinfo->colnum == COLUMN_EXPOBJECTENTRYSTATUS &&
+                                 *request->requestvb->val.integer == RS_CREATEANDWAIT) &&
+                               (was_active ||
+                                (tinfo->colnum == COLUMN_EXPOBJECTENTRYSTATUS &&
+                                 (*request->requestvb->val.integer == RS_ACTIVE ||
+                                  *request->requestvb->val.integer == RS_CREATEANDGO)))) {
                         exp->config_gen++;
                         expExpression_resetTemporal(exp);
                     }
@@ -560,9 +569,11 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                if (entry->flags & EXP_OBJ_FLAG_OWILD)
-                    ret |= 1;
-                ret |= 2;
+                if (was_active) {
+                    if (entry->flags & EXP_OBJ_FLAG_OWILD)
+                        req_ret |= 1;
+                    req_ret |= 2;
+                }
                 break;
             case COLUMN_EXPOBJECTIDWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
@@ -572,14 +583,16 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                ret |= 3;
+                if (was_active)
+                    req_ret |= 3;
                 break;
             case COLUMN_EXPOBJECTSAMPLETYPE:
                 entry->expObjectSampleType = *request->requestvb->val.integer;
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                 _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTDELTADISCONTINUITYID:
                 memset(entry->expObjDeltaD, 0, sizeof(entry->expObjDeltaD));
@@ -589,7 +602,8 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 expObject_update_ddisc_flag(entry);
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
@@ -598,14 +612,16 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     entry->flags &= ~EXP_OBJ_FLAG_DWILD;
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTDISCONTINUITYIDTYPE:
                 entry->expObjDiscontinuityType =
                            *request->requestvb->val.integer;
                 _expObject_clear_vars(&entry->vars, &entry->old_vars);
                 _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTCONDITIONAL:
                 memset(entry->expObjCond, 0, sizeof(entry->expObjCond));
@@ -613,7 +629,8 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                           request->requestvb->val_len);
                 entry->expObjCond_len = request->requestvb->val_len/sizeof(oid);
                 _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTCONDITIONALWILDCARD:
                 if (*request->requestvb->val.integer == TV_TRUE)
@@ -621,47 +638,95 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 else
                     entry->flags &= ~EXP_OBJ_FLAG_CWILD;
                 _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                ret |= 2;
+                if (was_active)
+                    req_ret |= 2;
                 break;
             case COLUMN_EXPOBJECTENTRYSTATUS:
                 switch (*request->requestvb->val.integer) {
                 case RS_ACTIVE:
                     entry->flags |= EXP_OBJ_FLAG_ACTIVE;
-                    ret |= 3;
+                    req_ret |= 3;
                     break;
                 case RS_NOTINSERVICE:
                     entry->flags &= ~EXP_OBJ_FLAG_ACTIVE;
                     _expObject_clear_vars(&entry->vars, &entry->old_vars);
                     _expObject_clear_vars(&entry->dvars, &entry->old_dvars);
                     _expObject_clear_vars(&entry->cvars, &entry->old_cvars);
-                    ret |= 3;
+                    if (was_active)
+                        req_ret |= 3;
                     break;
                 case RS_CREATEANDGO:
                     entry->flags |= EXP_OBJ_FLAG_ACTIVE;
                     entry->flags |= EXP_OBJ_FLAG_VALID;
-                    ret |= 3;
+                    req_ret |= 3;
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= EXP_OBJ_FLAG_VALID;
                     break;
 
                 case RS_DESTROY:
-                    ret |= (entry->flags & EXP_OBJ_FLAG_PREFIX) ? 3 : 2;
+                    if (entry->flags & EXP_OBJ_FLAG_PREFIX)
+                        req_ret |= 3;
+                    else if (was_active)
+                        req_ret |= 2;
                     strlcpy(expOwner, entry->expOwner, sizeof(expOwner));
                     strlcpy(expName, entry->expName, sizeof(expName));
                     netsnmp_remove_tdata_row(request, row);
                     expObject_removeEntry(row);
                     exp = expExpression_getEntry(expOwner, expName);
-                    if (exp)
+                    if (was_active && exp) {
+                        exp->config_gen++;
                         expExpression_resetTemporal(exp);
+                    }
                     entry = NULL;
+                }
+            }
+            if (req_ret) {
+                netsnmp_data_list *node =
+                    netsnmp_create_data_list("exp_obj_commit_ret",
+                                             (void *)(uintptr_t)req_ret, NULL);
+
+                if (node) {
+                    netsnmp_request_add_list_data(request, node);
+                    ret |= req_ret;
+                } else if (tinfo->indexes && tinfo->indexes->next_variable &&
+                           tinfo->indexes->val_len <= EXP_STR1_LEN &&
+                           tinfo->indexes->next_variable->val_len <= EXP_STR1_LEN) {
+                    memset(expOwner, 0, sizeof(expOwner));
+                    if (tinfo->indexes->val_len > 0 &&
+                        tinfo->indexes->val.string)
+                        memcpy(expOwner, tinfo->indexes->val.string,
+                               tinfo->indexes->val_len);
+                    memset(expName, 0, sizeof(expName));
+                    if (tinfo->indexes->next_variable->val_len > 0 &&
+                        tinfo->indexes->next_variable->val.string)
+                        memcpy(expName,
+                               tinfo->indexes->next_variable->val.string,
+                               tinfo->indexes->next_variable->val_len);
+                    if (req_ret & 1)
+                        expExpression_updatePrefix(expOwner, expName);
+                    if (req_ret & 2) {
+                        exp = expExpression_getEntry(expOwner, expName);
+                        if (exp &&
+                            (exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                            (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                            !(exp->flags & EXP_FLAG_NO_OWNER) &&
+                            exp->expDeltaInterval > 0)
+                            expExpression_enable_deferred(exp);
+                    }
                 }
             }
         }
 
         if (ret) {
             for (request = requests; request; request = request->next) {
+                uintptr_t pflag;
+
                 if (request->processed)
+                    continue;
+                pflag = (uintptr_t)netsnmp_request_get_list_data(
+                    request, "exp_obj_commit_ret");
+                if (!pflag)
                     continue;
                 tinfo = netsnmp_extract_table_info(request);
                 if (!tinfo || !tinfo->indexes || !tinfo->indexes->next_variable ||
@@ -677,13 +742,14 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     tinfo->indexes->next_variable->val.string)
                     memcpy(expName, tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
-                if (ret & 1)
+                if (pflag & 1)
                     expExpression_updatePrefix(expOwner, expName);
-                if (ret & 2) {
+                if (pflag & 2) {
                     exp = expExpression_getEntry(expOwner, expName);
                     if (exp &&
                         (exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
                         (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                        !(exp->flags & EXP_FLAG_NO_OWNER) &&
                         exp->expDeltaInterval > 0)
                         expExpression_enable_deferred(exp);
                 }
