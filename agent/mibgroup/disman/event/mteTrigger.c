@@ -464,19 +464,21 @@ _mteTrigger_sample_val(const netsnmp_variable_list *vp1,
         return 0;
     }
 
+    /* A delta between values of different types is meaningless. */
+    if (vp1->type != vp2->type)
+        return -1;
     if (_mteTrigger_decode_var(vp2, &s2, &u2, &unsig2) < 0)
         return -1;
 
-    if ((vp1->type == ASN_COUNTER || vp1->type == ASN_GAUGE ||
-         vp1->type == ASN_TIMETICKS || vp1->type == ASN_UINTEGER) &&
-        vp1->type == vp2->type) {
+    if (vp1->type == ASN_COUNTER || vp1->type == ASN_GAUGE ||
+        vp1->type == ASN_TIMETICKS || vp1->type == ASN_UINTEGER) {
         *val_out = (int64_t)(uint32_t)((uint32_t)u1 - (uint32_t)u2);
-    } else if ((vp1->type == ASN_COUNTER64
+    } else if (vp1->type == ASN_COUNTER64
 #ifdef NETSNMP_WITH_OPAQUE_SPECIAL_TYPES
-                || vp1->type == ASN_OPAQUE_COUNTER64
-                || vp1->type == ASN_OPAQUE_U64
+               || vp1->type == ASN_OPAQUE_COUNTER64
+               || vp1->type == ASN_OPAQUE_U64
 #endif
-               ) && vp1->type == vp2->type) {
+              ) {
         uint64_t diff = u1 - u2;
         if (diff > (uint64_t)INT64_MAX)
             *gt_max = 1;
