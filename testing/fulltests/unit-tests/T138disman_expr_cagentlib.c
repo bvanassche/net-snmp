@@ -3433,6 +3433,26 @@ test_main(void)
                "the first sample after reactivation has no predecessor");
             oe->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
 
+            /* Requests for unknown instances must not consume memory. */
+            {
+                oid bad[] = { 77 }, good[] = { 1 };
+                netsnmp_variable_list *v;
+
+                strlcpy(ee->expExpression, "average(1)+$1",
+                        sizeof(ee->expExpression));
+                expExpression_resetTemporal(ee);
+                v = expValue_evaluateExpressionCached(ee, bad, 1);
+                OK(!v && !ee->temp_samples,
+                   "no temporal sample is stored for an unknown instance");
+                snmp_free_varbind(v);
+                v = expValue_evaluateExpressionCached(ee, good, 1);
+                OK(v && ee->temp_samples && !ee->temp_samples->next,
+                   "a temporal sample is stored for an existing instance");
+                snmp_free_varbind(v);
+                expExpression_resetTemporal(ee);
+                strlcpy(ee->expExpression, "$1", sizeof(ee->expExpression));
+            }
+
             /* Without previous sample there is nothing to report */
             ee->alarm = 0;
             _t138_edit_mode = 3;

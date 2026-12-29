@@ -1724,7 +1724,14 @@ _expValue_evalTemporal(struct expExpression *exp, const char *fname,
         a1->data = NULL;
         return a1;
     }
-    if (!exp || suffix_len > MAX_OID_LEN) {
+    if (!exp || suffix_len > MAX_OID_LEN ||
+        (!ts && exp->expPrefix_len > 0 &&
+         !_expValue_findSuffixVar(exp->pvars, exp->expPrefix_len,
+                                  suffix, suffix_len, NULL))) {
+        /*
+         * Do not allocate memory if a manager requests an instance that does
+         * not exist.
+         */
         memset(&local_acc, 0, sizeof(local_acc));
         err = _expValue_aggStep(&local_acc, fname, a1);
         _expValue_freeVarbind(args);
@@ -1732,8 +1739,6 @@ _expValue_evalTemporal(struct expExpression *exp, const char *fname,
             return _expValue_errorVar(NULL, err, pos);
         return _expValue_aggResult(&local_acc, fname, pos);
     }
-
-    ts = _expValue_findTemp(exp, expr_offset, suffix, suffix_len, NULL);
     if (!ts) {
         ts = SNMP_MALLOC_TYPEDEF(struct expTempSample);
         if (!ts) {
