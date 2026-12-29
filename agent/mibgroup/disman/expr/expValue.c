@@ -104,21 +104,45 @@ DEBUGMSGTL(("disman:expr:eval", "Init expValue"));
     ops['>'-10] = EXP_OPERATOR_RSHIFT;
 }
 
+/*
+ * Looks up the instance with the given suffix. If *hint is not NULL, start
+ * searching there. Upon success, *hint is set to the element after the one that
+ * has been found. That makes looking up all instances in list order fast.
+ */
 static netsnmp_variable_list *
 _expValue_findSuffixVar(netsnmp_variable_list *list, size_t base_len,
-                        const oid *suffix, size_t suffix_len)
+                        const oid *suffix, size_t suffix_len,
+                        netsnmp_variable_list **hint)
 {
-    netsnmp_variable_list *vp;
+    netsnmp_variable_list *start = hint && *hint ? *hint : list;
+    netsnmp_variable_list *vp = start;
 
-    for (vp = list; vp; vp = vp->next_variable) {
+    while (vp) {
         if (vp->name_length >= base_len &&
             vp->name_length - base_len == suffix_len &&
             snmp_oid_compare(vp->name + base_len, vp->name_length - base_len,
-                             suffix, suffix_len) == 0)
+                             suffix, suffix_len) == 0) {
+            if (hint)
+                *hint = vp->next_variable;
             return vp;
+        }
+        vp = vp->next_variable;
+        if (!vp && start != list)
+            vp = list;
+        if (vp == start)
+            break;
     }
     return NULL;
 }
+
+/* Search positions in the lists with the values of a wildcarded object */
+struct expParamHints {
+    netsnmp_variable_list *vars;
+    netsnmp_variable_list *old_vars;
+    netsnmp_variable_list *dvars;
+    netsnmp_variable_list *old_dvars;
+    netsnmp_variable_list *cvars;
+};
 
 static int
 _expValue_isZeroOid(const oid *o, size_t len)
@@ -162,9 +186,10 @@ _expValue_condIsTrue(const netsnmp_variable_list *cond_var)
      * Insert the value of the specified object parameter,
      * using the instance 'suffix' for wildcarded objects.
      */
-netsnmp_variable_list *
-_expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
-                     oid *suffix, size_t suffix_len )
+static netsnmp_variable_list *
+_expValue_evalParamHints( netsnmp_variable_list *expIdx, u_long param,
+                          const oid *suffix, size_t suffix_len,
+                          struct expParamHints *hints )
 {
     netsnmp_variable_list *var = NULL;
     struct expObject  *obj;
@@ -224,11 +249,13 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
             return var;
         }
         val_var = _expValue_findSuffixVar(obj->vars, obj->expObjectID_len,
-                                          suffix, suffix_len);
+                                          suffix, suffix_len,
+                                          hints ? &hints->vars : NULL);
         if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE )
             oval_var = _expValue_findSuffixVar(obj->old_vars,
                                                obj->expObjectID_len,
-                                               suffix, suffix_len);
+                                               suffix, suffix_len,
+                                               hints ? &hints->old_vars : NULL);
     } else {
         val_var = obj->vars;
         if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE )
@@ -247,10 +274,12 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
     if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
         if ( suffix && suffix_len > 0 ) {
             dd_var  = _expValue_findSuffixVar(obj->dvars, obj->expObjDeltaD_len,
-                                              suffix, suffix_len);
+                                              suffix, suffix_len,
+                                              hints ? &hints->dvars : NULL);
             odd_var = _expValue_findSuffixVar(obj->old_dvars,
                                               obj->expObjDeltaD_len,
-                                              suffix, suffix_len);
+                                              suffix, suffix_len,
+                                              hints ? &hints->old_dvars : NULL);
         }
     } else {
         dd_var  = obj->dvars;
@@ -260,7 +289,8 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
     if ( obj->flags & EXP_OBJ_FLAG_CWILD ) {
         if ( suffix && suffix_len > 0 )
             cond_var = _expValue_findSuffixVar(obj->cvars, obj->expObjCond_len,
-                                               suffix, suffix_len);
+                                               suffix, suffix_len,
+                                               hints ? &hints->cvars : NULL);
         else if (obj->cvars &&
                  snmp_oidtree_compare(obj->expObjCond, obj->expObjCond_len,
                                       obj->cvars->name,
@@ -490,6 +520,13 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
         break;
     }
     return var;
+}
+
+netsnmp_variable_list *
+_expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
+                     oid *suffix, size_t suffix_len )
+{
+    return _expValue_evalParamHints(expIdx, param, suffix, suffix_len, NULL);
 }
 
 
@@ -1814,8 +1851,10 @@ _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
     struct expObject *obj;
     netsnmp_variable_list *vp;
     struct expTempSample acc;
+    struct expParamHints hints;
 
     memset(&acc, 0, sizeof(acc));
+    memset(&hints, 0, sizeof(hints));
     if (!expIdx || !expIdx->next_variable ||
         !expIdx->next_variable->next_variable ||
         !expIdx->next_variable->next_variable->val.integer)
@@ -1843,9 +1882,10 @@ _expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
         if (obj->flags & EXP_OBJ_FLAG_OWILD) {
             if (vp->name_length <= obj->expObjectID_len)
                 continue;
-            pvar = _expValue_evalParam(expIdx, param,
+            pvar = _expValue_evalParamHints(expIdx, param,
                                        vp->name + obj->expObjectID_len,
-                                       vp->name_length - obj->expObjectID_len);
+                                       vp->name_length - obj->expObjectID_len,
+                                       &hints);
         } else {
             pvar = _expValue_evalParam(expIdx, param, NULL, 0);
         }
