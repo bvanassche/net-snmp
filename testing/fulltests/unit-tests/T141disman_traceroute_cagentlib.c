@@ -2384,6 +2384,7 @@ test_main(void)
         struct pkt_format pkt;
         struct sockaddr_in6 from6;
         char *small16;
+        int seq_rc = -1;
 #endif
         struct timeval t1, t2;
         char local_host[] = "localhost";
@@ -2560,11 +2561,11 @@ test_main(void)
         memset(&from6, 0, sizeof(from6));
         from6.sin6_family = AF_INET6;
         if (small16) {
-            send_probe_v6(1, 1, small16, 1234, NULL, 0, 16, &from6,
-                          local_host);
+            seq_rc = send_probe_v6(1, 1, small16, 1234, NULL, 0, 16, &from6,
+                              local_host);
             free(small16);
         }
-        OK(1, "send_probe_v6 rejects undersized datalen (< sizeof(pkt_format))");
+        OK(!small16 || seq_rc < 0, "send_probe_v6 rejects undersized datalen (< sizeof(pkt_format))");
         {
             int s6 = socket(AF_INET6, SOCK_DGRAM, 0);
             struct sockaddr_in6 b6;
@@ -3106,6 +3107,14 @@ test_main(void)
         OK(traceRoute_check_source("0.0.0.0", &src) < 0,
            "traceRoute_check_source rejects 0.0.0.0");
 
+        memset(&ip, 0, sizeof(ip));
+        memset(&udp, 0, sizeof(udp));
+        memset(&od, 0, sizeof(od));
+        memset(&sin, 0, sizeof(sin));
+        errno = 0;
+        OK(send_probe(&sin, 1, 1, &tv, &ip, &udp, 64, 0, NULL, 1, -1, 33434,
+                      &od) < 0 && errno == EINVAL,
+           "send_probe sets errno=EINVAL on invalid arguments");
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,

@@ -4039,6 +4039,7 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                 struct timeval  t1, t2;
                 unsigned long   Rtt = 0;
                 int             probe_replied = 0;
+                int             send_err = 0;
                 char            probe_addr[INET_ADDRSTRLEN] = "";
 
                 if (sentfirst && pausemsecs > 0)
@@ -4046,10 +4047,14 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                 memset(&wherefrom, 0, sizeof(wherefrom));
                 netsnmp_get_monotonic_clock(&t1);
                 StorageResults->traceRouteResultsCurProbeCount = probe + 1;
-                send_probe(to, ++seq, (int) ttl, &t1, outip, outudp, packlen,
-                           optlen, hostname, ident, sndsock, port, outdata);
+                errno = 0;
+                if (send_probe(to, ++seq, (int) ttl, &t1, outip, outudp,
+                               packlen, optlen, hostname, ident, sndsock, port,
+                               outdata) < 0)
+                    send_err = errno ? errno : EIO;
                 ++sentfirst;
-                while ((cc = wait_for_reply(s, from, &t1, packet, waittime))
+                while (!send_err &&
+                       (cc = wait_for_reply(s, from, &t1, packet, waittime))
                        != 0) {
                     netsnmp_get_monotonic_clock(&t2);
                     timep = time(NULL);
@@ -4096,13 +4101,19 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
                     }
                     break;
                 }
+                if (!probe_replied && exiting)
+                    break;
                 if (!probe_replied) {
                     timep = time(NULL);
-                    Rtt = item->traceRouteCtlTimeOut * 1000UL;
+                    /* Do not wait for a reply if nothing has been sent. */
+                    Rtt = send_err ? 0 : item->traceRouteCtlTimeOut * 1000UL;
                     consecutive_failures++;
                     _traceRoute_record_probe_history(item, ttl,
                                                      (unsigned long) (probe + 1),
-                                                     0, NULL, Rtt, 4, 1, timep);
+                                                     0, NULL, Rtt,
+                                                     send_err ? 3 : 4,
+                                                     send_err ? send_err : 1,
+                                                     timep);
                     if (item->traceRouteCtlMaxFailures > 0 &&
                         item->traceRouteCtlMaxFailures < 255 &&
                         consecutive_failures >=
@@ -4474,6 +4485,7 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 struct timeval  t1, t2, deadline;
                 unsigned long   Rtt = 0;
                 int             probe_replied = 0;
+                int             send_err = 0;
                 char            probe_addr[INET6_ADDRSTRLEN] = "";
 
                 memset(&from, 0, sizeof(from));
@@ -4481,10 +4493,13 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                 deadline.tv_sec = t1.tv_sec + waittime;
                 deadline.tv_usec = t1.tv_usec;
                 StorageResults->traceRouteResultsCurProbeCount = probe + 1;
-                send_probe_v6(++seq, (int) ttl, sendbuff, ident, NULL, sndsock,
-                              datalen, &whereto, hostname);
+                errno = 0;
+                if (send_probe_v6(++seq, (int) ttl, sendbuff, ident, NULL,
+                                  sndsock, datalen, &whereto, hostname) < 0)
+                    send_err = errno ? errno : EIO;
 
-                while ((cc = wait_for_reply_v6_until(icmp_sock, &from,
+                while (!send_err &&
+                       (cc = wait_for_reply_v6_until(icmp_sock, &from,
                                                      &deadline, packet)) != 0) {
                     netsnmp_get_monotonic_clock(&t2);
                     timep = time(NULL);
@@ -4538,13 +4553,19 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
                     }
                     break;
                 }
+                if (!probe_replied && exiting)
+                    break;
                 if (!probe_replied) {
                     timep = time(NULL);
-                    Rtt = item->traceRouteCtlTimeOut * 1000UL;
+                    /* Do not wait for a reply if nothing has been sent. */
+                    Rtt = send_err ? 0 : item->traceRouteCtlTimeOut * 1000UL;
                     consecutive_failures++;
                     _traceRoute_record_probe_history(item, ttl,
                                                      (unsigned long) (probe + 1),
-                                                     0, NULL, Rtt, 4, 1, timep);
+                                                     0, NULL, Rtt,
+                                                     send_err ? 3 : 4,
+                                                     send_err ? send_err : 1,
+                                                     timep);
                     if (item->traceRouteCtlMaxFailures > 0 &&
                         item->traceRouteCtlMaxFailures < 255 &&
                         consecutive_failures >=
@@ -4792,7 +4813,7 @@ _traceroute_checksum_fold(u_int32_t sum)
     return (u_short) ~sum;
 }
 
-void
+int
 send_probe(struct sockaddr_in *whereto, int seq, int ttl,
            struct timeval *tp, struct ip *outip,
            struct udphdr *outudp, int packlen, int optlen,
@@ -4807,17 +4828,24 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
     u_int32_t       sum;
 
     if (!whereto || !tp || !outip || !outudp || !outdata ||
-        sndsock < 0 || optlen < 0)
-        return;
+        sndsock < 0 || optlen < 0 ||
+        optlen > INT_MAX - (int) sizeof(*outip)) {
+        errno = EINVAL;
+        return -1;
+    }
 
     ip_len = (int) sizeof(*outip) + optlen;
+    if (packlen <= ip_len || packlen > MAXPACKET ||
+        packlen - ip_len < (int) sizeof(*outudp) + (int) sizeof(*outdata)) {
+        errno = EINVAL;
+        return -1;
+    }
     udp_len = packlen - ip_len;
-    if (udp_len < (int) sizeof(*outudp) + (int) sizeof(*outdata))
-        return;
 
     outip->ip_ttl = ttl;
 #ifndef __hpux
-    outip->ip_id = htons((u_short) (ident + seq));
+    outip->ip_id = htons((u_short) (1U + (((unsigned) ident +
+                                           (unsigned) seq) % 65535U)));
 #endif
     outip->ip_sum = 0;
     outip->ip_sum = in_checksum((u_short *) outip, ip_len);
@@ -4847,8 +4875,11 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
 #if (!defined(IP_HDRINCL) || defined(__hpux)) && defined(IP_TTL)
     if (setsockopt(sndsock, IPPROTO_IP, IP_TTL,
                    (char *) &ttl, sizeof(ttl)) < 0) {
+        int save_errno = errno;
+
         snmp_log_perror("traceroute: setsockopt IP_TTL");
-        return;
+        errno = save_errno;
+        return -1;
     }
 #endif
 
@@ -4863,15 +4894,20 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
                 packlen, 0, (struct sockaddr *) whereto, sizeof(*whereto));
 #endif
     if (cc < 0 || cc != packlen) {
+        int             save_errno = cc < 0 ? errno : EMSGSIZE;
+
         if (cc < 0)
             snmp_log_perror("traceroute: sendto");
         DEBUGMSGTL(("traceRouteCtlTable", "wrote %s %d chars, ret=%d\n",
                     hostname ? hostname : "", packlen, cc));
+        errno = save_errno;
+        return -1;
     }
+    return 0;
 }
 
 #ifdef NETSNMP_ENABLE_IPV6
-void
+int
 send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
               struct timezone *tz, int sndsock, int datalen,
               struct sockaddr_in6 *whereto, char *hostname)
@@ -4881,8 +4917,10 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
 
     (void) tz;
     if (!sendbuff || !whereto || sndsock < 0 ||
-        datalen < (int) sizeof(struct pkt_format))
-        return;
+        datalen < (int) sizeof(struct pkt_format)) {
+        errno = EINVAL;
+        return -1;
+    }
 
     memset(&pkt_tmp, 0, sizeof(pkt_tmp));
     pkt_tmp.ident = htonl((u_int32_t) ident);
@@ -4893,8 +4931,11 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
     i = setsockopt(sndsock, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &ttl,
                    sizeof(int));
     if (i < 0) {
+        int save_errno = errno;
+
         snmp_log_perror("traceroute: setsockopt IPV6_UNICAST_HOPS");
-        return;
+        errno = save_errno;
+        return -1;
     }
 
     do {
@@ -4904,11 +4945,16 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
     } while (i < 0 && errno == ECONNREFUSED);
 
     if (i < 0 || i != datalen) {
+        int             save_errno = i < 0 ? errno : EMSGSIZE;
+
         if (i < 0)
             snmp_log_perror("traceroute: sendto");
         DEBUGMSGTL(("traceRouteCtlTable", "wrote %s %d chars, ret=%d\n",
                     hostname ? hostname : "", datalen, i));
+        errno = save_errno;
+        return -1;
     }
+    return 0;
 }
 #endif /* NETSNMP_ENABLE_IPV6 */
 

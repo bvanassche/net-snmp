@@ -633,7 +633,7 @@ int             packet_ok(u_char *, int, struct sockaddr_in *, int,
                           u_short, int, u_short);
 char           *pr_type(u_char);
  /* void print(u_char *, int, struct sockaddr_in *); */
-void            send_probe(struct sockaddr_in *, int, int,
+int             send_probe(struct sockaddr_in *, int, int,
                            struct timeval *, struct ip *, struct udphdr *,
                            int, int, char *, u_short, int, u_short,
                            struct outdata *);
@@ -651,7 +651,7 @@ struct addrinfo *host_serv_tr(const char *, const char *, int, int);
 char           *sock_ntop_host_tr(const struct sockaddr *, socklen_t);
 
 #ifdef NETSNMP_ENABLE_IPV6
-void            send_probe_v6(int, int, char *, pid_t, struct timezone *,
+int             send_probe_v6(int, int, char *, pid_t, struct timezone *,
                               int, int, struct sockaddr_in6 *, char *);
 int             wait_for_reply_v6(int, struct sockaddr_in6 *, int, int,
                                   int, u_char *);
