@@ -24,6 +24,7 @@ void _expValue_setError( struct expExpression *exp, int reason,
 #define ASN_PRIV_OPERATOR    (ASN_PRIVATE | 0x0f)
 #define ASN_PRIV_FUNCTION    (ASN_PRIVATE | 0x0e)
 #define ASN_PRIV_UNARY       (ASN_PRIVATE | 0x0d)
+#define ASN_PRIV_MISSING     (ASN_PRIVATE | 0x0c)
 #define EXP_OPERATOR_NEGATE  21
 #define MAX_EXPR_DEPTH       32
 #define EXP_ERR_POS(base, p) ((void *)((uintptr_t)((p) - (base)) + 1))
@@ -190,6 +191,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
          */
         snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
         var->type = ASN_NULL;
+        var->index = 1;
         return var;
     }
     if ( obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE &&
@@ -199,6 +201,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
          */
         snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_RESOURCE );
         var->type = ASN_NULL;
+        var->index = 2;
         return var;
     }
 
@@ -211,6 +214,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
         if ( !suffix || suffix_len == 0 ) {
             snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
             var->type = ASN_NULL;
+            var->index = 2;
             return var;
         }
         val_var = _expValue_findSuffixVar(obj->vars, obj->expObjectID_len,
@@ -230,6 +234,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
          */
         snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
         var->type = ASN_NULL;
+        var->index = 2;
         return var;
     }
 
@@ -270,6 +275,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
          */
         snmp_set_var_typed_integer( var, ASN_INTEGER, EXPERRCODE_INDEX );
         var->type = ASN_NULL;
+        var->index = 2;
         return var;
     }
     if (obj->expObjectSampleType != EXPSAMPLETYPE_ABSOLUTE) {
@@ -334,6 +340,7 @@ _expValue_evalParam( netsnmp_variable_list *expIdx, u_long param,
           oval_var->type >= SNMP_NOSUCHOBJECT))) {
         snmp_set_var_typed_integer(var, ASN_INTEGER, EXPERRCODE_RESOURCE);
         var->type = ASN_NULL;
+        var->index = 2;
         return var;
     }
 
@@ -716,8 +723,18 @@ _expValue_evalOperator(netsnmp_variable_list *left,
 
     if (!left || !op || !right || !op->val.integer ||
         !left->type || !right->type ||
-        left->type == ASN_NULL || right->type == ASN_NULL ||
-        left->type >= SNMP_NOSUCHOBJECT || right->type >= SNMP_NOSUCHOBJECT) {
+        left->type == ASN_NULL || right->type == ASN_NULL) {
+        _expValue_freeOperands(left, op);
+        return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
+    }
+    if (left->type == ASN_PRIV_MISSING || right->type == ASN_PRIV_MISSING) {
+        _expValue_freeOperands(left, op);
+        snmp_reset_var_buffers(right);
+        right->type = ASN_PRIV_MISSING;
+        right->data = NULL;
+        return right;
+    }
+    if (left->type >= SNMP_NOSUCHOBJECT || right->type >= SNMP_NOSUCHOBJECT) {
         _expValue_freeOperands(left, op);
         return _expValue_errorVar(right, EXPERRCODE_SYNTAX, pos);
     }
@@ -1204,7 +1221,7 @@ _expValue_applyUnary(netsnmp_variable_list *op, netsnmp_variable_list *val)
     u_char rtype = ASN_INTEGER;
 
     if (!op || !val || !op->val.integer || val->type == ASN_NULL ||
-        !val->type || val->type >= SNMP_NOSUCHOBJECT) {
+        !val->type) {
         if (op) {
             op->next_variable = NULL;
             _expValue_freeVarbind(op);
@@ -1214,6 +1231,15 @@ _expValue_applyUnary(netsnmp_variable_list *op, netsnmp_variable_list *val)
     op_code = *op->val.integer;
     op->next_variable = NULL;
     _expValue_freeVarbind(op);
+
+    if (val->type == ASN_PRIV_MISSING) {
+        snmp_reset_var_buffers(val);
+        val->type = ASN_PRIV_MISSING;
+        val->data = NULL;
+        return val;
+    }
+    if (val->type >= SNMP_NOSUCHOBJECT)
+        return _expValue_errorVar(val, EXPERRCODE_SYNTAX, pos);
 
     if (val->type == ASN_COUNTER64) {
         struct counter64 c64;
@@ -1301,19 +1327,492 @@ _expValue_applyUnary(netsnmp_variable_list *op, netsnmp_variable_list *val)
     return val;
 }
 
-netsnmp_variable_list *
-_expValue_evalFunction(netsnmp_variable_list *func) {
-    netsnmp_variable_list *params = func->next_variable;
-    /* XXX */
-    if (!params || params->type == ASN_PRIV_OPERATOR ||
-        params->type == ASN_PRIV_FUNCTION) {
-        return _expValue_errorVar(func, EXPERRCODE_FUNCTION, NULL);
+static int
+_expValue_isFuncName(const char *name, size_t len)
+{
+    static const char *const funcs[] = {
+        "arraySection",
+        "counter32",
+        "counter64",
+        "exists",
+        "oidBegins",
+        "oidContains",
+        "oidEnds",
+        "stringBegins",
+        "stringContains",
+        "stringEnds",
+        "sum",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(funcs) / sizeof(funcs[0]); i++) {
+        if (strlen(funcs[i]) == len && strncmp(name, funcs[i], len) == 0)
+            return 1;
     }
-    func->next_variable = params->next_variable;
-    params->next_variable = NULL;
-    _expValue_freeVarbind(params);
-    snmp_set_var_typed_integer( func, ASN_INTEGER, 99 );
-    return func;
+    return 0;
+}
+
+static void
+_expValue_aggAddU64(int *acc_neg, uint64_t *acc_mag, uint64_t u)
+{
+    if (!*acc_neg) {
+        *acc_mag += u;
+    } else if (u >= *acc_mag) {
+        *acc_mag = u - *acc_mag;
+        *acc_neg = 0;
+    } else {
+        *acc_mag -= u;
+    }
+}
+
+static void
+_expValue_aggAddS64(int *acc_neg, uint64_t *acc_mag, int64_t sval)
+{
+    if (sval >= 0) {
+        _expValue_aggAddU64(acc_neg, acc_mag, (uint64_t)sval);
+    } else {
+        uint64_t u = (uint64_t)(-(sval + 1)) + 1ULL;
+
+        if (*acc_neg) {
+            *acc_mag += u;
+        } else if (u > *acc_mag) {
+            *acc_mag = u - *acc_mag;
+            *acc_neg = 1;
+        } else {
+            *acc_mag -= u;
+        }
+    }
+}
+
+static netsnmp_variable_list *
+_expValue_evalAggregate(const char *fname, netsnmp_variable_list *expIdx,
+                        u_long param)
+{
+    struct expObject *obj;
+    netsnmp_variable_list *vp, *res;
+    uint64_t uacc = 0;
+    int64_t sacc = 0, sval;
+    size_t cnt = 0;
+    int is_c64 = 0, is_signed = 0, uacc_neg = 0;
+
+    (void)fname;
+    if (!expIdx || !expIdx->next_variable ||
+        !expIdx->next_variable->next_variable ||
+        !expIdx->next_variable->next_variable->val.integer)
+        return _expValue_errorVar(NULL, EXPERRCODE_RESOURCE, NULL);
+
+    res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+    if (!res)
+        return NULL;
+
+    memcpy(expIdx->next_variable->next_variable->val.integer,
+           &param, sizeof(param));
+    obj = (struct expObject *)
+        netsnmp_tdata_row_entry(
+            netsnmp_tdata_row_get_byidx(expObject_table_data, expIdx));
+    if (!obj || (obj->flags & (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) !=
+                (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
+        return _expValue_errorVar(res, EXPERRCODE_INDEX, NULL);
+    }
+    for (vp = obj->vars; vp; vp = vp->next_variable) {
+        netsnmp_variable_list *pvar;
+
+        if (!vp->type || vp->type == ASN_NULL ||
+            vp->type >= SNMP_NOSUCHOBJECT) {
+            if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
+                break;
+            continue;
+        }
+        if (obj->flags & EXP_OBJ_FLAG_OWILD) {
+            if (vp->name_length <= obj->expObjectID_len)
+                continue;
+            pvar = _expValue_evalParam(expIdx, param,
+                                       vp->name + obj->expObjectID_len,
+                                       vp->name_length - obj->expObjectID_len);
+        } else {
+            pvar = _expValue_evalParam(expIdx, param, NULL, 0);
+        }
+        if (!pvar) {
+            _expValue_freeVarbind(res);
+            return NULL;
+        }
+        if (pvar->type == ASN_NULL) {
+            int ec = pvar->val.integer ? (int)*pvar->val.integer :
+                                         EXPERRCODE_RESOURCE;
+            _expValue_freeVarbind(pvar);
+            if (ec == EXPERRCODE_INDEX || ec == EXPERRCODE_RESOURCE) {
+                if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
+                    break;
+                continue;
+            }
+            return _expValue_errorVar(res, ec, NULL);
+        }
+        if (pvar->type == ASN_COUNTER64 && pvar->val.counter64) {
+            uint64_t v64 = ((uint64_t)pvar->val.counter64->high << 32) |
+                           pvar->val.counter64->low;
+
+            _expValue_freeVarbind(pvar);
+            if (!is_c64) {
+                is_c64 = 1;
+                if (cnt == 0) {
+                    uacc = v64;
+                } else {
+                    uacc_neg = 0;
+                    uacc = 0;
+                    _expValue_aggAddS64(&uacc_neg, &uacc, sacc);
+                    _expValue_aggAddU64(&uacc_neg, &uacc, v64);
+                }
+            } else {
+                _expValue_aggAddU64(&uacc_neg, &uacc, v64);
+            }
+            cnt++;
+            if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
+                break;
+            continue;
+        }
+        if ((pvar->type != ASN_INTEGER && pvar->type != ASN_UNSIGNED &&
+             pvar->type != ASN_COUNTER && pvar->type != ASN_TIMETICKS) ||
+            !pvar->val.integer) {
+            _expValue_freeVarbind(pvar);
+            return _expValue_errorVar(res, EXPERRCODE_TYPE, NULL);
+        }
+        if (pvar->type == ASN_INTEGER) {
+            is_signed = 1;
+            sval = (int64_t)(int32_t)*pvar->val.integer;
+        } else {
+            sval = (int64_t)(uint32_t)(u_long)*pvar->val.integer;
+        }
+        _expValue_freeVarbind(pvar);
+        if (is_c64) {
+            _expValue_aggAddS64(&uacc_neg, &uacc, sval);
+        } else if (cnt == 0) {
+            sacc = sval;
+        } else {
+            sacc += sval;
+        }
+        cnt++;
+        if (!(obj->flags & EXP_OBJ_FLAG_OWILD))
+            break;
+    }
+
+    if (cnt == 0)
+        return _expValue_errorVar(res, EXPERRCODE_RESOURCE, NULL);
+
+    if (is_c64) {
+        if (uacc_neg && uacc > 0) {
+            if (uacc > 0x80000000ULL)
+                return _expValue_errorVar(res, EXPERRCODE_TYPE, NULL);
+            snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                       (uacc == 0x80000000ULL) ?
+                                       INT32_MIN : -(long)uacc);
+            return res;
+        }
+        {
+            struct counter64 c64;
+
+            c64.high = (u_long)(uacc >> 32);
+            c64.low  = (u_long)(uacc & 0xffffffffUL);
+            snmp_set_var_typed_value(res, ASN_COUNTER64, &c64, sizeof(c64));
+            return res;
+        }
+    }
+
+    if (is_signed)
+        snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                   (long)(int32_t)(uint64_t)sacc);
+    else
+        snmp_set_var_typed_integer(res, ASN_UNSIGNED,
+                                   (u_long)(uint32_t)(uint64_t)sacc);
+    return res;
+}
+
+static netsnmp_variable_list *
+_expValue_evalFuncArgs(const char *fname, netsnmp_variable_list *args,
+                       void *pos)
+{
+    netsnmp_variable_list *a1 = args;
+    netsnmp_variable_list *a2 = a1 ? a1->next_variable : NULL;
+    netsnmp_variable_list *a3 = a2 ? a2->next_variable : NULL;
+    netsnmp_variable_list *res;
+
+    if (!a1)
+        return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+
+    if (strcmp(fname, "counter32") == 0) {
+        u_long v;
+        if (a2) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        if (a1->type == ASN_PRIV_MISSING) {
+            _expValue_freeVarbind(a2);
+            snmp_reset_var_buffers(a1);
+            a1->type = ASN_PRIV_MISSING;
+            a1->data = NULL;
+            return a1;
+        }
+        if ((a1->type != ASN_INTEGER && a1->type != ASN_UNSIGNED &&
+             a1->type != ASN_COUNTER && a1->type != ASN_TIMETICKS &&
+             a1->type != ASN_COUNTER64) ||
+            (a1->type == ASN_COUNTER64 ? !a1->val.counter64 : !a1->val.integer)) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+        }
+        v = (a1->type == ASN_COUNTER64) ?
+            (u_long)(a1->val.counter64->low & 0xffffffffUL) :
+            (u_long)(uint32_t)*a1->val.integer;
+        a1->next_variable = NULL;
+        a1->data = NULL;
+        snmp_set_var_typed_integer(a1, ASN_COUNTER, v);
+        return a1;
+    }
+
+    if (strcmp(fname, "counter64") == 0) {
+        struct counter64 c64;
+        uint64_t v64;
+
+        if (a2) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        if (a1->type == ASN_PRIV_MISSING) {
+            snmp_reset_var_buffers(a1);
+            a1->type = ASN_PRIV_MISSING;
+            a1->data = NULL;
+            return a1;
+        }
+        if ((a1->type != ASN_INTEGER && a1->type != ASN_UNSIGNED &&
+             a1->type != ASN_COUNTER && a1->type != ASN_TIMETICKS &&
+             a1->type != ASN_COUNTER64) ||
+            (a1->type == ASN_COUNTER64 ? !a1->val.counter64 : !a1->val.integer)) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+        }
+        if (a1->type == ASN_COUNTER64)
+            c64 = *a1->val.counter64;
+        else {
+            v64 = (a1->type == ASN_INTEGER) ?
+                  (uint64_t)(int64_t)*a1->val.integer :
+                  (uint64_t)(uint32_t)(u_long)*a1->val.integer;
+            c64.high = (u_long)(v64 >> 32);
+            c64.low  = (u_long)(v64 & 0xffffffffUL);
+        }
+        _expValue_freeVarbind(args);
+        res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+        if (!res)
+            return NULL;
+        snmp_set_var_typed_value(res, ASN_COUNTER64, &c64, sizeof(c64));
+        return res;
+    }
+
+    if (strcmp(fname, "exists") == 0) {
+        int is_present;
+
+        if (a2) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        is_present = (a1->type != ASN_PRIV_MISSING);
+        _expValue_freeVarbind(args);
+        res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+        if (!res)
+            return NULL;
+        snmp_set_var_typed_integer(res, ASN_UNSIGNED, is_present ? 1 : 0);
+        return res;
+    }
+
+    if (strcmp(fname, "sum") == 0) {
+        _expValue_freeVarbind(args);
+        return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+    }
+
+    if (strcmp(fname, "arraySection") == 0) {
+        uint64_t s64, e64;
+        size_t len, s, e;
+
+        if (!a2 || !a3 || a3->next_variable) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        if ((a1->type != ASN_PRIV_MISSING &&
+             a1->type != ASN_OCTET_STR && a1->type != ASN_OBJECT_ID) ||
+            (a2->type != ASN_PRIV_MISSING &&
+             (!a2->val.integer ||
+              (a2->type != ASN_INTEGER && a2->type != ASN_UNSIGNED &&
+               a2->type != ASN_COUNTER && a2->type != ASN_TIMETICKS &&
+               a2->type != ASN_COUNTER64) ||
+              (a2->type == ASN_INTEGER && *a2->val.integer < 0) ||
+              (a2->type == ASN_COUNTER64 &&
+               (!a2->val.counter64 || a2->val.counter64->high != 0)))) ||
+            (a3->type != ASN_PRIV_MISSING &&
+             (!a3->val.integer ||
+              (a3->type != ASN_INTEGER && a3->type != ASN_UNSIGNED &&
+               a3->type != ASN_COUNTER && a3->type != ASN_TIMETICKS &&
+               a3->type != ASN_COUNTER64) ||
+              (a3->type == ASN_INTEGER && *a3->val.integer < 0) ||
+              (a3->type == ASN_COUNTER64 &&
+               (!a3->val.counter64 || a3->val.counter64->high != 0))))) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+        }
+        if (a1->type == ASN_PRIV_MISSING || a2->type == ASN_PRIV_MISSING ||
+            a3->type == ASN_PRIV_MISSING) {
+            _expValue_freeVarbind(args);
+            res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+            if (!res)
+                return NULL;
+            res->type = ASN_PRIV_MISSING;
+            return res;
+        }
+        if (a2->type == ASN_COUNTER64) {
+            if (!a2->val.counter64 || a2->val.counter64->high != 0) {
+                _expValue_freeVarbind(args);
+                return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+            }
+            s64 = (uint64_t)(a2->val.counter64->low & 0xffffffffUL);
+        } else {
+            s64 = (uint64_t)(uint32_t)(u_long)*a2->val.integer;
+        }
+        if (a3->type == ASN_COUNTER64) {
+            if (!a3->val.counter64 || a3->val.counter64->high != 0) {
+                _expValue_freeVarbind(args);
+                return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+            }
+            e64 = (uint64_t)(a3->val.counter64->low & 0xffffffffUL);
+        } else {
+            e64 = (uint64_t)(uint32_t)(u_long)*a3->val.integer;
+        }
+
+        len = (a1->type == ASN_OBJECT_ID) ?
+              (a1->val_len / sizeof(oid)) : a1->val_len;
+        s = (s64 == 0) ? 1 : (s64 > len ? len + 1 : (size_t)s64);
+        e = (e64 == 0 || e64 > len) ? len : (size_t)e64;
+
+        res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+        if (!res) {
+            _expValue_freeVarbind(args);
+            return NULL;
+        }
+        if (len == 0 || s > len || (e64 != 0 && e64 <= (uint64_t)s)) {
+            if (a1->type == ASN_OBJECT_ID)
+                snmp_set_var_typed_value(res, ASN_OBJECT_ID, NULL, 0);
+            else
+                snmp_set_var_typed_value(res, ASN_OCTET_STR,
+                                         (const u_char *)"", 0);
+        } else {
+            size_t cnt = e - s + 1;
+            if (a1->type == ASN_OBJECT_ID)
+                snmp_set_var_typed_value(res, ASN_OBJECT_ID,
+                                         (const u_char *)(a1->val.objid +
+                                                          (s - 1)),
+                                         cnt * sizeof(oid));
+            else
+                snmp_set_var_typed_value(res, ASN_OCTET_STR,
+                                         a1->val.string + (s - 1), cnt);
+        }
+        _expValue_freeVarbind(args);
+        return res;
+    }
+
+    if (strncmp(fname, "string", 6) == 0) {
+        size_t len1, len2, k, match = 0;
+
+        if (!a2 || a3) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        if ((a1->type != ASN_PRIV_MISSING && a1->type != ASN_OCTET_STR) ||
+            (a2->type != ASN_PRIV_MISSING && a2->type != ASN_OCTET_STR)) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+        }
+        if (a1->type == ASN_PRIV_MISSING || a2->type == ASN_PRIV_MISSING) {
+            _expValue_freeVarbind(args);
+            res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+            if (!res)
+                return NULL;
+            res->type = ASN_PRIV_MISSING;
+            return res;
+        }
+        len1 = a1->val_len;
+        len2 = a2->val_len;
+        if (len2 > 0 && len2 <= len1) {
+            if (strcmp(fname, "stringBegins") == 0) {
+                if (memcmp(a1->val.string, a2->val.string, len2) == 0)
+                    match = 1;
+            } else if (strcmp(fname, "stringEnds") == 0) {
+                if (memcmp(a1->val.string + len1 - len2,
+                           a2->val.string, len2) == 0)
+                    match = len1 - len2 + 1;
+            } else if (strcmp(fname, "stringContains") == 0) {
+                for (k = 0; k <= len1 - len2; k++) {
+                    if (memcmp(a1->val.string + k,
+                               a2->val.string, len2) == 0) {
+                        match = k + 1;
+                        break;
+                    }
+                }
+            }
+        }
+        _expValue_freeVarbind(args);
+        res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+        if (!res)
+            return NULL;
+        snmp_set_var_typed_integer(res, ASN_UNSIGNED, (u_long)match);
+        return res;
+    }
+
+    if (strncmp(fname, "oid", 3) == 0) {
+        size_t len1, len2, k, match = 0;
+
+        if (!a2 || a3) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
+        }
+        if ((a1->type != ASN_PRIV_MISSING && a1->type != ASN_OBJECT_ID) ||
+            (a2->type != ASN_PRIV_MISSING && a2->type != ASN_OBJECT_ID)) {
+            _expValue_freeVarbind(args);
+            return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
+        }
+        if (a1->type == ASN_PRIV_MISSING || a2->type == ASN_PRIV_MISSING) {
+            _expValue_freeVarbind(args);
+            res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+            if (!res)
+                return NULL;
+            res->type = ASN_PRIV_MISSING;
+            return res;
+        }
+        len1 = a1->val_len / sizeof(oid);
+        len2 = a2->val_len / sizeof(oid);
+        if (len2 > 0 && len2 <= len1) {
+            if (strcmp(fname, "oidBegins") == 0) {
+                if (snmp_oid_compare(a1->val.objid, len2,
+                                     a2->val.objid, len2) == 0)
+                    match = 1;
+            } else if (strcmp(fname, "oidEnds") == 0) {
+                if (snmp_oid_compare(a1->val.objid + len1 - len2, len2,
+                                     a2->val.objid, len2) == 0)
+                    match = len1 - len2 + 1;
+            } else if (strcmp(fname, "oidContains") == 0) {
+                for (k = 0; k <= len1 - len2; k++) {
+                    if (snmp_oid_compare(a1->val.objid + k, len2,
+                                         a2->val.objid, len2) == 0) {
+                        match = k + 1;
+                        break;
+                    }
+                }
+            }
+        }
+        _expValue_freeVarbind(args);
+        res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
+        if (!res)
+            return NULL;
+        snmp_set_var_typed_integer(res, ASN_UNSIGNED, (u_long)match);
+        return res;
+    }
+
+    _expValue_freeVarbind(args);
+    return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
 }
 
 netsnmp_variable_list *_expValue_evalExpr2(netsnmp_variable_list *exprAlDente);
@@ -1332,7 +1831,7 @@ static netsnmp_variable_list *
 _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                         char *exprRaw, char **exprEnd,
                         oid *suffix, size_t suffix_len,
-                        int depth)
+                        int depth, int allow_missing)
 {
     netsnmp_variable_list *exprAlDente = NULL;
     netsnmp_variable_list *vtail = NULL;
@@ -1380,6 +1879,8 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                     _expValue_freeVarbind(exprAlDente);
                     var = _expValue_errorVar(NULL, EXPERRCODE_INDEX,
                                              EXP_ERR_POS(exprRaw, param_pos));
+                    if (var)
+                        var->index = 1;
                     *exprEnd = cp1;
                     return var;
                 }
@@ -1390,6 +1891,19 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                     *exprEnd = cp1;
                     return NULL;
                 } else if ( var->type == ASN_NULL ) {
+                    if (allow_missing && var->index == 2) {
+                        snmp_reset_var_buffers(var);
+                        var->type = ASN_PRIV_MISSING;
+                        var->index = 0;
+                        var->data = NULL;
+                        if (vtail)
+                            vtail->next_variable = var;
+                        else
+                            exprAlDente = var;
+                        vtail = var;
+                        var   = NULL;
+                        break;
+                    }
                     DEBUGMSGTL(("disman:expr:eval",
                                 "Invalid parameter '%lu'\n",
                                 (unsigned long)param_idx));
@@ -1420,7 +1934,8 @@ _expValue_evalExpr_impl(netsnmp_variable_list *expIdx,
                 return var;
             }
             var = _expValue_evalExpr_impl(expIdx, cp1+1, &cp2,
-                                          suffix, suffix_len, depth + 1);
+                                          suffix, suffix_len, depth + 1,
+                                          allow_missing);
             if ( var && var->type == ASN_NULL ) {
                 /* Adjust position of failure */
                 _expValue_freeVarbind(exprAlDente);
@@ -1934,41 +2449,215 @@ DIGIT:
             }
             break;
 
-            /* === Functions === */
-        case 'a':    /* average/arraySection */
-        case 'c':    /* counter32/counter64  */
-        case 'e':    /*    exists            */
-        case 'm':    /* maximum/minimum      */
-        case 'o':    /* oidBegins/Ends/Contains    */
-        case 's':    /* sum / string{B,E,C}  */
-            for ( cp2 = cp1; *cp2 >= 'a' && *cp2 <= 'z'; cp2++ )
-                ;
-            var = snmp_varlist_add_variable( &exprAlDente, NULL, 0,
-                                             ASN_OCTET_STR,
-                                             (u_char*)cp1, cp2 - cp1 );
-            if ( !var ) {
-                _expValue_freeVarbind(exprAlDente);
-                *exprEnd = cp1;
-                return NULL;
-            }
-                                                   /* XXX */
-            var->type = ASN_PRIV_FUNCTION;
-            vtail = var;
-            var   = NULL;
-            cp1   = cp2;
-            break;
-
         default:
             if (isalpha( *cp1 & 0xFF )) {
-                /*
-                 * Unrecognised function call ?
-                 */
-                DEBUGMSGTL(("disman:expr:eval", "Unrecognised function '%s'\n", cp1));
-                _expValue_freeVarbind(exprAlDente);
-                var = _expValue_errorVar( var, EXPERRCODE_FUNCTION,
-                                          EXP_ERR_POS(exprRaw, cp1) );
-                *exprEnd = cp1;
-                return var;
+                char fname[32];
+                char *tok_end = cp1;
+                char *after_ws;
+                size_t flen;
+
+                while (isalnum((unsigned char)*tok_end) || *tok_end == '_')
+                    tok_end++;
+                flen = (size_t)(tok_end - cp1);
+                if (vtail && vtail->type != ASN_PRIV_OPERATOR &&
+                    vtail->type != ASN_PRIV_UNARY) {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(var, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                if (flen >= sizeof(fname) ||
+                    !_expValue_isFuncName(cp1, flen)) {
+                    DEBUGMSGTL(("disman:expr:eval", "Unrecognised function '%s'\n", cp1));
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar( var, EXPERRCODE_FUNCTION,
+                                              EXP_ERR_POS(exprRaw, cp1) );
+                    *exprEnd = cp1;
+                    return var;
+                }
+                memcpy(fname, cp1, flen);
+                fname[flen] = '\0';
+                after_ws = tok_end;
+                while (*after_ws && isspace((unsigned char)*after_ws))
+                    after_ws++;
+                if (*after_ws != '(') {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(var, EXPERRCODE_FUNCTION,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                if (depth >= MAX_EXPR_DEPTH) {
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                cp1 = after_ws + 1;
+                if (strcmp(fname, "sum") == 0 ||
+                    strcmp(fname, "exists") == 0) {
+                    char *ap = cp1;
+
+                    while (*ap && isspace((unsigned char)*ap))
+                        ap++;
+                    if (*ap == '$') {
+                        char *ep;
+                        uint32_t uidx = 0;
+                        int sat = 0;
+
+                        if (!isdigit((unsigned char)ap[1])) {
+                            _expValue_freeVarbind(exprAlDente);
+                            var = _expValue_errorVar(NULL, EXPERRCODE_SYNTAX,
+                                                     EXP_ERR_POS(exprRaw, ap));
+                            *exprEnd = ap;
+                            return var;
+                        }
+                        _expParse_u32(ap + 1, &ep, &uidx, &sat);
+                        if (!sat && uidx > 0) {
+                    char *tp = ep;
+
+                    while (*tp && isspace((unsigned char)*tp))
+                        tp++;
+                    if (*tp == ')') {
+                        if (strcmp(fname, "exists") == 0) {
+                            struct expObject *obj;
+                            u_long uidx_long = (u_long)uidx;
+
+                            memcpy(expIdx->next_variable->next_variable->val.integer,
+                                   &uidx_long, sizeof(uidx_long));
+                            obj = (struct expObject *)
+                                netsnmp_tdata_row_entry(
+                                    netsnmp_tdata_row_get_byidx(
+                                        expObject_table_data, expIdx));
+                            if (!obj ||
+                                (obj->flags & (EXP_OBJ_FLAG_ACTIVE |
+                                               EXP_OBJ_FLAG_VALID)) !=
+                                (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID)) {
+                                _expValue_freeVarbind(exprAlDente);
+                                var = _expValue_errorVar(
+                                    NULL, EXPERRCODE_INDEX,
+                                    EXP_ERR_POS(exprRaw, ap));
+                                *exprEnd = ap;
+                                return var;
+                            }
+                            var = _expValue_evalParam(expIdx, (u_long)uidx,
+                                                      suffix, suffix_len);
+                            if (!var) {
+                                _expValue_freeVarbind(exprAlDente);
+                                *exprEnd = ap;
+                                return NULL;
+                            }
+                            if (var->type == ASN_NULL) {
+                                int ec = var->val.integer ?
+                                         *var->val.integer :
+                                         EXPERRCODE_RESOURCE;
+                                snmp_set_var_typed_integer(
+                                    var, ASN_UNSIGNED,
+                                    (ec == EXPERRCODE_RESOURCE ||
+                                     ec == EXPERRCODE_INDEX) ? 0 : 1);
+                                if (ec != EXPERRCODE_RESOURCE &&
+                                    ec != EXPERRCODE_INDEX) {
+                                    _expValue_freeVarbind(exprAlDente);
+                                    *exprEnd = ap;
+                                    return _expValue_errorVar(
+                                        var, ec, EXP_ERR_POS(exprRaw, ap));
+                                }
+                            } else {
+                                snmp_set_var_typed_integer(
+                                    var, ASN_UNSIGNED, 1);
+                            }
+                        } else {
+                            var = _expValue_evalAggregate(fname, expIdx,
+                                                          (u_long)uidx);
+                            if (!var || var->type == ASN_NULL) {
+                                _expValue_freeVarbind(exprAlDente);
+                                if (var)
+                                    var->data = EXP_ERR_POS(exprRaw, ap);
+                                *exprEnd = ap;
+                                return var;
+                            }
+                        }
+                        if (vtail)
+                            vtail->next_variable = var;
+                        else
+                            exprAlDente = var;
+                        vtail = var;
+                        var = NULL;
+                        cp1 = tp + 1;
+                        break;
+                    }
+                    }
+                    }
+                }
+                {
+                    netsnmp_variable_list *fargs = NULL, *fatail = NULL;
+                    int fn_allow_missing = allow_missing ||
+                        (strcmp(fname, "exists") == 0);
+
+                    while (1) {
+                        netsnmp_variable_list *arg;
+
+                        arg = _expValue_evalExpr_impl(expIdx, cp1, &cp2,
+                                                      suffix, suffix_len,
+                                                      depth + 1,
+                                                      fn_allow_missing);
+                        if (arg && arg->type == ASN_NULL) {
+                            _expValue_freeVarbind(fargs);
+                            _expValue_freeVarbind(exprAlDente);
+                            arg->data = (void *)(
+                                (uintptr_t)(cp1 - exprRaw) +
+                                (arg->data ? (uintptr_t)arg->data - 1 : 0) +
+                                1);
+                            *exprEnd = cp2 ? cp2 : cp1;
+                            return arg;
+                        }
+                        if (!arg) {
+                            _expValue_freeVarbind(fargs);
+                            _expValue_freeVarbind(exprAlDente);
+                            var = _expValue_errorVar(
+                                NULL, EXPERRCODE_SYNTAX,
+                                EXP_ERR_POS(exprRaw, cp2 ? cp2 : cp1));
+                            *exprEnd = cp2 ? cp2 : cp1;
+                            return var;
+                        }
+                        if (fatail)
+                            fatail->next_variable = arg;
+                        else
+                            fargs = arg;
+                        fatail = arg;
+                        if (cp2 && *cp2 == ',') {
+                            cp1 = cp2 + 1;
+                            continue;
+                        }
+                        if (!cp2 || *cp2 != ')') {
+                            _expValue_freeVarbind(fargs);
+                            _expValue_freeVarbind(exprAlDente);
+                            var = _expValue_errorVar(
+                                NULL, EXPERRCODE_PARENTHESIS,
+                                EXP_ERR_POS(exprRaw, cp2 ? cp2 : cp1));
+                            *exprEnd = cp1;
+                            return var;
+                        }
+                        cp1 = cp2 + 1;
+                        break;
+                    }
+                    var = _expValue_evalFuncArgs(
+                        fname, fargs, EXP_ERR_POS(exprRaw, after_ws));
+                    if (!var || var->type == ASN_NULL) {
+                        _expValue_freeVarbind(exprAlDente);
+                        *exprEnd = cp1;
+                        return var;
+                    }
+                    if (vtail)
+                        vtail->next_variable = var;
+                    else
+                        exprAlDente = var;
+                    vtail = var;
+                    var = NULL;
+                }
+                break;
             }
             else if (!isspace( *cp1 & 0xFF )) {
                 /*
@@ -2005,7 +2694,7 @@ _expValue_evalExpr(  netsnmp_variable_list *expIdx,
                      oid *suffix, size_t suffix_len )
 {
     return _expValue_evalExpr_impl(expIdx, exprRaw, exprEnd,
-                                   suffix, suffix_len, 0);
+                                   suffix, suffix_len, 0, 0);
 }
 
 netsnmp_variable_list *
@@ -2099,31 +2788,6 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
             }
             vp->next_variable = stack;
             stack = vp;
-        } else if ( vp->type == ASN_PRIV_FUNCTION ) {
-            /* Must be first, or follow an operator or unary op */
-            if ( stack && stack->type != ASN_PRIV_OPERATOR &&
-                 stack->type != ASN_PRIV_UNARY ) {
-                void *pos = vp->data;
-
-                _expValue_freeVarbind( vp1 );
-                vp->next_variable = NULL;
-                _expValue_freeVarbind( stack );
-                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, pos );
-            }
-            vp = _expValue_evalFunction( vp );
-            if ( !vp ) {
-                _expValue_freeVarbind( stack );
-                return NULL;
-            }
-            vp1 = vp->next_variable;
-            if ( vp->type == ASN_NULL ) {
-                _expValue_freeVarbind( vp1 );
-                vp->next_variable = NULL;
-                _expValue_freeVarbind( stack );
-                return vp;
-            }
-            vp->next_variable = stack;
-            stack = vp;
         } else {
             /* Must be first, or follow an operator or unary op */
             if ( stack && stack->type != ASN_PRIV_OPERATOR &&
@@ -2168,7 +2832,8 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
              op->type != ASN_PRIV_OPERATOR ||
              !lval || lval->type == ASN_PRIV_OPERATOR ||
              lval->type == ASN_PRIV_UNARY ) {
-            void *pos = (rval->type == ASN_PRIV_OPERATOR) ? rval->data : op->data;
+            void *pos = (rval->type == ASN_PRIV_OPERATOR ||
+                         rval->type == ASN_PRIV_UNARY) ? rval->data : op->data;
 
             /*
              * Malformed token sequence - e.g. a trailing binary

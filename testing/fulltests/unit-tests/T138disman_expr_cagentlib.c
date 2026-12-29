@@ -866,6 +866,14 @@ test_main(void)
                res->val.integer && *res->val.integer == 0L,
                "-0x100000000 narrows unary negation of Counter64 to Integer32");
             snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "-counter64(5)",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_INTEGER &&
+               res->val.integer && *res->val.integer == -5L,
+               "-counter64(5) evaluates to Integer32 -5 per RFC 2982");
+            snmp_free_varbind(res);
         } else {
             OK(0, "setup precedence and unary op tests");
         }
@@ -1013,6 +1021,335 @@ test_main(void)
                 snmp_free_varbind(res);
             } else {
                 OK(0, "setup operator types tests");
+            }
+        }
+
+        {
+            struct expExpression *exp_fn;
+            struct expObject *obj_fn, *obj_miss;
+            static const oid missing_oid[] = { 1, 3, 6, 1, 99, 138, 9, 0 };
+
+            exp_fn = expExpression_createEntry("o138", "eval_funcs", 0);
+            obj_fn = expObject_createEntry("o138", "eval_funcs", 1, 0);
+            obj_miss = expObject_createEntry("o138", "eval_funcs", 2, 0);
+            if (exp_fn && obj_fn && obj_miss && cli) {
+                oid sfx = 1;
+
+                exp_fn->session = cli;
+                exp_fn->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                memcpy(exp_fn->expPrefix, pfx_oid, sizeof(pfx_oid));
+                exp_fn->expPrefix_len = OID_LENGTH(pfx_oid);
+                memcpy(obj_fn->expObjectID, pfx_oid, sizeof(pfx_oid));
+                obj_fn->expObjectID_len = OID_LENGTH(pfx_oid);
+                obj_fn->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                 EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX;
+                memcpy(obj_miss->expObjectID, missing_oid, sizeof(missing_oid));
+                obj_miss->expObjectID_len = OID_LENGTH(missing_oid);
+                obj_miss->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+                strlcpy(exp_fn->expExpression, "sum(5)",
+                        sizeof(exp_fn->expExpression));
+                exp_fn->expErrorCode = 0;
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res == NULL && exp_fn->expErrorCode == EXPERRCODE_FUNCTION,
+                   "expValue rejects non-parameter literal argument to sum()");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_fn->expExpression,
+                        "stringContains(arraySection(\"ab_eth_cd\",4,0),\"eth\")+"
+                        "stringBegins(\"foobar\",\"foo\")+"
+                        "stringEnds(\"foobar\",\"bar\")",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 6,
+                   "expValue evaluates arraySection and stringBegins/Ends/Contains");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_fn->expExpression,
+                        "oidBegins(arraySection(1.3.6.1,1,3),1.3)+"
+                        "oidEnds(1.3.6.1,6.1)+"
+                        "oidContains(1.3.6.1,3.6)",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 6,
+                   "expValue evaluates oidBegins/Ends/Contains and OID arraySection");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_fn->expExpression, "exists($1)+exists($2)*10",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, &sfx, 1);
+                OK(res != NULL && res->val.integer && *res->val.integer == 1,
+                   "expValue exists($n) returns 1 for present and 0 for NoSuchInstance");
+                snmp_free_varbind(res);
+
+                exp_fn->expValueType = EXPVALTYPE_COUNTER64;
+                strlcpy(exp_fn->expExpression, "counter64(123456)",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res != NULL && res->type == ASN_COUNTER64 &&
+                   res->val.counter64 && res->val.counter64->low == 123456 &&
+                   res->val.counter64->high == 0,
+                   "expValue counter64() produces ASN_COUNTER64");
+                snmp_free_varbind(res);
+
+                strlcpy(exp_fn->expExpression,
+                        "counter64(2147483647) * 2 + 6",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res != NULL && res->type == ASN_COUNTER64 &&
+                   res->val.counter64 && res->val.counter64->high == 1 &&
+                   res->val.counter64->low == 4,
+                   "expValue promotes 64-bit + 32-bit arithmetic across 2^32");
+                snmp_free_varbind(res);
+
+                exp_fn->expValueType = EXPVALTYPE_UNSIGNED;
+                strlcpy(exp_fn->expExpression,
+                        "!(counter64(0)) + (~counter64(0) == ~counter64(0))",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res != NULL && res->val.integer && *res->val.integer == 2,
+                   "expValue handles unary ! and ~ on Counter64");
+                snmp_free_varbind(res);
+
+                exp_fn->expValueType = EXPVALTYPE_COUNTER;
+                strlcpy(exp_fn->expExpression, "counter64(1)",
+                        sizeof(exp_fn->expExpression));
+                res = expValue_evaluateExpression(exp_fn, NULL, 0);
+                OK(res == NULL && exp_fn->expErrorCode == EXPERRCODE_TYPE &&
+                   exp_fn->expErrorIndex == 0,
+                   "expValue rejects Counter64 result for EXPVALTYPE_COUNTER");
+
+                /*
+                 * Aggregate functions must apply sampling/conditional/narrowing
+                 * rules, and exists() must distinguish 0 values from missing
+                 * instances or EXPERRCODE_INDEX exclusions.
+                 */
+                {
+                    struct expExpression *exp_ag;
+                    struct expObject *obj_ag, *obj_miss2;
+                    static const oid cond_oid[] = { 1, 3, 6, 1, 99, 138, 19 };
+                    static const oid c1_oid[] = { 1, 3, 6, 1, 99, 138, 19, 1 };
+                    static const oid c2_oid[] = { 1, 3, 6, 1, 99, 138, 19, 2 };
+                    static const oid ag1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
+                    static const oid ag2_oid[] = { 1, 3, 6, 1, 99, 138, 1, 2 };
+                    long cv_on = 1, cv_off = 0;
+                    long v1_new = 2000000010L, v1_old = 10L;
+                    long v2_new = 2000000020L, v2_old = 20L;
+                    oid ag_sfx2 = 2;
+
+                    exp_ag = expExpression_createEntry("o138", "agg_rules", 0);
+                    obj_ag = expObject_createEntry("o138", "agg_rules", 1, 0);
+                    obj_miss2 = expObject_createEntry("o138", "agg_rules", 2, 0);
+                    if (exp_ag && obj_ag && obj_miss2) {
+                        exp_ag->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+                        exp_ag->expValueType = EXPVALTYPE_UNSIGNED;
+
+                        strlcpy(exp_ag->expExpression,
+                                "exists(1 == 2) + exists(0)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 2,
+                           "exists() returns 1 for computed and literal 0");
+                        snmp_free_varbind(res);
+
+                        memcpy(obj_miss2->expObjectID, missing_oid,
+                               sizeof(missing_oid));
+                        obj_miss2->expObjectID_len = OID_LENGTH(missing_oid);
+                        obj_miss2->flags |= EXP_OBJ_FLAG_ACTIVE |
+                                            EXP_OBJ_FLAG_VALID;
+                        strlcpy(exp_ag->expExpression, "exists($2 + 1)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 0,
+                           "exists($n + 1) returns 0 when object is missing");
+                        snmp_free_varbind(res);
+
+                        strlcpy(exp_ag->expExpression, "exists(($2))",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 0,
+                           "exists(($n)) returns 0 when object is missing");
+                        snmp_free_varbind(res);
+
+                        strlcpy(exp_ag->expExpression, "exists(')' + $2)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 0,
+                           "exists(')' + $n) ignores ')' inside char literal");
+                        snmp_free_varbind(res);
+
+                        strlcpy(exp_ag->expExpression, "exists('\"' + $2)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 0,
+                           "exists('\"' + $n) ignores '\"' inside char literal");
+                        snmp_free_varbind(res);
+
+                        strlcpy(exp_ag->expExpression, "exists(($99))",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_INDEX,
+                           "exists(($99)) reports EXPERRCODE_INDEX for undefined object");
+
+                        strlcpy(exp_ag->expExpression, "exists($99 + 0)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_INDEX,
+                           "exists($99 + 0) reports EXPERRCODE_INDEX for undefined object");
+
+                        strlcpy(exp_ag->expExpression, "exists($2 + @)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_OPERATOR,
+                           "exists($2 + @) reports EXPERRCODE_OPERATOR when $2 is missing");
+
+                        strlcpy(exp_ag->expExpression, "exists($2 + $99)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_INDEX,
+                           "exists($2 + $99) reports EXPERRCODE_INDEX when $2 is missing");
+
+                        strlcpy(exp_ag->expExpression, "exists($2, 1)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_FUNCTION,
+                           "exists($2, 1) rejects extra argument when $2 is missing");
+
+                        strlcpy(exp_ag->expExpression,
+                                "exists(1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10 + "
+                                "1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10.1.2.3.4.5.6.7.8.9.10."
+                                "1.2.3.4.5.6.7.8.9.10)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res == NULL &&
+                           exp_ag->expErrorCode == EXPERRCODE_RESOURCE,
+                           "exists(oid + oid) propagates MAX_OID_LEN EXPERRCODE_RESOURCE");
+
+                        /* Filter wildcard instances by expObjCond & compute DELTA */
+                        memcpy(obj_ag->expObjectID, pfx_oid, sizeof(pfx_oid));
+                        obj_ag->expObjectID_len = OID_LENGTH(pfx_oid);
+                        memcpy(obj_ag->expObjCond, cond_oid, sizeof(cond_oid));
+                        obj_ag->expObjCond_len = OID_LENGTH(cond_oid);
+                        obj_ag->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+                        obj_ag->flags |= EXP_OBJ_FLAG_ACTIVE |
+                                         EXP_OBJ_FLAG_VALID |
+                                         EXP_OBJ_FLAG_OWILD |
+                                         EXP_OBJ_FLAG_CWILD;
+                        snmp_varlist_add_variable(&obj_ag->vars, ag1_oid,
+                                                  OID_LENGTH(ag1_oid),
+                                                  ASN_INTEGER,
+                                                  &v1_new, sizeof(v1_new));
+                        snmp_varlist_add_variable(&obj_ag->old_vars, ag1_oid,
+                                                  OID_LENGTH(ag1_oid),
+                                                  ASN_INTEGER,
+                                                  &v1_old, sizeof(v1_old));
+                        snmp_varlist_add_variable(&obj_ag->vars, ag2_oid,
+                                                  OID_LENGTH(ag2_oid),
+                                                  ASN_INTEGER,
+                                                  &v2_new, sizeof(v2_new));
+                        snmp_varlist_add_variable(&obj_ag->old_vars, ag2_oid,
+                                                  OID_LENGTH(ag2_oid),
+                                                  ASN_INTEGER,
+                                                  &v2_old, sizeof(v2_old));
+                        snmp_varlist_add_variable(&obj_ag->cvars, c1_oid,
+                                                  OID_LENGTH(c1_oid),
+                                                  ASN_INTEGER,
+                                                  &cv_on, sizeof(cv_on));
+                        snmp_varlist_add_variable(&obj_ag->cvars, c2_oid,
+                                                  OID_LENGTH(c2_oid),
+                                                  ASN_INTEGER,
+                                                  &cv_off, sizeof(cv_off));
+
+                        exp_ag->expValueType = EXPVALTYPE_INTEGER;
+                        strlcpy(exp_ag->expExpression, "sum($1)",
+                                sizeof(exp_ag->expExpression));
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->type == ASN_INTEGER &&
+                           res->val.integer && *res->val.integer == 2000000000L,
+                           "_expValue_evalAggregate honors DELTA and expObjCond filter");
+                        snmp_free_varbind(res);
+
+                        /* Enabling .2 sums 2e9 + 2e9 -> narrows LP64 sum, exact avg */
+                        snmp_set_var_typed_integer(obj_ag->cvars->next_variable,
+                                                   ASN_INTEGER, cv_on);
+                        res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                        OK(res != NULL && res->type == ASN_INTEGER &&
+                           res->val.integer &&
+                           *res->val.integer == -294967296L,
+                           "_expValue_evalAggregate narrows overflowing sum($1) on LP64");
+                        snmp_free_varbind(res);
+
+                        strlcpy(exp_ag->expExpression, "exists($1)",
+                                sizeof(exp_ag->expExpression));
+                        exp_ag->expValueType = EXPVALTYPE_UNSIGNED;
+                        res = expValue_evaluateExpression(exp_ag,
+                                                          &ag_sfx2, 1);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 1,
+                           "exists($1) returns 1 when conditional is non-zero");
+                        snmp_free_varbind(res);
+
+                        snmp_set_var_typed_integer(obj_ag->cvars->next_variable,
+                                                   ASN_INTEGER, cv_off);
+                        res = expValue_evaluateExpression(exp_ag,
+                                                          &ag_sfx2, 1);
+                        OK(res != NULL && res->val.integer &&
+                           *res->val.integer == 0,
+                           "exists($1) returns 0 when conditional filters instance out");
+                        snmp_free_varbind(res);
+
+                        {
+                            struct counter64 c10 = { 0, 10 };
+                            long neg100 = -100;
+
+                            obj_ag->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+                            snmp_set_var_typed_integer(
+                                obj_ag->cvars->next_variable,
+                                ASN_INTEGER, cv_on);
+                            snmp_set_var_typed_value(obj_ag->vars,
+                                                     ASN_COUNTER64,
+                                                     &c10, sizeof(c10));
+                            snmp_set_var_typed_value(obj_ag->vars->next_variable,
+                                                     ASN_INTEGER,
+                                                     &neg100, sizeof(neg100));
+                            exp_ag->expValueType = EXPVALTYPE_INTEGER;
+                            snmp_set_var_typed_value(obj_ag->vars,
+                                                     ASN_INTEGER,
+                                                     &neg100, sizeof(neg100));
+                            snmp_set_var_typed_value(obj_ag->vars->next_variable,
+                                                     ASN_COUNTER64,
+                                                     &c10, sizeof(c10));
+                            strlcpy(exp_ag->expExpression, "sum($1)",
+                                    sizeof(exp_ag->expExpression));
+                            res = expValue_evaluateExpression(exp_ag, NULL, 0);
+                            OK(res != NULL && res->type == ASN_INTEGER &&
+                               res->val.integer && *res->val.integer == -90,
+                               "_expValue_evalAggregate handles neg Int32 + C64 sum");
+                            snmp_free_varbind(res);
+                        }
+                    } else {
+                        OK(0, "setup aggregate and exists tests");
+                    }
+                }
+
+                exp_fn->session = NULL;
+            } else {
+                OK(0, "setup expression function tests");
             }
         }
 
@@ -1478,6 +1815,7 @@ test_main(void)
                 }
 
                 strlcpy(ep->expExpression,
+                        "stringBegins(\"abc\\\\\",\"abc\") && "
                         "(\"abc\\\\\" == \"abc\\\\\") && "
                         "(0xff == 255) && ('a' == 97) && ('\\n' == 10)",
                         sizeof(ep->expExpression));
@@ -1519,7 +1857,75 @@ test_main(void)
                    "expValue final stack drain reports trailing unary - at index 5");
                 snmp_free_varbind(res);
 
+                /* Mixed Integer32 + Counter64 in aggregates */
+                {
+                    static const oid v1[] = { 1, 3, 6, 1, 99, 138, 5, 1 };
+                    static const oid v2[] = { 1, 3, 6, 1, 99, 138, 5, 2 };
+                    struct counter64 c64 = { 0, 100 };
+                    long v10 = 10;
+
+                    om->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID |
+                                 EXP_OBJ_FLAG_OWILD;
+                    om->expObjectID_len = 7;
+                    memcpy(om->expObjectID, v1, 7 * sizeof(oid));
+                    snmp_varlist_add_variable(&om->vars, v1, OID_LENGTH(v1),
+                                              ASN_INTEGER,
+                                              (const u_char *)&v10,
+                                              sizeof(v10));
+                    snmp_varlist_add_variable(&om->vars, v2, OID_LENGTH(v2),
+                                              ASN_COUNTER64, &c64, sizeof(c64));
+                    ep->expValueType = EXPVALTYPE_COUNTER64;
+                    strlcpy(ep->expExpression, "sum($1)",
+                            sizeof(ep->expExpression));
+                    res = expValue_evaluateExpression(ep, NULL, 0);
+                    OK(res != NULL && res->type == ASN_COUNTER64 &&
+                       res->val.counter64 && res->val.counter64->high == 0 &&
+                       res->val.counter64->low == 110,
+                       "_expValue_evalAggregate promotes mixed 32-bit + Counter64 sum");
+                    snmp_free_varbind(res);
+                }
+
+                ep->expValueType = EXPVALTYPE_COUNTER;
+                strlcpy(ep->expExpression, "counter32(-1)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_COUNTER &&
+                   res->val.integer && (uint32_t)*res->val.integer == 0xffffffffU,
+                   "expValue counter32(-1) masks to 32-bit Unsigned cleanly");
+                snmp_free_varbind(res);
+
                 ep->expValueType = EXPVALTYPE_STRING;
+                strlcpy(ep->expExpression, "arraySection(\"abcd\",2,2)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 0,
+                   "arraySection with start == end returns empty string per RFC 2982");
+                snmp_free_varbind(res);
+
+                strlcpy(ep->expExpression, "arraySection(\"abcd\",4,5)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 1 && res->val.string[0] == 'd',
+                   "arraySection(\"abcd\",4,5) returns final element 'd'");
+                snmp_free_varbind(res);
+
+                strlcpy(ep->expExpression, "arraySection(\"a\",0,2)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res != NULL && res->type == ASN_OCTET_STR &&
+                   res->val_len == 1 && res->val.string[0] == 'a',
+                   "arraySection(\"a\",0,2) returns 'a' without premature empty clamp");
+                snmp_free_varbind(res);
+
+                strlcpy(ep->expExpression, "arraySection(\"abcd\",-1,2)",
+                        sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_TYPE,
+                   "arraySection rejects negative start index with EXPERRCODE_TYPE");
+                snmp_free_varbind(res);
+
                 strlcpy(ep->expExpression, "\"ab\" << 0xffffffff",
                         sizeof(ep->expExpression));
                 res = expValue_evaluateExpression(ep, NULL, 0);
