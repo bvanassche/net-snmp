@@ -39,7 +39,7 @@ struct expTempSample {
     uint64_t        last_gen;
     uint64_t        count;
     uint64_t        uacc;
-    int64_t         sacc;
+    uint64_t        uacc_hi;
     int64_t         sbest;
     int             is_c64;
     int             is_signed;

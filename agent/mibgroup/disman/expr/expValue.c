@@ -1387,35 +1387,76 @@ _expValue_isFuncName(const char *name, size_t len)
 }
 
 static void
-_expValue_aggAddU64(int *acc_neg, uint64_t *acc_mag, uint64_t u)
+_expValue_magAdd(uint64_t *hi, uint64_t *lo, uint64_t u)
+{
+    uint64_t prev = *lo;
+
+    *lo += u;
+    if (*lo < prev)
+        (*hi)++;
+}
+
+static void
+_expValue_magSub(uint64_t *hi, uint64_t *lo, uint64_t u)
+{
+    uint64_t prev = *lo;
+
+    *lo -= u;
+    if (prev < u)
+        (*hi)--;
+}
+
+static void
+_expValue_aggAddU64(int *acc_neg, uint64_t *acc_hi, uint64_t *acc_lo,
+                    uint64_t u)
 {
     if (!*acc_neg) {
-        *acc_mag += u;
-    } else if (u >= *acc_mag) {
-        *acc_mag = u - *acc_mag;
+        _expValue_magAdd(acc_hi, acc_lo, u);
+    } else if (*acc_hi == 0 && u >= *acc_lo) {
+        *acc_lo = u - *acc_lo;
         *acc_neg = 0;
     } else {
-        *acc_mag -= u;
+        _expValue_magSub(acc_hi, acc_lo, u);
     }
 }
 
 static void
-_expValue_aggAddS64(int *acc_neg, uint64_t *acc_mag, int64_t sval)
+_expValue_aggAddS64(int *acc_neg, uint64_t *acc_hi, uint64_t *acc_lo,
+                    int64_t sval)
 {
     if (sval >= 0) {
-        _expValue_aggAddU64(acc_neg, acc_mag, (uint64_t)sval);
+        _expValue_aggAddU64(acc_neg, acc_hi, acc_lo, (uint64_t)sval);
     } else {
         uint64_t u = (uint64_t)(-(sval + 1)) + 1ULL;
 
         if (*acc_neg) {
-            *acc_mag += u;
-        } else if (u > *acc_mag) {
-            *acc_mag = u - *acc_mag;
+            _expValue_magAdd(acc_hi, acc_lo, u);
+        } else if (*acc_hi == 0 && u > *acc_lo) {
+            *acc_lo = u - *acc_lo;
             *acc_neg = 1;
         } else {
-            *acc_mag -= u;
+            _expValue_magSub(acc_hi, acc_lo, u);
         }
     }
+}
+
+static uint64_t
+_expValue_div128by64(uint64_t hi, uint64_t lo, uint64_t d)
+{
+    uint64_t rem = hi % d;
+    uint64_t q = 0;
+    int      i;
+
+    for (i = 63; i >= 0; i--) {
+        int carry = (rem >> 63) != 0;
+
+        rem = (rem << 1) | ((lo >> i) & 1ULL);
+        if (carry || rem >= d) {
+            rem -= d;
+            q |= 1ULL << i;
+        }
+    }
+    return q;
 }
 
 static void
@@ -1423,7 +1464,7 @@ _expValue_aggReset(struct expTempSample *acc)
 {
     acc->count = 0;
     acc->uacc = 0;
-    acc->sacc = 0;
+    acc->uacc_hi = 0;
     acc->sbest = 0;
     acc->is_c64 = 0;
     acc->is_signed = 0;
@@ -1444,13 +1485,17 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
 
     if (pvar->type == ASN_COUNTER64 && pvar->val.counter64) {
         uint64_t v64 = ((uint64_t)pvar->val.counter64->high << 32) |
-                       pvar->val.counter64->low;
+                       (uint32_t)pvar->val.counter64->low;
 
         if (!acc->is_c64) {
             acc->is_c64 = 1;
             if (acc->count == 0) {
                 acc->uacc = v64;
+                acc->uacc_hi = 0;
+                acc->uacc_neg = 0;
             } else if (strcmp(fname, "minimum") == 0) {
+                acc->uacc_hi = 0;
+                acc->uacc_neg = 0;
                 if (acc->sbest < 0) {
                     acc->has_neg_best = 1;
                     acc->neg_best = acc->sbest;
@@ -1460,13 +1505,13 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
                                 (uint64_t)acc->sbest : v64;
                 }
             } else if (strcmp(fname, "maximum") == 0) {
+                acc->uacc_hi = 0;
+                acc->uacc_neg = 0;
                 acc->uacc = (acc->sbest >= 0 && (uint64_t)acc->sbest > v64) ?
                             (uint64_t)acc->sbest : v64;
             } else {
-                acc->uacc_neg = 0;
-                acc->uacc = 0;
-                _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc, acc->sacc);
-                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc, v64);
+                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc_hi, &acc->uacc,
+                                    v64);
             }
         } else {
             if (strcmp(fname, "minimum") == 0) {
@@ -1476,7 +1521,8 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
                 if (v64 > acc->uacc)
                     acc->uacc = v64;
             } else {
-                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc, v64);
+                _expValue_aggAddU64(&acc->uacc_neg, &acc->uacc_hi, &acc->uacc,
+                                    v64);
             }
         }
         acc->count++;
@@ -1509,10 +1555,11 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
             if (sval >= 0 && (uint64_t)sval > acc->uacc)
                 acc->uacc = (uint64_t)sval;
         } else {
-            _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc, sval);
+            _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc_hi, &acc->uacc,
+                                sval);
         }
     } else if (acc->count == 0) {
-        acc->sacc = sval;
+        _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc_hi, &acc->uacc, sval);
         acc->sbest = sval;
     } else if (strcmp(fname, "minimum") == 0) {
         if (sval < acc->sbest)
@@ -1521,7 +1568,7 @@ _expValue_aggStep(struct expTempSample *acc, const char *fname,
         if (sval > acc->sbest)
             acc->sbest = sval;
     } else {
-        acc->sacc += sval;
+        _expValue_aggAddS64(&acc->uacc_neg, &acc->uacc_hi, &acc->uacc, sval);
     }
     acc->count++;
     return 0;
@@ -1531,6 +1578,7 @@ static netsnmp_variable_list *
 _expValue_aggResult(const struct expTempSample *acc, const char *fname, void *pos)
 {
     netsnmp_variable_list *res;
+    uint64_t out64;
     int64_t sval;
 
     res = SNMP_MALLOC_TYPEDEF(netsnmp_variable_list);
@@ -1548,36 +1596,42 @@ _expValue_aggResult(const struct expTempSample *acc, const char *fname, void *po
                                        (long)(int32_t)acc->neg_best);
             return res;
         }
+        out64 = (strcmp(fname, "average") == 0) ?
+                _expValue_div128by64(acc->uacc_hi, acc->uacc, acc->count) :
+                acc->uacc;
+        if (acc->uacc_neg) {
+            if ((strcmp(fname, "average") == 0 ?
+                 acc->uacc_hi / acc->count : acc->uacc_hi) != 0 ||
+                out64 > 0x80000000ULL)
+                return _expValue_errorVar(res, EXPERRCODE_TYPE, pos);
+            if (out64 == 0) {
+                snmp_set_var_typed_integer(res, ASN_INTEGER, 0);
+                return res;
+            }
+            snmp_set_var_typed_integer(res, ASN_INTEGER,
+                                       (out64 == 0x80000000ULL) ?
+                                       INT32_MIN : -(long)out64);
+            return res;
+        }
         {
-            uint64_t out64 = (strcmp(fname, "average") == 0) ?
-                             (acc->uacc / acc->count) : acc->uacc;
+            struct counter64 c64;
 
-            if (acc->uacc_neg && out64 > 0) {
-                if (out64 > 0x80000000ULL)
-                    return _expValue_errorVar(res, EXPERRCODE_TYPE, pos);
-                snmp_set_var_typed_integer(res, ASN_INTEGER,
-                                           (out64 == 0x80000000ULL) ?
-                                           INT32_MIN : -(long)out64);
-                return res;
-            }
-            {
-                struct counter64 c64;
-
-                c64.high = (u_long)(out64 >> 32);
-                c64.low  = (u_long)(out64 & 0xffffffffUL);
-                snmp_set_var_typed_value(res, ASN_COUNTER64,
-                                         &c64, sizeof(c64));
-                return res;
-            }
+            c64.high = (u_long)(out64 >> 32);
+            c64.low  = (u_long)(out64 & 0xffffffffUL);
+            snmp_set_var_typed_value(res, ASN_COUNTER64,
+                                     &c64, sizeof(c64));
+            return res;
         }
     }
 
-    if (strcmp(fname, "minimum") == 0 || strcmp(fname, "maximum") == 0)
+    if (strcmp(fname, "minimum") == 0 || strcmp(fname, "maximum") == 0) {
         sval = acc->sbest;
-    else if (strcmp(fname, "average") == 0)
-        sval = acc->sacc / (int64_t)acc->count;
-    else
-        sval = acc->sacc;
+    } else {
+        out64 = (strcmp(fname, "average") == 0) ?
+                _expValue_div128by64(acc->uacc_hi, acc->uacc, acc->count) :
+                acc->uacc;
+        sval = acc->uacc_neg ? (int64_t)(0ULL - out64) : (int64_t)out64;
+    }
 
     if (acc->is_signed && (!acc->has_unsigned || sval < 0))
         snmp_set_var_typed_integer(res, ASN_INTEGER,
