@@ -3701,7 +3701,6 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
     const char     *cp;
     char           *err = NULL;
     u_char         *outp;
-    u_int32_t      *ap;
     struct sockaddr whereto;
     struct sockaddr wherefrom;
 
@@ -3965,28 +3964,19 @@ run_traceRoute_ipv4(struct traceRouteCtlTable_data *item)
             goto out;
         }
     } else {
-        hi = gethostinfo(source);
-        if (!hi || hi->n <= 0)
+        struct in_addr  saddr;
+
+        if (traceRoute_check_source(source, &saddr) < 0) {
+            snmp_log(LOG_ERR, "traceroute: %s is not a local address\n",
+                     source);
             goto out;
-        if (device != NULL) {
-            for (i = hi->n, ap = hi->addrs; i > 0; --i, ++ap)
-                if (*ap == al->addr)
-                    break;
-            if (i <= 0) {
-                DEBUGMSGTL(("traceRouteCtlTable",
-                            "%s is not on interface %.32s\n", source, device));
-                goto out;
-            }
-            setsin(from, *ap);
-        } else {
-            setsin(from, hi->addrs[0]);
-            if (hi->n > 1)
-                DEBUGMSGTL(("traceRouteCtlTable",
-                            "Warning: %s has multiple addresses; using %s\n",
-                            source, inet_ntoa(from->sin_addr)));
         }
-        freehostinfo(hi);
-        hi = NULL;
+        if (device != NULL && saddr.s_addr != al->addr) {
+            DEBUGMSGTL(("traceRouteCtlTable",
+                        "%s is not on interface %.32s\n", source, device));
+            goto out;
+        }
+        setsin(from, saddr.s_addr);
     }
     free_ifaddrlist();
 
@@ -4415,7 +4405,8 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
         saddr.sin6_len = sizeof(saddr);
 #endif
         saddr.sin6_family = AF_INET6;
-        if (inet_pton(AF_INET6, source, &saddr.sin6_addr) <= 0) {
+        if (inet_pton(AF_INET6, source, &saddr.sin6_addr) <= 0 ||
+            IN6_IS_ADDR_UNSPECIFIED(&saddr.sin6_addr)) {
             snmp_log(LOG_ERR, "traceroute: unknown addr %s\n", source);
             goto out;
         }
@@ -5107,6 +5098,38 @@ tvsub(struct timeval *out, struct timeval *in)
     out->tv_sec -= in->tv_sec;
 }
 
+
+/*
+ * Converts a source address into binary format. The probes are sent through
+ * a raw socket and hence the kernel does not verify the source address. Only
+ * accept addresses that have been assigned to this host.
+ */
+int
+traceRoute_check_source(const char *source, struct in_addr *addr)
+{
+    struct sockaddr_in sin;
+    socklen_t       len = sizeof(sin);
+    int             fd, ret = -1;
+
+    if (!source || !addr)
+        return -1;
+    memset(&sin, 0, sizeof(sin));
+    if (inet_pton(AF_INET, source, addr) <= 0 ||
+        addr->s_addr == htonl(INADDR_ANY) ||
+        IN_MULTICAST(ntohl(addr->s_addr)))
+        return -1;
+    setsin(&sin, addr->s_addr);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return -1;
+    /* bind() accepts broadcast addresses but connect() does not. */
+    if (bind(fd, (struct sockaddr *) &sin, sizeof(sin)) == 0 &&
+        getsockname(fd, (struct sockaddr *) &sin, &len) == 0 &&
+        connect(fd, (struct sockaddr *) &sin, sizeof(sin)) == 0)
+        ret = 0;
+    close(fd);
+    return ret;
+}
 
 struct hostinfo *
 gethostinfo(char *hostname)

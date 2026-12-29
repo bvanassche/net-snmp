@@ -238,6 +238,22 @@ test_main(void)
     init_traceRouteProbeHistoryTable();
     init_traceRouteHopsTable();
 
+    /* Only addresses of this host may be used as source address */
+    {
+        struct in_addr addr;
+
+        OK(traceRoute_check_source("127.0.0.1", &addr) == 0 &&
+           addr.s_addr == htonl(INADDR_LOOPBACK),
+           "traceRoute_check_source accepts a local address");
+        OK(traceRoute_check_source("192.0.2.1", &addr) < 0,
+           "traceRoute_check_source rejects a foreign address");
+        OK(traceRoute_check_source("255.255.255.255", &addr) < 0 &&
+           traceRoute_check_source("224.0.0.1", &addr) < 0,
+           "traceRoute_check_source rejects broadcast and multicast");
+        OK(traceRoute_check_source("localhost", &addr) < 0,
+           "traceRoute_check_source rejects a hostname");
+    }
+
     /* Parser error paths must free prior fields without leaking */
     {
         char c_empty[] = "";
@@ -3076,6 +3092,20 @@ test_main(void)
         }
 
         shutdown_traceRouteCtlTable();
+    }
+
+    {
+        struct in_addr src;
+        struct timeval tv = { 0, 0 };
+        struct ip ip;
+        struct udphdr udp;
+        struct outdata od;
+        struct sockaddr_in sin;
+
+        memset(&src, 0, sizeof(src));
+        OK(traceRoute_check_source("0.0.0.0", &src) < 0,
+           "traceRoute_check_source rejects 0.0.0.0");
+
     }
 
     netsnmp_ds_set_boolean(NETSNMP_DS_LIBRARY_ID,
