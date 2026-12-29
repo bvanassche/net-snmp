@@ -61,6 +61,9 @@
 
 #include "snmpd.h"
 
+static int vacm_free_simple_ids(int majorID, int minorID,
+                                void *serverarg, void *clientarg);
+
 /**
  * Registers the VACM token handlers for inserting rows into the vacm tables.
  * These tokens will be recognised by both 'snmpd' and 'snmptrapd'.
@@ -117,6 +120,9 @@ init_vacm_config_tokens(void) {
     snmp_register_callback(SNMP_CALLBACK_LIBRARY,
                            SNMP_CALLBACK_POST_READ_CONFIG,
                            vacm_warn_if_not_configured, NULL);
+    snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                           SNMP_CALLBACK_SHUTDOWN,
+                           vacm_free_simple_ids, NULL);
 }
 
 /**
@@ -738,9 +744,149 @@ vacm_parse_access(const char *token, char *param)
     ap->reserved = NULL;
 }
 
+/*
+ * Numbers used in the names that are generated for the r[ow]community and
+ * r[ow]user directives. A directive keeps its number if the configuration
+ * files are re-read because the DisMan MIB modules remember the security name
+ * of the user who created a row. A number is never reused for another
+ * community.
+ */
+struct vacm_simple_id {
+    struct vacm_simple_id *next;
+    int             num;
+    int             parsetype;
+    int             viewtypes;
+    int             ctxprefix;
+    int             in_use;
+    char           *community;
+    char           *address;
+    char           *context;
+};
+static struct vacm_simple_id *vacm_simple_ids;
+static int      vacm_simple_last_num;
+
+static int
+vacm_free_simple_ids(int majorID, int minorID,
+                     void *serverarg, void *clientarg)
+{
+    struct vacm_simple_id *id, *next;
+
+    (void) majorID;
+    (void) minorID;
+    (void) serverarg;
+    (void) clientarg;
+    for (id = vacm_simple_ids; id; id = next) {
+        next = id->next;
+        free(id->community);
+        free(id->address);
+        free(id->context);
+        free(id);
+    }
+    vacm_simple_ids = NULL;
+    vacm_simple_last_num = 0;
+    return 0;
+}
+
+static int
+vacm_get_simple_id(int parsetype, int viewtypes, const char *community,
+                   const char *address, const char *context, int ctxprefix)
+{
+    struct vacm_simple_id **pp, *id;
+
+    for (pp = &vacm_simple_ids; (id = *pp) != NULL; pp = &id->next) {
+        if (!id->in_use && id->parsetype == parsetype &&
+            id->viewtypes == viewtypes && id->ctxprefix == ctxprefix &&
+            strcmp(id->community, community) == 0 &&
+            strcmp(id->address, address) == 0 &&
+            strcmp(id->context, context) == 0) {
+            id->in_use = 1;
+            return id->num;
+        }
+    }
+    id = calloc(1, sizeof(*id));
+    if (!id)
+        return 0;
+    id->num = vacm_simple_last_num + 1;
+    id->parsetype = parsetype;
+    id->viewtypes = viewtypes;
+    id->ctxprefix = ctxprefix;
+    id->in_use = 1;
+    id->community = strdup(community);
+    id->address = strdup(address);
+    id->context = strdup(context);
+    if (!id->community || !id->address || !id->context) {
+        free(id->community);
+        free(id->address);
+        free(id->context);
+        free(id);
+        return 0;
+    }
+    vacm_simple_last_num++;
+    *pp = id;
+    return id->num;
+}
+
+#if (!defined(NETSNMP_DISABLE_SNMPV1) || !defined(NETSNMP_DISABLE_SNMPV2C)) && \
+    defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN)
+/*
+ * Whether secname is a generated name that belongs to another community than
+ * the community/context in the PDU. That happens if a security name has been
+ * saved and the order of the communities in snmpd.conf changed before a
+ * restart.
+ */
+static int
+vacm_is_other_community(const char *secname, const netsnmp_pdu *pdu)
+{
+    const struct vacm_simple_id *id;
+    char            name[32];
+
+    if (strncmp(secname, "comm", 4) != 0 ||
+        (pdu->community && strlen(secname) == pdu->community_len &&
+         memcmp(secname, pdu->community, pdu->community_len) == 0))
+        return 0;
+    for (id = vacm_simple_ids; id; id = id->next) {
+        if (id->parsetype == VACM_CREATE_SIMPLE_V3)
+            continue;
+        snprintf(name, sizeof(name), "comm%d", id->num);
+        if (strcmp(name, secname) == 0) {
+            size_t ctxlen;
+
+            if (strlen(id->community) != pdu->community_len ||
+                (pdu->community_len > 0 &&
+                 (!pdu->community ||
+                  memcmp(id->community, pdu->community,
+                         pdu->community_len) != 0)))
+                return 1;
+            ctxlen = strlen(id->context);
+            if (ctxlen > 0 || !id->ctxprefix) {
+                if (id->ctxprefix) {
+                    if (pdu->contextNameLen < ctxlen ||
+                        (ctxlen > 0 &&
+                         (!pdu->contextName ||
+                          memcmp(id->context, pdu->contextName, ctxlen) != 0)))
+                        return 1;
+                } else if (pdu->contextNameLen != ctxlen ||
+                           (ctxlen > 0 &&
+                            (!pdu->contextName ||
+                             memcmp(id->context, pdu->contextName,
+                                    ctxlen) != 0))) {
+                    return 1;
+                }
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+#endif
+
 void
 vacm_free_access(void)
 {
+    struct vacm_simple_id *id;
+
+    for (id = vacm_simple_ids; id; id = id->next)
+        id->in_use = 0;
     vacm_destroyAllAccessEntries();
 }
 
@@ -1159,7 +1305,7 @@ vacm_create_simple(const char *token, char *confline,
     char            authlevel[SPRINT_MAX_LEN];
     char            context[SPRINT_MAX_LEN];
     int             ctxprefix = 1;  /* Default to matching all contexts */
-    static int      commcount = 0;
+    int             commcount;
     size_t          ctxlen;
 
     /*
@@ -1286,7 +1432,18 @@ vacm_create_simple(const char *token, char *confline,
     if (viewtypes & VACM_VIEW_WRITE_BIT)
         rw = viewname;
 
-    commcount++;
+#if !defined(NETSNMP_DISABLE_SNMPV1) || !defined(NETSNMP_DISABLE_SNMPV2C)
+    if (parsetype != VACM_CREATE_SIMPLE_V3)
+        commcount = vacm_get_simple_id(parsetype, viewtypes, community,
+                                       addressname, context, ctxprefix);
+    else
+#endif
+        commcount = vacm_get_simple_id(parsetype, viewtypes, community, "",
+                                       context, ctxprefix);
+    if (commcount <= 0) {
+        config_perror("out of memory");
+        return;
+    }
 
 #if !defined(NETSNMP_DISABLE_SNMPV1) || !defined(NETSNMP_DISABLE_SNMPV2C)
 #ifdef NETSNMP_TRANSPORT_UDP_DOMAIN
@@ -1731,7 +1888,8 @@ vacm_check_view_contents(netsnmp_pdu *pdu, oid * name, size_t namelen,
                     memchr(pdu->securityName, '\0', sn_len) == NULL) {
                     memcpy(callbackSecName, pdu->securityName, sn_len);
                     callbackSecName[sn_len] = '\0';
-                    sn = callbackSecName;
+                    sn = vacm_is_other_community(callbackSecName, pdu) ?
+                        NULL : callbackSecName;
                 } else {
                     sn = NULL;
                 }

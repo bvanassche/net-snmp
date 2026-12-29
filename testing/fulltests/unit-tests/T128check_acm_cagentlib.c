@@ -62,6 +62,9 @@ extern void     proxy_free_config(void);
 #ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
 #include "disman/event/mteTriggerBooleanTable.h"
 #endif
+#ifdef USING_MIBII_VACM_CONF_MODULE
+#include "mibII/vacm_conf.h"
+#endif
 #ifdef USING_AGENTX_MASTER_MODULE
 extern void real_init_master(void);
 extern void agentx_register_session(netsnmp_session *session);
@@ -18550,6 +18553,86 @@ test_main(void)
             netsnmp_tdata_delete_table(trigger_table_data);
             trigger_table_data = NULL;
         }
+    }
+#endif
+
+#if defined(USING_MIBII_VACM_CONF_MODULE) && \
+    !defined(NETSNMP_DISABLE_SNMPV2C) && \
+    defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && \
+    defined(NETSNMP_TRANSPORT_UDP_DOMAIN)
+    /*
+     * The generated security names must not change if the configuration files
+     * are re-read and must not be reused for another community.
+     */
+    {
+        char c1[] = "t128one default", c2[] = "t128two default";
+        char c1b[] = "t128one default", c2b[] = "t128two default";
+        char c3[] = "t128three default";
+        char name1[32], name2[32], name3[32], name_t[32];
+        int i, base = 0;
+        netsnmp_pdu *pdu;
+        static const oid sys_oid[] = { 1, 3, 6, 1, 2, 1, 1, 1, 0 };
+        oid o[OID_LENGTH(sys_oid)];
+
+        vacm_free_access();
+        vacm_free_group();
+        vacm_parse_rwcommunity("rwcommunity", c1);
+        vacm_parse_rocommunity("rocommunity", c2);
+        for (i = 1; i < 1000 && !base; i++) {
+            snprintf(name1, sizeof(name1), "comm%d", i);
+            if (vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name1))
+                base = i;
+        }
+        snprintf(name1, sizeof(name1), "comm%d", base);
+        snprintf(name2, sizeof(name2), "comm%d", base + 1);
+        snprintf(name3, sizeof(name3), "comm%d", base + 2);
+        OK(base && vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name2),
+           "communities have a generated security name");
+
+        vacm_free_access();
+        vacm_free_group();
+        /* Same communities in another order, preceded by a new community */
+        vacm_parse_rwcommunity("rwcommunity", c3);
+        vacm_parse_rocommunity("rocommunity", c2b);
+        vacm_parse_rwcommunity("rwcommunity", c1b);
+        snprintf(name_t, sizeof(name_t), "comm%d", base + 3);
+        OK(vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name1) &&
+           vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name2) &&
+           vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name3) &&
+           !vacm_getGroupEntry(SNMP_SEC_MODEL_SNMPv2c, name_t),
+           "a reload does not change the generated security names");
+
+        pdu = snmp_pdu_create(SNMP_MSG_GET);
+        pdu->version = SNMP_VERSION_2c;
+        pdu->securityModel = SNMP_SEC_MODEL_SNMPv2c;
+        pdu->securityLevel = SNMP_SEC_LEVEL_NOAUTH;
+        pdu->tDomain = netsnmp_CallbackDomain;
+        pdu->tDomainLen = 0;
+        pdu->securityName = strdup(name1);
+        pdu->securityNameLen = strlen(name1);
+        pdu->community = (u_char *)strdup("t128one");
+        pdu->community_len = 7;
+        memcpy(o, sys_oid, sizeof(o));
+        OK(vacm_in_view(pdu, o, OID_LENGTH(o),
+                        VACM_CHECK_VIEW_CONTENTS_DNE_CONTEXT_OK) !=
+           VACM_NOSECNAME,
+           "a generated name is accepted for its own community");
+        free(pdu->community);
+        pdu->community = (u_char *)strdup("t128two");
+        OK(vacm_in_view(pdu, o, OID_LENGTH(o),
+                        VACM_CHECK_VIEW_CONTENTS_DNE_CONTEXT_OK) ==
+           VACM_NOSECNAME,
+           "a generated name is rejected for another community");
+        free(pdu->community);
+        pdu->community = NULL;
+        pdu->community_len = 0;
+        OK(vacm_in_view(pdu, o, OID_LENGTH(o),
+                        VACM_CHECK_VIEW_CONTENTS_DNE_CONTEXT_OK) ==
+           VACM_NOSECNAME,
+           "a generated name is rejected for an empty community");
+        snmp_free_pdu(pdu);
+        vacm_free_access();
+        vacm_free_group();
     }
 #endif
 
