@@ -473,7 +473,7 @@ int             _ping_parse_v6_reply(int *, struct pingCtlTable_data *,
                                      uint16_t *, long *, long *, long *,
                                      long *, long *, long *, long *,
                                      long long *, long long *, int *, int *,
-                                     int *, const unsigned char *, size_t);
+                                     int *, unsigned char *, size_t);
 void            install_filter(int, int *);
 #endif /* NETSNMP_ENABLE_IPV6 */
 

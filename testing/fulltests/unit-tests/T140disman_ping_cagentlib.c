@@ -2891,7 +2891,7 @@ test_main(void)
                                     main_loop(ctl6, fd_sock, 1, ml_pkt,
                                               sizeof(ml_pkt), 0, NULL,
                                               &sink_addr, F_QUIET, 0,
-                                              (char *)"loopback", 10, 16, 0, 1,
+                                              (char *)"loopback", 100, 16, 0, 1,
                                               outpack, &ident, &tv_start, &sw,
                                               &dl0);
                                     OK(res6 != NULL &&
@@ -2909,7 +2909,7 @@ test_main(void)
                                     main_loop(ctl6, fd_sock, 1, ml_pkt,
                                               sizeof(ml_pkt), 0, NULL,
                                               &sink_addr, F_QUIET, 0,
-                                              (char *)"loopback", 10, 16, 0, 1,
+                                              (char *)"loopback", 100, 16, 0, 1,
                                               outpack, &ident, &tv_start, &sw,
                                               &dl1);
                                     OK(res6 != NULL &&
