@@ -1466,6 +1466,14 @@ parse_traceRouteCtlTable(const char *token, char *line)
         config_perror("invalid specification for traceRouteCtlRowStatus");
         goto fail;
     }
+    if (StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE)
+        StorageTmp->traceRouteCtlRowStatus = RS_NOTINSERVICE;
+    if (StorageTmp->traceRouteCtlRowStatus == RS_NOTINSERVICE ||
+        StorageTmp->traceRouteCtlRowStatus == RS_NOTREADY)
+        StorageTmp->traceRouteCtlRowStatus =
+            (StorageTmp->traceRouteCtlTargetAddressLen > 0 &&
+             StorageTmp->traceRouteCtlTargetAddressType != 0) ?
+            RS_NOTINSERVICE : RS_NOTREADY;
 
     line = skip_white(line);
     if (line != NULL && *line != '\0') {
@@ -1621,6 +1629,9 @@ format_traceRouteCtlTable(void *ctx, char *buf, size_t len)
                                 &StorageTmp->traceRouteCtlTypeLen);
     cptr =
         read_config_store_data2_long(cptr, cptr ? end - cptr : 0,
+                                     (StorageTmp->traceRouteCtlRowStatus ==
+                                      RS_ACTIVE) ?
+                                     (long) RS_NOTINSERVICE :
                                      StorageTmp->traceRouteCtlRowStatus);
     cptr =
         read_config_store_data2_ulong(ASN_UNSIGNED, cptr,

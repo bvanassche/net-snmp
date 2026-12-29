@@ -740,8 +740,8 @@ test_main(void)
                         OK(!saw_hop_vol && saw_hop_perm,
                            "traceRouteHopsTable store skips ST_VOLATILE and persists ST_PERMANENT");
                         OK(rc_p && rc_p->storageType == ST_PERMANENT &&
-                           rc_p->traceRouteCtlRowStatus == RS_ACTIVE,
-                           "traceRouteCtlTable reloads ST_PERMANENT and RS_ACTIVE");
+                           rc_p->traceRouteCtlRowStatus == RS_NOTINSERVICE,
+                           "traceRouteCtlTable reloads ST_PERMANENT and resets RS_ACTIVE to RS_NOTINSERVICE");
                         OK(rr_p && rr_p->storageType == ST_PERMANENT &&
                            rr_p->traceRouteResultsOperStatus == 2,
                            "traceRouteResultsTable reloads ST_PERMANENT and resets enabled(1) to disabled(2)");
