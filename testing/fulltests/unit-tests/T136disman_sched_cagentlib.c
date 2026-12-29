@@ -19,6 +19,8 @@ return 0;
 #include "disman/schedule/schedCore.h"
 #include "disman/schedule/schedConf.h"
 #include "disman/schedule/schedTable.h"
+
+struct snmp_alarm *sa_find_specific(unsigned int clientreg);
 #ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
 #include <net-snmp/library/snmpCallbackDomain.h>
 #endif
@@ -1657,6 +1659,7 @@ init_schedTable();
                    "switching periodic row to oneshot arms it and reports enabled(1)");
 
                 snmp_reset_var_buffers(&vb);
+                ose->schedNextRun = time(NULL);
                 sched_callback(ose->schedCallbackID, ose);
                 schedTable_handler(handler, reginfo, reqinfo, req);
                 OK((ose->flags & SCHEDULE_FLAG_DONE) != 0 &&

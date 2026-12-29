@@ -18,6 +18,11 @@ netsnmp_feature_require(table_tdata_delete_table);
 
 netsnmp_feature_child_of(sched_nextrowtime, netsnmp_unused);
 
+/* Maximum time in seconds between two evaluations of a calendar schedule */
+#define SCHED_MAX_CALENDAR_DELAY 60
+/* Skip a calendar action if it is more than this number of seconds late */
+#define SCHED_MAX_LATE           (3 * 3600)
+
 netsnmp_tdata *schedule_table;
 static int     _sched_container_refs;
 
@@ -161,6 +166,20 @@ sched_callback( unsigned int reg, void *magic )
                         "Failed to defer schedule (%s, %s)\n",
                         entry->schedOwner, entry->schedName));
         return;
+    }
+
+    if (reg && reg == entry->schedCallbackID &&
+        entry->schedType != SCHED_TYPE_PERIODIC) {
+        time_t now = time(NULL);
+
+        /*
+         * Either the action is not yet due or the wall clock has been changed.
+         */
+        if (now < entry->schedNextRun ||
+            _sched_time_diff_u64(now, entry->schedNextRun) > SCHED_MAX_LATE) {
+            sched_nextTime(entry);
+            return;
+        }
     }
 
     netsnmp_get_monotonic_clock(&entry->schedLastRunMono);
@@ -769,6 +788,12 @@ _sched_nextTime_at_tv( struct schedTable_entry *entry,
 
                 delay = (diff > UINT_MAX) ? UINT_MAX : (unsigned int)diff;
             }
+            /*
+             * Alarms are based on the monotonic clock. Wake up regularly to
+             * notice changes of the wall clock.
+             */
+            if (delay > SCHED_MAX_CALENDAR_DELAY)
+                delay = SCHED_MAX_CALENDAR_DELAY;
             break;
         }
         if (attempt >= 512) {
