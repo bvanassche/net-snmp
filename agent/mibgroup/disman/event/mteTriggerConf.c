@@ -588,6 +588,10 @@ parse_mteMonitor(const char *token, const char *line)
     
             case 'u':   /*  user */
                 cp     = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
+                if (!buf[0]) {
+                    config_perror("missing -u user name");
+                    goto err;
+                }
                 if (flags & MTE_TRIGGER_FLAG_OWN_SESSION) {
                     netsnmp_iquery_close_session(&sess);
                     flags &= ~MTE_TRIGGER_FLAG_OWN_SESSION;
