@@ -301,14 +301,22 @@ expExpression_resetTemporal(struct expExpression *entry)
     entry->sample_gen = 0;
 }
 
-static int
-_expExpression_objUsedOutsideSum(const char *expr, u_long idx)
+static void
+_expExpression_scanObjUsage(const char *expr, u_long idx,
+                            int *in_sum, int *outside_sum)
 {
     const char *p = expr;
     char in_quote = '\0';
 
-    if (!expr || !expr[0])
-        return 1;
+    if (in_sum)
+        *in_sum = 0;
+    if (outside_sum)
+        *outside_sum = 0;
+    if (!expr || !expr[0]) {
+        if (outside_sum)
+            *outside_sum = 1;
+        return;
+    }
 
     while (*p) {
         if (in_quote) {
@@ -339,12 +347,17 @@ _expExpression_objUsedOutsideSum(const char *expr, u_long idx)
                 while (*q && isspace((unsigned char)*q))
                     q++;
                 if (*q == '$' && isdigit((unsigned char)q[1])) {
-                    q++;
-                    while (isdigit((unsigned char)*q))
-                        q++;
+                    char *ep = NULL;
+                    u_long n;
+
+                    errno = 0;
+                    n = strtoul(q + 1, &ep, 10);
+                    q = ep;
                     while (*q && isspace((unsigned char)*q))
                         q++;
                     if (*q == ')') {
+                        if (!errno && n == idx && in_sum)
+                            *in_sum = 1;
                         p = q + 1;
                         continue;
                     }
@@ -358,15 +371,32 @@ _expExpression_objUsedOutsideSum(const char *expr, u_long idx)
             errno = 0;
             n = strtoul(p + 1, &ep, 10);
             if (ep > p + 1) {
-                if (!errno && n == idx)
-                    return 1;
+                if (!errno && n == idx && outside_sum)
+                    *outside_sum = 1;
                 p = ep;
                 continue;
             }
         }
         p++;
     }
-    return 0;
+}
+
+int
+expExpression_objUsedOutsideSum(const char *expr, u_long idx)
+{
+    int outside_sum = 0;
+
+    _expExpression_scanObjUsage(expr, idx, NULL, &outside_sum);
+    return outside_sum;
+}
+
+int
+expExpression_objUsedInSum(const char *expr, u_long idx)
+{
+    int in_sum = 0;
+
+    _expExpression_scanObjUsage(expr, idx, &in_sum, NULL);
+    return in_sum;
 }
 
 void
@@ -390,8 +420,8 @@ expExpression_updatePrefix(const char *owner, const char *name)
                            EXP_OBJ_FLAG_OWILD)) ==
             (EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID | EXP_OBJ_FLAG_OWILD) &&
             obj->expObjectID_len > 0 &&
-            _expExpression_objUsedOutsideSum(exp->expExpression,
-                                             obj->expObjectIndex)) {
+            expExpression_objUsedOutsideSum(exp->expExpression,
+                                            obj->expObjectIndex)) {
             if (obj->flags & EXP_OBJ_FLAG_PREFIX) {
                 chosen = obj;
                 break;

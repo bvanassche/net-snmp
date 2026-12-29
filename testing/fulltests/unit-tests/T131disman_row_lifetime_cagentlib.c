@@ -988,8 +988,10 @@ test_main(void)
             expr->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
 
             obj = (struct expObject *)orow1->data;
-            obj->flags |= EXP_OBJ_FLAG_PREFIX | EXP_OBJ_FLAG_ACTIVE |
-                          EXP_OBJ_FLAG_VALID;
+            memcpy(obj->expObjectID, prefix_oid, sizeof(prefix_oid));
+            obj->expObjectID_len = OID_LENGTH(prefix_oid);
+            obj->flags |= EXP_OBJ_FLAG_PREFIX | EXP_OBJ_FLAG_OWILD |
+                          EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
 
             memset(&ctx, 0, sizeof(ctx));
             _t131_srv_calls = 0;

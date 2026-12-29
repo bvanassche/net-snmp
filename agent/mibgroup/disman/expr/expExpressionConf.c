@@ -53,7 +53,10 @@ _expExpression_post_read_config(int majorID, int minorID,
             (struct expExpression *)netsnmp_tdata_row_entry(row);
 
         next = netsnmp_tdata_row_next(expr_table_data, row);
-        if (!entry || !(entry->flags & EXP_FLAG_DEFER))
+        if (!entry)
+            continue;
+        expExpression_updatePrefix(entry->expOwner, entry->expName);
+        if (!(entry->flags & EXP_FLAG_DEFER))
             continue;
         entry->flags &= ~EXP_FLAG_DEFER;
         expExpression_enable_deferred(entry);

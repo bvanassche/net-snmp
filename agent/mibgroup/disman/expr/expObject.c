@@ -393,6 +393,8 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
     netsnmp_variable_list *new_cvars = NULL;
     int need_dvars = 0;
     int need_cvars = 0;
+    int use_prefix = 0;
+    int aux_use_prefix = 0;
     u_int config_gen;
     int ret;
 
@@ -403,12 +405,25 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
 
     obj->in_use++;
     config_gen = expr->config_gen;
+    use_prefix = expr->expPrefix_len &&
+        !expExpression_objUsedInSum(expr->expExpression,
+                                    obj->expObjectIndex);
+    aux_use_prefix = use_prefix ||
+        (expr->expPrefix_len && !(obj->flags & EXP_OBJ_FLAG_OWILD) &&
+         expExpression_objUsedOutsideSum(expr->expExpression,
+                                         obj->expObjectIndex));
 
     /*
      * Retrieve and store the basic object value(s)
      *   (keeping the previous values if necessary)
      */
-    if (obj->flags & EXP_OBJ_FLAG_PREFIX ) {
+    if (expr->expPrefix_len && (obj->flags & EXP_OBJ_FLAG_PREFIX) &&
+        (obj->flags & EXP_OBJ_FLAG_OWILD) &&
+        expr->expPrefix_len == obj->expObjectID_len &&
+        snmp_oid_compare(expr->expPrefix, expr->expPrefix_len,
+                         obj->expObjectID, obj->expObjectID_len) == 0 &&
+        expExpression_objUsedOutsideSum(expr->expExpression,
+                                        obj->expObjectIndex)) {
         /*
          * If this is the expExpressionPrefix object, then
          *   we already have the necessary list of values.
@@ -418,7 +433,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
          */
         new_vars = expr->pvars ? snmp_clone_varbind(expr->pvars) : NULL;
     } else if (obj->expObjectID_len > 0) {
-        if ((obj->flags & EXP_OBJ_FLAG_OWILD) && !expr->expPrefix_len) {
+        if ((obj->flags & EXP_OBJ_FLAG_OWILD) && !use_prefix) {
             /*
              * Scalar expressions such as sum($1) have no expExpressionPrefix,
              * so walk the wildcarded object subtree directly.
@@ -481,16 +496,16 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
           snmp_oid_compare(obj->expObjDeltaD, obj->expObjDeltaD_len,
                            _exp_sysUpTime_inst,
                            OID_LENGTH(_exp_sysUpTime_inst)) == 0)) &&
-        (!(obj->flags & EXP_OBJ_FLAG_DWILD) || expr->expPrefix_len ||
+        (!(obj->flags & EXP_OBJ_FLAG_DWILD) || aux_use_prefix ||
          ((obj->flags & EXP_OBJ_FLAG_OWILD) && new_vars))) {
         need_dvars = 1;
         if ( obj->flags & EXP_OBJ_FLAG_DWILD ) {
             new_dvars = _expObject_buildList(obj->expObjDeltaD,
                                              obj->expObjDeltaD_len,
-                                             expr->expPrefix_len ?
+                                             aux_use_prefix ?
                                              expr->expPrefix_len :
                                              obj->expObjectID_len,
-                                             expr->expPrefix_len ?
+                                             aux_use_prefix ?
                                              expr->pvars : new_vars);
         } else {
             new_dvars = _expObject_buildList(obj->expObjDeltaD,
@@ -519,14 +534,14 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
           obj->expObjCond[1] == 0)) {
         need_cvars = 1;
         if ( obj->flags & EXP_OBJ_FLAG_CWILD ) {
-            if (expr->expPrefix_len ||
+            if (aux_use_prefix ||
                 ((obj->flags & EXP_OBJ_FLAG_OWILD) && new_vars)) {
                 new_cvars = _expObject_buildList(obj->expObjCond,
                                                  obj->expObjCond_len,
-                                                 expr->expPrefix_len ?
+                                                 aux_use_prefix ?
                                                  expr->expPrefix_len :
                                                  obj->expObjectID_len,
-                                                 expr->expPrefix_len ?
+                                                 aux_use_prefix ?
                                                  expr->pvars : new_vars);
                 if (new_cvars) {
                     ret = netsnmp_query_get(new_cvars, expr->session);

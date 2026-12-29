@@ -136,6 +136,8 @@ void                  expExpression_release( struct expExpression *);
 void                  expExpression_getData(   unsigned int, void *);
 long                  expExpression_getNumEntries(int);
 void                  expExpression_updatePrefix(const char *, const char *);
+int                   expExpression_objUsedOutsideSum(const char *, u_long);
+int                   expExpression_objUsedInSum(const char *, u_long);
 typedef void (*exp_temporal_hook_fn)(struct expExpression *);
 void                  expExpression_set_temporal_hook(exp_temporal_hook_fn);
 void                  expExpression_resetTemporal(struct expExpression *);
