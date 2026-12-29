@@ -1486,6 +1486,36 @@ parse_traceRouteCtlTable(const char *token, char *line)
         }
     }
 
+    if (StorageTmp->traceRouteProbeHistoryMaxIndex == 0) {
+        struct header_complex_index *hci;
+
+        for (hci = traceRouteProbeHistoryTableStorage; hci; hci = hci->next) {
+            const struct traceRouteProbeHistoryTable_data *h = hci->data;
+
+            if (h &&
+                h->traceRouteCtlOwnerIndexLen ==
+                    StorageTmp->traceRouteCtlOwnerIndexLen &&
+                h->traceRouteCtlTestNameLen ==
+                    StorageTmp->traceRouteCtlTestNameLen &&
+                (h->traceRouteCtlOwnerIndexLen == 0 ||
+                 memcmp(h->traceRouteCtlOwnerIndex,
+                        StorageTmp->traceRouteCtlOwnerIndex,
+                        h->traceRouteCtlOwnerIndexLen) == 0) &&
+                (h->traceRouteCtlTestNameLen == 0 ||
+                 memcmp(h->traceRouteCtlTestName,
+                        StorageTmp->traceRouteCtlTestName,
+                        h->traceRouteCtlTestNameLen) == 0) &&
+                (StorageTmp->traceRouteProbeHistoryMaxIndex == 0 ||
+                 (h->traceRouteProbeHistoryIndex !=
+                      StorageTmp->traceRouteProbeHistoryMaxIndex &&
+                  ((uint32_t) h->traceRouteProbeHistoryIndex -
+                   (uint32_t) StorageTmp->traceRouteProbeHistoryMaxIndex) <
+                      0x80000000UL)))
+                StorageTmp->traceRouteProbeHistoryMaxIndex =
+                    h->traceRouteProbeHistoryIndex;
+        }
+    }
+
     if (StorageTmp->traceRouteCtlStorageType >= ST_OTHER &&
         StorageTmp->traceRouteCtlStorageType <= ST_READONLY)
         StorageTmp->storageType = (int) StorageTmp->traceRouteCtlStorageType;

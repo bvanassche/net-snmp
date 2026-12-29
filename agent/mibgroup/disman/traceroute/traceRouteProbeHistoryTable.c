@@ -345,6 +345,38 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
         goto fail;
     }
 
+#ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
+    {
+        struct header_complex_index *hci;
+
+        for (hci = traceRouteCtlTableStorage; hci; hci = hci->next) {
+            struct traceRouteCtlTable_data *ctl = hci->data;
+
+            if (ctl &&
+                ctl->traceRouteCtlOwnerIndexLen ==
+                    StorageTmp->traceRouteCtlOwnerIndexLen &&
+                ctl->traceRouteCtlTestNameLen ==
+                    StorageTmp->traceRouteCtlTestNameLen &&
+                (ctl->traceRouteCtlOwnerIndexLen == 0 ||
+                 memcmp(ctl->traceRouteCtlOwnerIndex,
+                        StorageTmp->traceRouteCtlOwnerIndex,
+                        ctl->traceRouteCtlOwnerIndexLen) == 0) &&
+                (ctl->traceRouteCtlTestNameLen == 0 ||
+                 memcmp(ctl->traceRouteCtlTestName,
+                        StorageTmp->traceRouteCtlTestName,
+                        ctl->traceRouteCtlTestNameLen) == 0) &&
+                (ctl->traceRouteProbeHistoryMaxIndex == 0 ||
+                 (StorageTmp->traceRouteProbeHistoryIndex !=
+                      ctl->traceRouteProbeHistoryMaxIndex &&
+                  ((uint32_t) StorageTmp->traceRouteProbeHistoryIndex -
+                   (uint32_t) ctl->traceRouteProbeHistoryMaxIndex) <
+                      0x80000000UL)))
+                ctl->traceRouteProbeHistoryMaxIndex =
+                    StorageTmp->traceRouteProbeHistoryIndex;
+        }
+    }
+#endif
+
     /* traceRouteProbeHistoryTable_cleaner(traceRouteProbeHistoryTableStorage); */
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "done.\n"));
