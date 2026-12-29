@@ -629,6 +629,10 @@ void            getaddr(u_int32_t *, char *);
 struct hostinfo *gethostinfo(char *);
 u_short         in_checksum(u_short *, int);
 void            run_traceRoute(unsigned int, void *);
+int             traceroute_read_long(char **linep, long *val);
+int             traceroute_read_ulong(char **linep, u_long *val);
+int             traceroute_valid_datetime(const u_char *dt, size_t len);
+time_t          traceroute_decode_datetime(const u_char *dt, size_t len);
 int             packet_ok(u_char *, int, struct sockaddr_in *, int,
                           u_short, int, u_short);
 char           *pr_type(u_char);

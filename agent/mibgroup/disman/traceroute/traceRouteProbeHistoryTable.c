@@ -23,6 +23,9 @@
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
 #endif
+#ifdef HAVE_STDINT_H
+#include <stdint.h>
+#endif
 
 #include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
@@ -208,7 +211,10 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlOwnerIndex,
                               &StorageTmp->traceRouteCtlOwnerIndexLen);
     if (StorageTmp->traceRouteCtlOwnerIndex == NULL ||
-        StorageTmp->traceRouteCtlOwnerIndexLen > 32) {
+        StorageTmp->traceRouteCtlOwnerIndexLen > 32 ||
+        (StorageTmp->traceRouteCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlOwnerIndex, '\0',
+                StorageTmp->traceRouteCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlOwnerIndex");
         goto fail;
     }
@@ -222,59 +228,40 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlTestName,
                               &StorageTmp->traceRouteCtlTestNameLen);
     if (StorageTmp->traceRouteCtlTestName == NULL ||
-        StorageTmp->traceRouteCtlTestNameLen > 32) {
+        StorageTmp->traceRouteCtlTestNameLen > 32 ||
+        (StorageTmp->traceRouteCtlTestNameLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlTestName, '\0',
+                StorageTmp->traceRouteCtlTestNameLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlTestName");
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryIndex");
-        goto fail;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteProbeHistoryIndex);
-    if (StorageTmp->traceRouteProbeHistoryIndex < 1) {
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteProbeHistoryIndex) ||
+        StorageTmp->traceRouteProbeHistoryIndex < 1) {
         config_perror
             ("invalid specification for traceRouteProbeHistoryIndex");
         goto fail;
     }
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryHopIndex");
-        goto fail;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    traceRouteProbeHistoryHopIndex);
-    if (StorageTmp->traceRouteProbeHistoryHopIndex < 1 ||
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteProbeHistoryHopIndex) ||
+        StorageTmp->traceRouteProbeHistoryHopIndex < 1 ||
         StorageTmp->traceRouteProbeHistoryHopIndex > 255) {
         config_perror
             ("invalid specification for traceRouteProbeHistoryHopIndex");
         goto fail;
     }
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryProbeIndex");
-        goto fail;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    traceRouteProbeHistoryProbeIndex);
-    if (StorageTmp->traceRouteProbeHistoryProbeIndex < 1) {
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteProbeHistoryProbeIndex)
+        || StorageTmp->traceRouteProbeHistoryProbeIndex < 1
+        || StorageTmp->traceRouteProbeHistoryProbeIndex > 10) {
         config_perror
             ("invalid specification for traceRouteProbeHistoryProbeIndex");
         goto fail;
     }
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryHAddrType");
-        goto fail;
-    }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->
-                                   traceRouteProbeHistoryHAddrType);
-    if (!TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteProbeHistoryHAddrType) ||
+        !TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
                                             traceRouteProbeHistoryHAddrType)) {
         config_perror
             ("invalid specification for traceRouteProbeHistoryHAddrType");
@@ -298,28 +285,26 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryResponse");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteProbeHistoryResponse)) {
+        config_perror
+            ("invalid specification for traceRouteProbeHistoryResponse");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    traceRouteProbeHistoryResponse);
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryStatus");
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteProbeHistoryStatus) ||
+        StorageTmp->traceRouteProbeHistoryStatus < 1 ||
+        StorageTmp->traceRouteProbeHistoryStatus > 11) {
+        config_perror
+            ("invalid specification for traceRouteProbeHistoryStatus");
         goto fail;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->traceRouteProbeHistoryStatus);
-    if (!line) {
-        config_perror("missing traceRouteProbeHistoryLastRC");
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteProbeHistoryLastRC)) {
+        config_perror
+            ("invalid specification for traceRouteProbeHistoryLastRC");
         goto fail;
     }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->traceRouteProbeHistoryLastRC);
     if (!line) {
         config_perror("missing traceRouteProbeHistoryTime");
         goto fail;
@@ -328,23 +313,25 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteProbeHistoryTime,
                               &StorageTmp->traceRouteProbeHistoryTimeLen);
-    if (StorageTmp->traceRouteProbeHistoryTime == NULL) {
+    if (StorageTmp->traceRouteProbeHistoryTime == NULL ||
+        !traceroute_valid_datetime(StorageTmp->traceRouteProbeHistoryTime,
+                                   StorageTmp->traceRouteProbeHistoryTimeLen)) {
         config_perror
             ("invalid specification for traceRouteProbeHistoryTime");
         goto fail;
     }
+    StorageTmp->traceRouteProbeHistoryTime_time =
+        traceroute_decode_datetime(StorageTmp->traceRouteProbeHistoryTime,
+                                   StorageTmp->traceRouteProbeHistoryTimeLen);
 
     StorageTmp->storageType = ST_NONVOLATILE;
     line = skip_white(line);
-    if (line != NULL) {
-        char           *endp = NULL;
+    if (line != NULL && *line != '\0') {
         long            st;
 
-        errno = 0;
-        st = strtol(line, &endp, 10);
-        if (errno != 0 || endp == line ||
-            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
-            st < ST_OTHER || st > ST_READONLY) {
+        if (!traceroute_read_long(&line, &st) ||
+            st < ST_OTHER || st > ST_READONLY ||
+            (line != NULL && *line != '\0')) {
             config_perror
                 ("invalid specification for traceRouteProbeHistoryStorageType");
             goto fail;

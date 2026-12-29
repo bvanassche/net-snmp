@@ -1597,7 +1597,7 @@ run_t126(void)
 #ifdef USING_DISMAN_TRACEROUTE_TRACEROUTERESULTSTABLE_MODULE
     {
         char            ok[] =
-            "\"lo\" \"trok\" 2 7 3 1 \"127.0.0.1\" 10 9 0x07d00102";
+            "\"lo\" \"trok\" 2 7 3 1 \"127.0.0.1\" 10 9 0x07d0010203040500";
         char           *over =
             t126_fmt_with_hex("\"lo\" \"trover\" 2 3 2 1 \"127.0.0.1\" 5 4 ",
                               2100, "");
@@ -1615,7 +1615,7 @@ run_t126(void)
 #ifdef USING_DISMAN_TRACEROUTE_TRACEROUTEPROBEHISTORYTABLE_MODULE
     {
         char            ok[] =
-            "\"lo\" \"tpok\" 11 12 13 1 \"10.0.0.1\" 55 -3 -7 0x07d00102";
+            "\"lo\" \"tpok\" 11 12 10 1 \"10.0.0.1\" 55 5 -7 0x07d0010203040500";
         struct traceRouteProbeHistoryTable_data *tp_big;
 
         parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", ok);
@@ -1639,14 +1639,14 @@ run_t126(void)
                 memset(tp_big->traceRouteProbeHistoryHAddr, '\x0a',
                        tp_big->traceRouteProbeHistoryHAddrLen);
             tp_big->traceRouteProbeHistoryResponse = 55;
-            tp_big->traceRouteProbeHistoryStatus = -3;
+            tp_big->traceRouteProbeHistoryStatus = 5;
             tp_big->traceRouteProbeHistoryLastRC = -7;
-            tp_big->traceRouteProbeHistoryTimeLen = 4;
+            tp_big->traceRouteProbeHistoryTimeLen = 8;
             tp_big->traceRouteProbeHistoryTime =
                 malloc(tp_big->traceRouteProbeHistoryTimeLen);
             if (tp_big->traceRouteProbeHistoryTime)
-                memcpy(tp_big->traceRouteProbeHistoryTime, "\x07\xd0\x01\x02",
-                       4);
+                memcpy(tp_big->traceRouteProbeHistoryTime,
+                       "\x07\xd0\x01\x02\x03\x04\x05\x00", 8);
             tp_big->storageType = ST_NONVOLATILE;
             if (tp_big->traceRouteCtlOwnerIndex &&
                 tp_big->traceRouteCtlTestName &&
@@ -1687,7 +1687,7 @@ run_t126(void)
 #ifdef USING_DISMAN_TRACEROUTE_TRACEROUTEHOPSTABLE_MODULE
     {
         char            ok[] =
-            "\"lo\" \"thok\" 4 1 \"10.0.0.2\" 5 15 10 200 4 3 0x07d00102";
+            "\"lo\" \"thok\" 4 1 \"10.0.0.2\" 5 15 10 200 4 3 0x07d0010203040500";
         struct traceRouteHopsTable_data *th_big;
 
         parse_traceRouteHopsTable("traceRouteHopsTable", ok);
@@ -1713,12 +1713,12 @@ run_t126(void)
             th_big->traceRouteHopsRttSumOfSquares = 200;
             th_big->traceRouteHopsSentProbes = 4;
             th_big->traceRouteHopsProbeResponses = 4;
-            th_big->traceRouteHopsLastGoodProbeLen = 4;
+            th_big->traceRouteHopsLastGoodProbeLen = 8;
             th_big->traceRouteHopsLastGoodProbe =
                 malloc(th_big->traceRouteHopsLastGoodProbeLen);
             if (th_big->traceRouteHopsLastGoodProbe)
-                memcpy(th_big->traceRouteHopsLastGoodProbe, "\x07\xd0\x01\x02",
-                       4);
+                memcpy(th_big->traceRouteHopsLastGoodProbe,
+                       "\x07\xd0\x01\x02\x03\x04\x05\x00", 8);
             th_big->storageType = ST_NONVOLATILE;
             if (th_big->traceRouteCtlOwnerIndex &&
                 th_big->traceRouteCtlTestName &&
@@ -2439,11 +2439,12 @@ run_t126(void)
                  traceRouteProbeHistoryTableStorage->data : NULL;
             OK(tp != NULL && tp->traceRouteProbeHistoryIndex == 11 &&
                tp->traceRouteProbeHistoryHopIndex == 12 &&
-               tp->traceRouteProbeHistoryProbeIndex == 13 &&
+               tp->traceRouteProbeHistoryProbeIndex == 10 &&
                tp->traceRouteProbeHistoryResponse == 55 &&
-               tp->traceRouteProbeHistoryStatus == -3 &&
-               tp->traceRouteProbeHistoryLastRC == -7,
-               "parse_traceRouteProbeHistoryTable reloads indices and negative Status/LastRC");
+               tp->traceRouteProbeHistoryStatus == 5 &&
+               tp->traceRouteProbeHistoryLastRC == -7 &&
+               tp->traceRouteProbeHistoryTime_time != 0,
+               "parse_traceRouteProbeHistoryTable reloads indices, Status, negative LastRC, and DateAndTime");
             t126_clear_tr_history();
         }
 #endif

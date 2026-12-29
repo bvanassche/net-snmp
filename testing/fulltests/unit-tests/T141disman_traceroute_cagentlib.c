@@ -180,6 +180,7 @@ _t141_make_hist(const char *owner, const char *name, unsigned long idx,
     h->traceRouteProbeHistoryHAddrType = 1;
     h->traceRouteProbeHistoryHAddr = strdup("127.0.0.1");
     h->traceRouteProbeHistoryHAddrLen = 9;
+    h->traceRouteProbeHistoryStatus = 1;
     h->traceRouteProbeHistoryTime_time = tp;
     h->traceRouteProbeHistoryTime = (u_char *)strdup("");
     h->traceRouteProbeHistoryTimeLen = 0;

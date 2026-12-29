@@ -215,7 +215,10 @@ parse_traceRouteResultsTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlOwnerIndex,
                               &StorageTmp->traceRouteCtlOwnerIndexLen);
     if (StorageTmp->traceRouteCtlOwnerIndex == NULL ||
-        StorageTmp->traceRouteCtlOwnerIndexLen > 32) {
+        StorageTmp->traceRouteCtlOwnerIndexLen > 32 ||
+        (StorageTmp->traceRouteCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlOwnerIndex, '\0',
+                StorageTmp->traceRouteCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlOwnerIndex");
         goto fail;
     }
@@ -229,49 +232,37 @@ parse_traceRouteResultsTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlTestName,
                               &StorageTmp->traceRouteCtlTestNameLen);
     if (StorageTmp->traceRouteCtlTestName == NULL ||
-        StorageTmp->traceRouteCtlTestNameLen > 32) {
+        StorageTmp->traceRouteCtlTestNameLen > 32 ||
+        (StorageTmp->traceRouteCtlTestNameLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlTestName, '\0',
+                StorageTmp->traceRouteCtlTestNameLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlTestName");
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteResultsOperStatus");
-        goto fail;
-    }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->traceRouteResultsOperStatus);
-    if (StorageTmp->traceRouteResultsOperStatus < 1 ||
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteResultsOperStatus) ||
+        StorageTmp->traceRouteResultsOperStatus < 1 ||
         StorageTmp->traceRouteResultsOperStatus > 3) {
         config_perror("invalid specification for traceRouteResultsOperStatus");
         goto fail;
     }
     if (StorageTmp->traceRouteResultsOperStatus == 1)
         StorageTmp->traceRouteResultsOperStatus = 2;
-    if (!line) {
-        config_perror("missing traceRouteResultsCurHopCount");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteResultsCurHopCount)) {
+        config_perror("invalid specification for traceRouteResultsCurHopCount");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_GAUGE, line,
-                                    &StorageTmp->traceRouteResultsCurHopCount);
-    if (!line) {
-        config_perror("missing traceRouteResultsCurProbeCount");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteResultsCurProbeCount)) {
+        config_perror
+            ("invalid specification for traceRouteResultsCurProbeCount");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_GAUGE, line,
-                                    &StorageTmp->
-                                    traceRouteResultsCurProbeCount);
-    if (!line) {
-        config_perror("missing traceRouteResultsIpTgtAddrType");
-        goto fail;
-    }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->
-                                   traceRouteResultsIpTgtAddrType);
-    if (!TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteResultsIpTgtAddrType) ||
+        !TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
                                             traceRouteResultsIpTgtAddrType)) {
         config_perror
             ("invalid specification for traceRouteResultsIpTgtAddrType");
@@ -295,21 +286,18 @@ parse_traceRouteResultsTable(const char *token, char *line)
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteResultsTestAttempts");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteResultsTestAttempts)) {
+        config_perror
+            ("invalid specification for traceRouteResultsTestAttempts");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteResultsTestAttempts);
-    if (!line) {
-        config_perror("missing traceRouteResultsTestSuccesses");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteResultsTestSuccesses)) {
+        config_perror
+            ("invalid specification for traceRouteResultsTestSuccesses");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    traceRouteResultsTestSuccesses);
     if (!line) {
         config_perror("missing traceRouteResultsLastGoodPath");
         goto fail;
@@ -319,7 +307,10 @@ parse_traceRouteResultsTable(const char *token, char *line)
                               &StorageTmp->traceRouteResultsLastGoodPath,
                               &StorageTmp->
                               traceRouteResultsLastGoodPathLen);
-    if (StorageTmp->traceRouteResultsLastGoodPath == NULL) {
+    if (StorageTmp->traceRouteResultsLastGoodPath == NULL ||
+        !traceroute_valid_datetime(StorageTmp->traceRouteResultsLastGoodPath,
+                                   StorageTmp->
+                                   traceRouteResultsLastGoodPathLen)) {
         config_perror
             ("invalid specification for traceRouteResultsLastGoodPath!");
         goto fail;
@@ -327,15 +318,12 @@ parse_traceRouteResultsTable(const char *token, char *line)
 
     StorageTmp->storageType = ST_NONVOLATILE;
     line = skip_white(line);
-    if (line != NULL) {
-        char           *endp = NULL;
+    if (line != NULL && *line != '\0') {
         long            st;
 
-        errno = 0;
-        st = strtol(line, &endp, 10);
-        if (errno != 0 || endp == line ||
-            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
-            st < ST_OTHER || st > ST_READONLY) {
+        if (!traceroute_read_long(&line, &st) ||
+            st < ST_OTHER || st > ST_READONLY ||
+            (line != NULL && *line != '\0')) {
             config_perror
                 ("invalid specification for traceRouteResultsStorageType");
             goto fail;

@@ -210,7 +210,10 @@ parse_traceRouteHopsTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlOwnerIndex,
                               &StorageTmp->traceRouteCtlOwnerIndexLen);
     if (StorageTmp->traceRouteCtlOwnerIndex == NULL ||
-        StorageTmp->traceRouteCtlOwnerIndexLen > 32) {
+        StorageTmp->traceRouteCtlOwnerIndexLen > 32 ||
+        (StorageTmp->traceRouteCtlOwnerIndexLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlOwnerIndex, '\0',
+                StorageTmp->traceRouteCtlOwnerIndexLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlOwnerIndex");
         goto fail;
     }
@@ -224,31 +227,22 @@ parse_traceRouteHopsTable(const char *token, char *line)
                               &StorageTmp->traceRouteCtlTestName,
                               &StorageTmp->traceRouteCtlTestNameLen);
     if (StorageTmp->traceRouteCtlTestName == NULL ||
-        StorageTmp->traceRouteCtlTestNameLen > 32) {
+        StorageTmp->traceRouteCtlTestNameLen > 32 ||
+        (StorageTmp->traceRouteCtlTestNameLen > 0 &&
+         memchr(StorageTmp->traceRouteCtlTestName, '\0',
+                StorageTmp->traceRouteCtlTestNameLen) != NULL)) {
         config_perror("invalid specification for traceRouteCtlTestName");
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteHopsHopIndex");
-        goto fail;
-    }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsHopIndex);
-    if (StorageTmp->traceRouteHopsHopIndex < 1) {
+    if (!traceroute_read_ulong(&line, &StorageTmp->traceRouteHopsHopIndex) ||
+        StorageTmp->traceRouteHopsHopIndex < 1) {
         config_perror("invalid specification for traceRouteHopsHopIndex");
         goto fail;
     }
-    if (!line) {
-        config_perror("missing traceRouteHopsIpTgtAddressType");
-        goto fail;
-    }
-    line =
-        read_config_read_data_long(line,
-                                   &StorageTmp->
-                                   traceRouteHopsIpTgtAddressType);
-    if (!TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
+    if (!traceroute_read_long(&line,
+                              &StorageTmp->traceRouteHopsIpTgtAddressType) ||
+        !TRACEROUTE_IS_VALID_INET_ADDR_TYPE(StorageTmp->
                                             traceRouteHopsIpTgtAddressType)) {
         config_perror
             ("invalid specification for traceRouteHopsIpTgtAddressType");
@@ -272,49 +266,35 @@ parse_traceRouteHopsTable(const char *token, char *line)
         goto fail;
     }
 
-    if (!line) {
-        config_perror("missing traceRouteHopsMinRtt");
+    if (!traceroute_read_ulong(&line, &StorageTmp->traceRouteHopsMinRtt)) {
+        config_perror("invalid specification for traceRouteHopsMinRtt");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsMinRtt);
-    if (!line) {
-        config_perror("missing traceRouteHopsMaxRtt");
+    if (!traceroute_read_ulong(&line, &StorageTmp->traceRouteHopsMaxRtt)) {
+        config_perror("invalid specification for traceRouteHopsMaxRtt");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsMaxRtt);
-    if (!line) {
-        config_perror("missing traceRouteHopsAverageRtt");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteHopsAverageRtt)) {
+        config_perror("invalid specification for traceRouteHopsAverageRtt");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsAverageRtt);
-    if (!line) {
-        config_perror("missing traceRouteHopsRttSumOfSquares");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteHopsRttSumOfSquares)) {
+        config_perror
+            ("invalid specification for traceRouteHopsRttSumOfSquares");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->
-                                    traceRouteHopsRttSumOfSquares);
-    if (!line) {
-        config_perror("missing traceRouteHopsSentProbes");
+    if (!traceroute_read_ulong(&line, &StorageTmp->traceRouteHopsSentProbes)) {
+        config_perror("invalid specification for traceRouteHopsSentProbes");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsSentProbes);
-    if (!line) {
-        config_perror("missing traceRouteHopsProbeResponses");
+    if (!traceroute_read_ulong(&line,
+                               &StorageTmp->traceRouteHopsProbeResponses)) {
+        config_perror
+            ("invalid specification for traceRouteHopsProbeResponses");
         goto fail;
     }
-    line =
-        read_config_read_data_ulong(ASN_UNSIGNED, line,
-                                    &StorageTmp->traceRouteHopsProbeResponses);
     if (!line) {
         config_perror("missing traceRouteHopsLastGoodProbe");
         goto fail;
@@ -323,7 +303,9 @@ parse_traceRouteHopsTable(const char *token, char *line)
         read_config_read_data(ASN_OCTET_STR, line,
                               &StorageTmp->traceRouteHopsLastGoodProbe,
                               &StorageTmp->traceRouteHopsLastGoodProbeLen);
-    if (StorageTmp->traceRouteHopsLastGoodProbe == NULL) {
+    if (StorageTmp->traceRouteHopsLastGoodProbe == NULL ||
+        !traceroute_valid_datetime(StorageTmp->traceRouteHopsLastGoodProbe,
+                                   StorageTmp->traceRouteHopsLastGoodProbeLen)) {
         config_perror
             ("invalid specification for traceRouteHopsLastGoodProbe");
         goto fail;
@@ -331,15 +313,12 @@ parse_traceRouteHopsTable(const char *token, char *line)
 
     StorageTmp->storageType = ST_NONVOLATILE;
     line = skip_white(line);
-    if (line != NULL) {
-        char           *endp = NULL;
+    if (line != NULL && *line != '\0') {
         long            st;
 
-        errno = 0;
-        st = strtol(line, &endp, 10);
-        if (errno != 0 || endp == line ||
-            (*endp != '\0' && !isspace((unsigned char) *endp)) ||
-            st < ST_OTHER || st > ST_READONLY) {
+        if (!traceroute_read_long(&line, &st) ||
+            st < ST_OTHER || st > ST_READONLY ||
+            (line != NULL && *line != '\0')) {
             config_perror("invalid specification for traceRouteHopsStorageType");
             goto fail;
         }
