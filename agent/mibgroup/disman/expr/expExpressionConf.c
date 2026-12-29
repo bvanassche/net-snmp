@@ -357,7 +357,7 @@ parse_expression(const char *token, char *line)
 
         switch (buf[1]) {
         case 't':   /*  type */
-            if (buf[3] != '\0') {
+            if (buf[2] == '\0' || buf[3] != '\0') {
                 config_perror("unknown expression type");
                 goto err;
             }
