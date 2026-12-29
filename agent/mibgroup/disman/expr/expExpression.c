@@ -479,7 +479,8 @@ expExpression_aborted(const struct expExpression *entry, u_int config_gen)
 {
     return entry->deleted || entry->config_gen != config_gen ||
         (entry->flags & EXP_FLAG_NO_OWNER) ||
-        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session);
+        (!(entry->flags & (EXP_FLAG_FIXED | EXP_FLAG_DEF_SESSION)) &&
+         !entry->session);
 }
 
 /*
@@ -510,7 +511,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
 
     if (entry->deleted ||
         (entry->flags & EXP_FLAG_NO_OWNER) ||
-        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session) ||
+        (!(entry->flags & (EXP_FLAG_FIXED | EXP_FLAG_DEF_SESSION)) &&
+         !entry->session) ||
         ( entry->expExpression[0] == '\0' ) ||
         !(entry->flags & EXP_FLAG_ACTIVE)   ||
         !(entry->flags & EXP_FLAG_VALID))
@@ -731,7 +733,8 @@ static void
 _expExpression_enable(struct expExpression *entry, int defer)
 {
     if (!entry || entry->deleted || (entry->flags & EXP_FLAG_NO_OWNER) ||
-        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session))
+        (!(entry->flags & (EXP_FLAG_FIXED | EXP_FLAG_DEF_SESSION)) &&
+         !entry->session))
         return;
 
     DEBUGMSGTL(("disman:expr:run", "Enabling %s\n", entry->expName));

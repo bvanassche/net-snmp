@@ -2584,14 +2584,11 @@ run_t126(void)
         parse_expETable("_expETable", etrunc);
         parse_expETable("_expETable", estale);
         ee = expExpression_getEntry("o126", "etrunc");
-        OK(ee && ee->expPrefix_len != MAX_OID_LEN,
-           "parse_expETable avoids MAX_OID_LEN on truncated line");
+        OK(ee == NULL,
+           "parse_expETable rejects truncated line missing required columns");
         ee = expExpression_getEntry("o126", "exptr");
-        OK(ee &&
-           ee->expValueType == EXPVALTYPE_TIMETICKS &&
-           ee->expDeltaInterval == 0 &&
-           (ee->flags & EXP_FLAG_ACTIVE) == 0,
-           "parse_expETable ignores stale tmp on truncated line");
+        OK(ee == NULL,
+           "parse_expETable rejects truncated line missing flags/prefix");
 
         /* Reject 0x hex overflow on owner, expr, and comment */
         {

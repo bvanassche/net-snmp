@@ -382,7 +382,8 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
     int ret;
 
     if (!expr || !obj || expr->deleted || obj->deleted ||
-        (!(expr->flags & EXP_FLAG_FIXED) && !expr->session))
+        (!(expr->flags & (EXP_FLAG_FIXED | EXP_FLAG_DEF_SESSION)) &&
+         !expr->session))
         return;
 
     obj->in_use++;

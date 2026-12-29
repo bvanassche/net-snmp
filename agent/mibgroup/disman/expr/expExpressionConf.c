@@ -9,6 +9,8 @@
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 #include "utilities/iquery.h"
 #include "disman/expr/expExpression.h"
@@ -149,60 +151,113 @@ shutdown_expExpressionConf(void)
  * ================================================ */
 
 static char *
+_expEConf_read_uint(char *line, unsigned int *valp, int *errp)
+{
+    char         *tok, *endp = NULL;
+    unsigned long parsed;
+
+    *valp = 0;
+    if (!line) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    tok = skip_white(line);
+    if (!tok || !*tok || *tok == '-') {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    errno = 0;
+    parsed = strtoul(tok, &endp, 0);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char)*endp)) ||
+        parsed > UINT_MAX) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    *valp = (unsigned int)parsed;
+    return skip_white(endp);
+}
+
+static char *
+_expEConf_read_oid(char *line, oid *buf, size_t *len, int *errp)
+{
+    char *tok;
+    void *vp = buf;
+
+    if (!line) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    tok = skip_white(line);
+    if (!tok || !*tok) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    memset(buf, 0, MAX_OID_LEN * sizeof(oid));
+    *len = MAX_OID_LEN;
+    line = read_config_read_data(ASN_OBJECT_ID, tok, &vp, len);
+    if (*len == 0 &&
+        !(strncmp(tok, "NULL", 4) == 0 &&
+          (tok[4] == '\0' || isspace((unsigned char)tok[4])))) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    return line;
+}
+
+static char *
 _parse_expECols_checked(char *line, struct expExpression *entry, int *errp)
 {
-    void  *vp;
     unsigned int tmp = 0;
 
     if (errp)
         *errp = 0;
-    if (line) {
-        if (expObject_read_str(&line, entry->expExpression,
-                               sizeof(entry->expExpression)) < 0) {
-            if (errp)
-                *errp = 1;
-            return NULL;
-        }
+    if (!line || !*line ||
+        expObject_read_str(&line, entry->expExpression,
+                           sizeof(entry->expExpression)) < 0) {
+        if (errp)
+            *errp = 1;
+        return NULL;
     }
 
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        if (tmp >= EXPVALTYPE_COUNTER && tmp <= EXPVALTYPE_COUNTER64)
-            entry->expValueType = tmp;
-        else
-            entry->expValueType = EXPVALTYPE_COUNTER;
+    line = _expEConf_read_uint(line, &tmp, errp);
+    if (errp && *errp)
+        return NULL;
+    if (tmp >= EXPVALTYPE_COUNTER && tmp <= EXPVALTYPE_COUNTER64)
+        entry->expValueType = tmp;
+    else
+        entry->expValueType = EXPVALTYPE_COUNTER;
+
+    if (!line || !*line ||
+        expObject_read_str(&line, entry->expComment,
+                           sizeof(entry->expComment)) < 0) {
+        if (errp)
+            *errp = 1;
+        return NULL;
     }
 
-    if (line) {
-        if (expObject_read_str(&line, entry->expComment,
-                               sizeof(entry->expComment)) < 0) {
-            if (errp)
-                *errp = 1;
-            return NULL;
-        }
-    }
+    line = _expEConf_read_uint(line, &tmp, errp);
+    if (errp && *errp)
+        return NULL;
+    if (tmp > 86400)
+        tmp = 86400;
+    entry->expDeltaInterval = tmp;
 
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        if (tmp > 86400)
-            tmp = 86400;
-        entry->expDeltaInterval = tmp;
-    }
+    line = _expEConf_read_oid(line, entry->expPrefix,
+                              &entry->expPrefix_len, errp);
+    if (errp && *errp)
+        return NULL;
 
-    if (line) {
-        vp   = entry->expPrefix;
-        entry->expPrefix_len = MAX_OID_LEN;
-        line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                    &entry->expPrefix_len);
-    }
-
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp & EXP_FLAG_ACTIVE);
-    }
+    line = _expEConf_read_uint(line, &tmp, errp);
+    if (errp && *errp)
+        return NULL;
+    entry->flags |= (tmp & EXP_FLAG_ACTIVE);
 
     return line;
 }
@@ -593,10 +648,20 @@ parse_expETable(const char *token, char *line)
         expExpression_removeEntry(row);
         return;
     }
-    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
-                                 EXP_FLAG_OWN_SESSION, EXP_FLAG_NO_OWNER);
+    /*
+     * Rows without session information have been saved by an older Net-SNMP
+     * version. Use the default session for these rows. Do not start sampling
+     * automatically because older versions didn't do that either.
+     */
+    if (line)
+        line = skip_white(line);
+    if (!line || !*line)
+        entry->flags |= EXP_FLAG_DEF_SESSION;
+    else
+        netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                     EXP_FLAG_OWN_SESSION, EXP_FLAG_NO_OWNER);
     entry->flags |= EXP_FLAG_VALID;
-    if (!(entry->flags & EXP_FLAG_NO_OWNER) &&
+    if (!(entry->flags & (EXP_FLAG_NO_OWNER | EXP_FLAG_DEF_SESSION)) &&
         (entry->flags & EXP_FLAG_ACTIVE) &&
         entry->expDeltaInterval) {
         if (_expExpression_reading_config)
@@ -655,6 +720,9 @@ _format_expETable(void *ctx, char *buf, size_t len)
                                                   EXP_FLAG_ACTIVE));
     if (cptr && entry->session)
         cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
+    else if (cptr && !(entry->flags & EXP_FLAG_DEF_SESSION))
+        /* An invalid version. Prevents that the default session is used. */
+        cptr = read_config_store_data2_long(cptr, end - cptr, -1);
 
     return cptr;
 }

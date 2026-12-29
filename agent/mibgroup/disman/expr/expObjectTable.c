@@ -503,6 +503,7 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                                                       &exp->flags,
                                                       EXP_FLAG_OWN_SESSION,
                                                       EXP_FLAG_NO_OWNER);
+                    exp->flags &= ~EXP_FLAG_DEF_SESSION;
                     exp->config_gen++;
                     expExpression_resetTemporal(exp);
                 }

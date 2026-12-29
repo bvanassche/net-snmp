@@ -453,6 +453,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                                                   &entry->flags,
                                                   EXP_FLAG_OWN_SESSION,
                                                   EXP_FLAG_NO_OWNER);
+                entry->flags &= ~EXP_FLAG_DEF_SESSION;
             }
 
             switch (tinfo->colnum) {
