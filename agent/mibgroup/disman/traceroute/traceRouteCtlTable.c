@@ -1948,6 +1948,8 @@ struct traceroute_rowstatus_op {
     int             added_to_table;
     int             modified_existing;
     int             destroy_pending;
+    int             admin_commit_pending;
+    int             admin_was_disabled;
     struct traceroute_rowstatus_op *next;
 };
 
@@ -2389,6 +2391,68 @@ _traceroute_col_find_row_op(const oid * name, size_t name_len, int magic)
     return match;
 }
 
+static struct traceroute_col_op *
+_traceroute_col_has_row_op(const oid * name, size_t name_len, int magic)
+{
+    const size_t    prefix_len =
+        OID_LENGTH(traceRouteCtlTable_variables_oid) + 2;
+    struct traceroute_col_op *cur;
+
+    if (name_len <= prefix_len)
+        return NULL;
+    for (cur = traceroute_col_ops; cur != NULL; cur = cur->next) {
+        if (cur->magic == magic && cur->name_len > prefix_len &&
+            snmp_oid_compare(&cur->name[prefix_len],
+                             cur->name_len - prefix_len,
+                             &name[prefix_len],
+                             name_len - prefix_len) == 0)
+            return cur;
+    }
+    return NULL;
+}
+
+static void
+_traceroute_commit_active_state(struct traceRouteCtlTable_data *item,
+                                int was_disabled)
+{
+    if (!item || item->traceRouteCtlRowStatus != RS_ACTIVE)
+        return;
+
+    if (item->traceRouteCtlAdminStatus == 1) {
+        struct traceRouteResultsTable_data *res =
+            _traceRoute_get_results(item);
+        int             reinit = (res == NULL || was_disabled ||
+                                  res->traceRouteResultsOperStatus == 2 ||
+                                  res->traceRouteResultsOperStatus == 3);
+
+        if (res == NULL || (reinit && !item->in_progress))
+            init_trResultsTable(item);
+        modify_trResultsOper(item, 1);
+        if ((reinit && !item->in_progress) || !item->timer_id) {
+            if (item->timer_id) {
+                snmp_alarm_unregister(item->timer_id);
+                item->timer_id = 0;
+            }
+            if (!item->in_progress && !exiting) {
+                unsigned int    delay =
+                    item->traceRouteCtlFrequency != 0 ?
+                    (unsigned int) item->traceRouteCtlFrequency : 1U;
+
+                item->timer_id =
+                    snmp_alarm_register(delay, 0, run_traceRoute, item);
+            }
+        }
+    } else if (item->traceRouteCtlAdminStatus == 2) {
+        if (item->timer_id) {
+            snmp_alarm_unregister(item->timer_id);
+            item->timer_id = 0;
+        }
+        if (_traceRoute_get_results(item) == NULL)
+            init_trResultsTable(item);
+        modify_trResultsOper(item, 2);
+    }
+}
+
 static void
 _traceroute_cleanup_pending_ops(void)
 {
@@ -2684,9 +2748,13 @@ _traceroute_write_col_handle(int action,
         free(op);
         break;
 
-    case COMMIT:
+    case COMMIT: {
+        long            old_admin = 0;
+
         op = _traceroute_col_op_take(name, name_len, magic, 1, 0);
         if (op) {
+            if (magic == COLUMN_TRACEROUTECTLADMINSTATUS)
+                old_admin = op->old_long;
             SNMP_FREE(op->old_str);
             SNMP_FREE(op->new_str);
             SNMP_FREE(op->old_oid);
@@ -2701,56 +2769,20 @@ _traceroute_write_col_handle(int action,
         }
         if (StorageTmp && magic == COLUMN_TRACEROUTECTLADMINSTATUS &&
             !traceroute_rowstatus_destroy_pending(name, name_len)) {
-            netsnmp_variable_list *vars = NULL;
-            struct traceRouteResultsTable_data *StorageNew = NULL;
+            struct traceroute_rowstatus_op *rsop =
+                _traceroute_rowstatus_find_row_op(name, name_len);
 
-            if (snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                          (char *) StorageTmp->
-                                          traceRouteCtlOwnerIndex,
-                                          StorageTmp->
-                                          traceRouteCtlOwnerIndexLen) &&
-                snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
-                                          (char *) StorageTmp->
-                                          traceRouteCtlTestName,
-                                          StorageTmp->
-                                          traceRouteCtlTestNameLen)) {
-                StorageNew =
-                    header_complex_get(traceRouteResultsTableStorage, vars);
-            }
-            snmp_free_varbind(vars);
-
-            if (StorageTmp->traceRouteCtlAdminStatus == 1 &&
-                StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-                if (StorageNew == NULL)
-                    init_trResultsTable(StorageTmp);
-                modify_trResultsOper(StorageTmp, 1);
-                if (StorageTmp->timer_id) {
-                    snmp_alarm_unregister(StorageTmp->timer_id);
-                    StorageTmp->timer_id = 0;
-                }
-                if (!StorageTmp->in_progress && !exiting) {
-                    unsigned int    delay =
-                        StorageTmp->traceRouteCtlFrequency != 0 ?
-                        (unsigned int) StorageTmp->traceRouteCtlFrequency : 1U;
-
-                    StorageTmp->timer_id =
-                        snmp_alarm_register(delay, 0, run_traceRoute,
-                                            StorageTmp);
-                }
-            } else if (StorageTmp->traceRouteCtlAdminStatus == 2 &&
-                       StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-                if (StorageTmp->timer_id) {
-                    snmp_alarm_unregister(StorageTmp->timer_id);
-                    StorageTmp->timer_id = 0;
-                }
-                if (StorageNew == NULL)
-                    init_trResultsTable(StorageTmp);
-                modify_trResultsOper(StorageTmp, 2);
+            if (rsop && !rsop->destroy_pending) {
+                rsop->admin_commit_pending = 1;
+                rsop->admin_was_disabled = (old_admin == 2);
+            } else {
+                _traceroute_commit_active_state(StorageTmp, old_admin == 2);
             }
         }
         if (StorageTmp)
             snmp_store_needed(NULL);
         break;
+    }
     }
 
     return SNMP_ERR_NOERROR;
@@ -2881,7 +2913,7 @@ write_traceRouteCtlRowStatus(int action,
                         (res != NULL &&
                          res->traceRouteResultsOperStatus == 1))
                         return SNMP_ERR_INCONSISTENTVALUE;
-                } else if (set_value != RS_DESTROY) {
+                } else if (set_value != RS_DESTROY && set_value != RS_ACTIVE) {
                     return SNMP_ERR_INCONSISTENTVALUE;
                 }
             }
@@ -3016,11 +3048,18 @@ write_traceRouteCtlRowStatus(int action,
         traceroute_rowstatus_remove_op(op);
         break;
 
-    case COMMIT:
+    case COMMIT: {
+        int             has_admin = 0;
+        int             was_disabled = 0;
+
         op = traceroute_rowstatus_find_op(name, name_len);
         if (op != NULL) {
             int             destroy = op->destroy_pending;
+            int             old_value = op->modified_existing ?
+                op->old_value : 0;
 
+            has_admin = op->admin_commit_pending;
+            was_disabled = op->admin_was_disabled;
             traceroute_rowstatus_remove_op(op);
             if (destroy) {
                 if (StorageTmp != NULL) {
@@ -3044,6 +3083,12 @@ write_traceRouteCtlRowStatus(int action,
                 snmp_store_needed(NULL);
                 return SNMP_ERR_NOERROR;
             }
+            if (StorageTmp != NULL &&
+                StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE &&
+                old_value == RS_ACTIVE && !has_admin) {
+                snmp_store_needed(NULL);
+                return SNMP_ERR_NOERROR;
+            }
         }
         if (StorageTmp != NULL) {
             if (StorageTmp->traceRouteCtlRowStatus == RS_CREATEANDGO)
@@ -3061,36 +3106,14 @@ write_traceRouteCtlRowStatus(int action,
         } else if (set_value == RS_DESTROY) {
             return SNMP_ERR_NOERROR;
         }
-        if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE) {
-            if (StorageTmp->traceRouteCtlAdminStatus == 1) {
-                if (_traceRoute_get_results(StorageTmp) == NULL)
-                    init_trResultsTable(StorageTmp);
-                modify_trResultsOper(StorageTmp, 1);
-                if (StorageTmp->timer_id) {
-                    snmp_alarm_unregister(StorageTmp->timer_id);
-                    StorageTmp->timer_id = 0;
-                }
-                if (!StorageTmp->in_progress && !exiting) {
-                    unsigned int    delay =
-                        StorageTmp->traceRouteCtlFrequency != 0 ?
-                        (unsigned int) StorageTmp->traceRouteCtlFrequency : 1U;
-
-                    StorageTmp->timer_id =
-                        snmp_alarm_register(delay, 0, run_traceRoute,
-                                            StorageTmp);
-                }
-            } else if (StorageTmp->traceRouteCtlAdminStatus == 2) {
-                if (StorageTmp->timer_id) {
-                    snmp_alarm_unregister(StorageTmp->timer_id);
-                    StorageTmp->timer_id = 0;
-                }
-                if (_traceRoute_get_results(StorageTmp) == NULL)
-                    init_trResultsTable(StorageTmp);
-                modify_trResultsOper(StorageTmp, 2);
-            }
+        if (StorageTmp && StorageTmp->traceRouteCtlRowStatus == RS_ACTIVE &&
+            !_traceroute_col_has_row_op(name, name_len,
+                                        COLUMN_TRACEROUTECTLADMINSTATUS)) {
+            _traceroute_commit_active_state(StorageTmp, was_disabled);
         }
         snmp_store_needed(NULL);
         break;
+    }
     }
     return SNMP_ERR_NOERROR;
 }

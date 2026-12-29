@@ -1297,6 +1297,343 @@ test_main(void)
                        "AdminStatus=2 disables OperStatus and active->notInService checks in_progress");
                 }
 
+                /* Reactivating or re-enabling refreshes traceRouteResults when idle */
+                {
+                    long v_enable = 1, v_disable = 2, v_nis = RS_NOTINSERVICE;
+                    int ip_rc, react_rc, idem_rc, reenable_rc;
+
+                    r1->traceRouteResults->traceRouteResultsTestAttempts = 7;
+                    r1->traceRouteResults->traceRouteResultsCurHopCount = 3;
+                    react_rc = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_nis, ASN_INTEGER,
+                        sizeof(v_nis), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_nis, ASN_INTEGER,
+                        sizeof(v_nis), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_nis, ASN_INTEGER,
+                        sizeof(v_nis), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_nis, ASN_INTEGER,
+                        sizeof(v_nis), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlTargetAddress(
+                        RESERVE1, (u_char *)"127.0.0.2", ASN_OCTET_STR,
+                        9, NULL, r1_ta, OID_LENGTH(r1_ta));
+                    react_rc |= write_traceRouteCtlTargetAddress(
+                        RESERVE2, (u_char *)"127.0.0.2", ASN_OCTET_STR,
+                        9, NULL, r1_ta, OID_LENGTH(r1_ta));
+                    react_rc |= write_traceRouteCtlTargetAddress(
+                        ACTION, (u_char *)"127.0.0.2", ASN_OCTET_STR,
+                        9, NULL, r1_ta, OID_LENGTH(r1_ta));
+                    react_rc |= write_traceRouteCtlTargetAddress(
+                        COMMIT, (u_char *)"127.0.0.2", ASN_OCTET_STR,
+                        9, NULL, r1_ta, OID_LENGTH(r1_ta));
+                    react_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    react_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    react_rc |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    react_rc |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    react_rc |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    OK(react_rc == SNMP_ERR_NOERROR &&
+                       r1->traceRouteResults != NULL &&
+                       strcmp(r1->traceRouteResults->traceRouteResultsIpTgtAddr,
+                              "127.0.0.2") == 0 &&
+                       r1->traceRouteResults->traceRouteResultsTestAttempts == 0 &&
+                       r1->traceRouteResults->traceRouteResultsCurHopCount == 0,
+                       "reactivating row with AdminStatus=1 reinitializes traceRouteResults");
+
+                    r1->traceRouteResults->traceRouteResultsTestAttempts = 7;
+                    r1->in_progress = 1;
+                    ip_rc = write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    ip_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    ip_rc |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    ip_rc |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    OK(ip_rc == SNMP_ERR_NOERROR &&
+                       r1->traceRouteResults->traceRouteResultsTestAttempts == 7,
+                       "AdminStatus=1 preserves active results while in_progress");
+                    r1->in_progress = 0;
+
+                    r1->traceRouteResults->traceRouteResultsTestAttempts = 5;
+                    idem_rc = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    idem_rc |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    idem_rc |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    idem_rc |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_act, ASN_INTEGER,
+                        sizeof(v_act), NULL, r1_rs, OID_LENGTH(r1_rs));
+                    OK(idem_rc == SNMP_ERR_NOERROR &&
+                       r1->traceRouteCtlRowStatus == RS_ACTIVE &&
+                       r1->traceRouteResults->traceRouteResultsTestAttempts == 5,
+                       "setting RowStatus=active on active row is an idempotent no-op");
+                    reenable_rc = write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    reenable_rc |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_enable, ASN_INTEGER,
+                        sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                    OK(reenable_rc == SNMP_ERR_NOERROR &&
+                       r1->traceRouteResults != NULL &&
+                       r1->traceRouteResults->traceRouteResultsTestAttempts == 0,
+                       "re-enabling AdminStatus=1 on idle active row reinitializes traceRouteResults");
+
+                    /* Redundant AdminStatus=1 (1->1) when enabled(1) preserves results and timer */
+                    {
+                        unsigned int saved_tid = r1->timer_id;
+                        int stay_rc;
+
+                        r1->traceRouteResults->traceRouteResultsTestAttempts = 9;
+                        stay_rc = write_traceRouteCtlAdminStatus(
+                            RESERVE1, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            RESERVE2, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            ACTION, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            COMMIT, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        OK(stay_rc == SNMP_ERR_NOERROR &&
+                           r1->traceRouteResults->traceRouteResultsTestAttempts == 9 &&
+                           r1->timer_id == saved_tid,
+                           "AdminStatus=1->1 while OperStatus=1 preserves results and timer");
+
+                        /* AdminStatus=1 reinitializes when OperStatus == completed(3) */
+                        r1->traceRouteResults->traceRouteResultsOperStatus = 3;
+                        stay_rc = write_traceRouteCtlAdminStatus(
+                            RESERVE1, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            RESERVE2, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            ACTION, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        stay_rc |= write_traceRouteCtlAdminStatus(
+                            COMMIT, (u_char *)&v_enable, ASN_INTEGER,
+                            sizeof(v_enable), NULL, r1_as, OID_LENGTH(r1_as));
+                        OK(stay_rc == SNMP_ERR_NOERROR &&
+                           r1->traceRouteResults->traceRouteResultsTestAttempts == 0 &&
+                           r1->traceRouteResults->traceRouteResultsOperStatus == 1,
+                           "AdminStatus=1 reinitializes completed(3) traceRouteResults");
+                    }
+
+                    write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                    write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_disable, ASN_INTEGER,
+                        sizeof(v_disable), NULL, r1_as, OID_LENGTH(r1_as));
+                }
+
+                /* Coalesced single-PDU createAndGo + AdminStatus=1 activation (both orders) */
+                {
+                    oid c1_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', '1', 2, 'c', '1' };
+                    oid c1_as[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 21, 2, 'o', '1', 2, 'c', '1' };
+                    oid c1_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'o', '1', 2, 'c', '1' };
+                    oid c2_ta[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 4, 2, 'o', '1', 2, 'c', '2' };
+                    oid c2_as[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 21, 2, 'o', '1', 2, 'c', '2' };
+                    oid c2_rs[] = { 1, 3, 6, 1, 2, 1, 81, 1, 2, 1, 27, 2, 'o', '1', 2, 'c', '2' };
+                    long v_one = 1;
+                    unsigned int sentinel, c1_tid, c2_tid;
+                    struct traceRouteCtlTable_data *c1, *c2;
+                    int rc1, rc2;
+
+                    sentinel = snmp_alarm_register(3600, 0, NULL, NULL);
+                    if (sentinel)
+                        snmp_alarm_unregister(sentinel);
+
+                    /* Order A: AdminStatus commits before RowStatus */
+                    rc1 = write_traceRouteCtlTargetAddress(
+                        RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c1_ta, OID_LENGTH(c1_ta));
+                    rc1 |= write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c1_as, OID_LENGTH(c1_as));
+                    rc1 |= write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c1_rs, OID_LENGTH(c1_rs));
+                    rc1 |= write_traceRouteCtlTargetAddress(
+                        RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c1_ta, OID_LENGTH(c1_ta));
+                    rc1 |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c1_as, OID_LENGTH(c1_as));
+                    rc1 |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c1_rs, OID_LENGTH(c1_rs));
+                    rc1 |= write_traceRouteCtlTargetAddress(
+                        ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c1_ta, OID_LENGTH(c1_ta));
+                    rc1 |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c1_as, OID_LENGTH(c1_as));
+                    rc1 |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c1_rs, OID_LENGTH(c1_rs));
+                    rc1 |= write_traceRouteCtlTargetAddress(
+                        COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c1_ta, OID_LENGTH(c1_ta));
+                    rc1 |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c1_as, OID_LENGTH(c1_as));
+                    rc1 |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c1_rs, OID_LENGTH(c1_rs));
+                    c1 = NULL;
+                    for (hc = traceRouteCtlTableStorage; hc; hc = hc->next) {
+                        struct traceRouteCtlTable_data *p =
+                            (struct traceRouteCtlTable_data *)hc->data;
+
+                        if (p && strcmp(p->traceRouteCtlOwnerIndex, "o1") == 0 &&
+                            strcmp(p->traceRouteCtlTestName, "c1") == 0)
+                            c1 = p;
+                    }
+                    c1_tid = c1 ? c1->timer_id : 0;
+
+                    /* Order B: RowStatus commits before AdminStatus */
+                    rc2 = write_traceRouteCtlRowStatus(
+                        RESERVE1, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c2_rs, OID_LENGTH(c2_rs));
+                    rc2 |= write_traceRouteCtlTargetAddress(
+                        RESERVE1, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c2_ta, OID_LENGTH(c2_ta));
+                    rc2 |= write_traceRouteCtlAdminStatus(
+                        RESERVE1, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c2_as, OID_LENGTH(c2_as));
+                    rc2 |= write_traceRouteCtlRowStatus(
+                        RESERVE2, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c2_rs, OID_LENGTH(c2_rs));
+                    rc2 |= write_traceRouteCtlTargetAddress(
+                        RESERVE2, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c2_ta, OID_LENGTH(c2_ta));
+                    rc2 |= write_traceRouteCtlAdminStatus(
+                        RESERVE2, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c2_as, OID_LENGTH(c2_as));
+                    rc2 |= write_traceRouteCtlRowStatus(
+                        ACTION, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c2_rs, OID_LENGTH(c2_rs));
+                    rc2 |= write_traceRouteCtlTargetAddress(
+                        ACTION, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c2_ta, OID_LENGTH(c2_ta));
+                    rc2 |= write_traceRouteCtlAdminStatus(
+                        ACTION, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c2_as, OID_LENGTH(c2_as));
+                    rc2 |= write_traceRouteCtlRowStatus(
+                        COMMIT, (u_char *)&v_cg, ASN_INTEGER, sizeof(v_cg),
+                        NULL, c2_rs, OID_LENGTH(c2_rs));
+                    rc2 |= write_traceRouteCtlTargetAddress(
+                        COMMIT, (u_char *)"127.0.0.1", ASN_OCTET_STR, 9, NULL,
+                        c2_ta, OID_LENGTH(c2_ta));
+                    rc2 |= write_traceRouteCtlAdminStatus(
+                        COMMIT, (u_char *)&v_one, ASN_INTEGER, sizeof(v_one),
+                        NULL, c2_as, OID_LENGTH(c2_as));
+                    c2 = NULL;
+                    for (hc = traceRouteCtlTableStorage; hc; hc = hc->next) {
+                        struct traceRouteCtlTable_data *p =
+                            (struct traceRouteCtlTable_data *)hc->data;
+
+                        if (p && strcmp(p->traceRouteCtlOwnerIndex, "o1") == 0 &&
+                            strcmp(p->traceRouteCtlTestName, "c2") == 0)
+                            c2 = p;
+                    }
+                    c2_tid = c2 ? c2->timer_id : 0;
+
+                    OK(rc1 == SNMP_ERR_NOERROR && rc2 == SNMP_ERR_NOERROR &&
+                       sentinel != 0 && c1_tid == sentinel + 1 &&
+                       c2_tid == sentinel + 2 &&
+                       c1 != NULL && c1->traceRouteResults != NULL &&
+                       c1->traceRouteResults->traceRouteResultsOperStatus == 1 &&
+                       c2 != NULL && c2->traceRouteResults != NULL &&
+                       c2->traceRouteResults->traceRouteResultsOperStatus == 1,
+                       "single-PDU RowStatus + AdminStatus activation coalesces alarm registration in both varbind orders");
+
+                    if (c1) {
+                        write_traceRouteCtlRowStatus(
+                            RESERVE1, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c1_rs, OID_LENGTH(c1_rs));
+                        write_traceRouteCtlRowStatus(
+                            RESERVE2, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c1_rs, OID_LENGTH(c1_rs));
+                        write_traceRouteCtlRowStatus(
+                            ACTION, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c1_rs, OID_LENGTH(c1_rs));
+                        write_traceRouteCtlRowStatus(
+                            COMMIT, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c1_rs, OID_LENGTH(c1_rs));
+                    }
+                    if (c2) {
+                        write_traceRouteCtlRowStatus(
+                            RESERVE1, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c2_rs, OID_LENGTH(c2_rs));
+                        write_traceRouteCtlRowStatus(
+                            RESERVE2, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c2_rs, OID_LENGTH(c2_rs));
+                        write_traceRouteCtlRowStatus(
+                            ACTION, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c2_rs, OID_LENGTH(c2_rs));
+                        write_traceRouteCtlRowStatus(
+                            COMMIT, (u_char *)&v_del, ASN_INTEGER,
+                            sizeof(v_del), NULL, c2_rs, OID_LENGTH(c2_rs));
+                    }
+                }
+
                 /* Single-PDU RS_ACTIVE -> RS_NOTINSERVICE + column SETs sets OperStatus=2 */
                 {
                     long v_nis = RS_NOTINSERVICE;
