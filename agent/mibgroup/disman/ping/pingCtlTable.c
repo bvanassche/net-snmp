@@ -2481,6 +2481,7 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
     struct timeval  tv;
     const struct in_addr *target_in = NULL;
     int             check_src = 0;
+    int             row_gone = 0;
 
     if (!item || !ai || !ai->ai_addr || !minrtt || !maxrtt || !averagertt ||
         ai->ai_addrlen > sizeof(recvaddr))
@@ -2595,11 +2596,15 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
 
                 netsnmp_get_monotonic_clock(&tval);
                 time(&timep);
-                _ping_proc_v4_internal(recvbuf, n, &tval, timep, item, ai,
-                                       datalen, minrtt, maxrtt, &sumrtt,
-                                       averagertt, current_probe_temp,
-                                       success_probe + 1, fail_probe, 0, pid,
-                                       1, &matched);
+                if (_ping_proc_v4_internal(recvbuf, n, &tval, timep, item, ai,
+                                           datalen, minrtt, maxrtt, &sumrtt,
+                                           averagertt, current_probe_temp,
+                                           success_probe + 1, fail_probe, 0,
+                                           pid, 1, &matched) ==
+                    SNMP_ERR_NOSUCHNAME) {
+                    row_gone = 1;
+                    break;
+                }
                 if (matched) {
                     success_probe++;
                     break;
@@ -2609,6 +2614,8 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
             send_err = errno ? errno : EIO;
         }
 
+        if (row_gone)
+            break;
         if (!sent_ok && !exiting) {
             unsigned char   trap_bits = 0;
 
@@ -2617,9 +2624,10 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
             if (item->pingCtlTrapGeneration &&
                 item->pingCtlTrapGenerationLen > 0)
                 trap_bits = (unsigned char) item->pingCtlTrapGeneration[0];
-            _ping_record_failed_probe(item, trap_bits, 0,
-                                      _ping_send_fail_status(send_err),
-                                      send_err, timep);
+            if (_ping_record_failed_probe(item, trap_bits, 0,
+                                          _ping_send_fail_status(send_err),
+                                          send_err, timep) < 0)
+                break;
             if (item->pingCtlProbeCount > 0 &&
                 current_probe_temp == item->pingCtlProbeCount) {
                 _ping_finish_test(item, trap_bits);
@@ -2631,10 +2639,12 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
             fail_probe++;
             netsnmp_get_monotonic_clock(&tval);
             time(&timep);
-            _ping_proc_v4_internal(recvbuf, -1, &tval, timep, item, ai, datalen,
-                                   minrtt, maxrtt, &sumrtt, averagertt,
-                                   current_probe_temp, success_probe,
-                                   fail_probe, 1, pid, 1, NULL);
+            if (_ping_proc_v4_internal(recvbuf, -1, &tval, timep, item, ai,
+                                       datalen, minrtt, maxrtt, &sumrtt,
+                                       averagertt, current_probe_temp,
+                                       success_probe, fail_probe, 1, pid, 1,
+                                       NULL) == SNMP_ERR_NOSUCHNAME)
+                break;
         }
         nsent++;
     }
