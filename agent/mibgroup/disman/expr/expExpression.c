@@ -821,6 +821,32 @@ expExpression_enable_deferred(struct expExpression *entry)
     _expExpression_enable(entry, 1);
 }
 
+/*
+ * Forgets all samples of an expression, e.g. because the next delta must not
+ * include the time during which the expression was not sampled.
+ */
+void
+expExpression_clearSamples(struct expExpression *entry)
+{
+    netsnmp_tdata_row *row;
+
+    if (!entry)
+        return;
+
+    entry->config_gen++;    /* also discard a sample that is in progress */
+    snmp_free_varbind(entry->pvars);
+    entry->pvars = NULL;
+    entry->flags &= ~(EXP_FLAG_SYSUT | EXP_FLAG_HAS_SYSUT);
+    entry->sysUpTime = 0;
+    entry->count = 0;
+    expExpression_resetTemporal(entry);
+    for (row = expObject_getFirst(entry->expOwner, entry->expName); row;
+         row = expObject_getNext(row)) {
+        if (row->data)
+            expObject_clearSamples((struct expObject *)row->data);
+    }
+}
+
 void
 expExpression_disable( struct expExpression *entry )
 {

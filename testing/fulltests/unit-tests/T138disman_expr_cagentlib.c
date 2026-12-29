@@ -3420,6 +3420,19 @@ test_main(void)
                 ("flags %#lx, get %d, next %d", ee->flags, _t138_poll_get,
                  _t138_poll_next));
 
+            /* The first delta after reactivation needs two new samples. */
+            oe->expObjectSampleType = EXPSAMPLETYPE_DELTA;
+            expExpression_getData(ee->alarm, ee);
+            expExpression_getData(ee->alarm, ee);
+            OK(oe->vars && oe->old_vars, "collected two samples");
+            expExpression_clearSamples(ee);
+            OK(!oe->vars && !oe->old_vars,
+               "expExpression_clearSamples removes all samples");
+            expExpression_getData(ee->alarm, ee);
+            OK(oe->vars && !oe->old_vars,
+               "the first sample after reactivation has no predecessor");
+            oe->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
+
             /* Without previous sample there is nothing to report */
             ee->alarm = 0;
             _t138_edit_mode = 3;

@@ -130,6 +130,7 @@ struct expExpression *expExpression_getNextEntry(const char *, const char *);
 void                  expExpression_enable(  struct expExpression *);
 void                  expExpression_enable_deferred(struct expExpression *);
 void                  expExpression_disable( struct expExpression *);
+void                  expExpression_clearSamples(struct expExpression *);
 void                  expExpression_release( struct expExpression *);
 
 void                  expExpression_getData(   unsigned int, void *);

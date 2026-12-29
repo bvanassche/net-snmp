@@ -484,8 +484,10 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                     (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) {
                     if (entry->expDeltaInterval)
                         expExpression_enable(entry);
-                    else
+                    else {
                         expExpression_disable(entry);
+                        expExpression_clearSamples(entry);
+                    }
                 }
                 break;
             case COLUMN_EXPEXPRESSIONENTRYSTATUS:
@@ -498,6 +500,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 case RS_NOTINSERVICE:
                     entry->flags &= ~EXP_FLAG_ACTIVE;
                     expExpression_disable( entry );
+                    expExpression_clearSamples( entry );
                     break;
                 case RS_CREATEANDGO:
                     entry->flags |= EXP_FLAG_ACTIVE;
