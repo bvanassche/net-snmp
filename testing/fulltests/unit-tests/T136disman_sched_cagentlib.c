@@ -1301,6 +1301,92 @@ init_schedTable();
                 OK(schedTable_findEntry("o136", "rel") == NULL,
                    "parse_schedTable does not resurrect RS_DESTROYed row before store");
 
+                /* ST_NONVOLATILE -> ST_VOLATILE -> RS_DESTROY must still block reload */
+                {
+                    char down_line[] =
+                        "\"o136\" \"down\" \"d\" 60 0x00000000000000000000000000000000000000000000 \"\" .1.3.6.1.2.1.1.3.0 1 1 3";
+                    netsnmp_tdata_row *drow;
+                    struct schedTable_entry *de;
+                    netsnmp_variable_list dvb;
+                    long st_nv = ST_NONVOLATILE, st_vol = ST_VOLATILE;
+                    int saved_no_load;
+
+                    drow = schedTable_createEntry("o136", "down");
+                    de = (drow && drow->data) ?
+                         (struct schedTable_entry *)drow->data : NULL;
+                    if (de) {
+                        de->flags = SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ACTIVE |
+                                    SCHEDULE_FLAG_NO_OWNER;
+                        snmp_free_varbind(tinfo->indexes);
+                        tinfo->indexes = NULL;
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "o136", 4);
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "down", 4);
+                        netsnmp_free_request_data_sets(req);
+                        netsnmp_request_add_list_data(
+                            req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                          tinfo, NULL));
+                        netsnmp_insert_tdata_row(req, drow);
+                        memset(&dvb, 0, sizeof(dvb));
+                        tinfo->colnum = COLUMN_SCHEDSTORAGETYPE;
+                        snmp_set_var_typed_integer(&dvb, ASN_INTEGER, st_nv);
+                        req->requestvb = &dvb;
+                        reqinfo->mode = MODE_SET_COMMIT;
+                        schedTable_handler(handler, reginfo, reqinfo, req);
+                        snmp_set_var_typed_integer(&dvb, ASN_INTEGER, st_vol);
+                        schedTable_handler(handler, reginfo, reqinfo, req);
+                        tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                        snmp_set_var_typed_integer(&dvb, ASN_INTEGER, rs_del);
+                        schedTable_handler(handler, reginfo, reqinfo, req);
+                        parse_schedTable("_schedTable", down_line);
+                        OK(schedTable_isDestroyed("o136", "down") != 0 &&
+                           schedTable_findEntry("o136", "down") == NULL,
+                           "ST_NONVOLATILE downgrade to ST_VOLATILE preserves tombstone");
+                        schedTable_unmarkDestroyed("o136", "down");
+                        snmp_reset_var_buffers(&dvb);
+                    }
+
+                    drow = schedTable_createEntry("o136", "noload");
+                    de = (drow && drow->data) ?
+                         (struct schedTable_entry *)drow->data : NULL;
+                    if (de) {
+                        de->schedStorageType = ST_NONVOLATILE;
+                        de->flags = SCHEDULE_FLAG_VALID | SCHEDULE_FLAG_ACTIVE |
+                                    SCHEDULE_FLAG_WAS_NONVOLATILE;
+                        saved_no_load = netsnmp_ds_get_boolean(
+                            NETSNMP_DS_LIBRARY_ID,
+                            NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD);
+                        netsnmp_ds_set_boolean(
+                            NETSNMP_DS_LIBRARY_ID,
+                            NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD, 1);
+                        snmp_free_varbind(tinfo->indexes);
+                        tinfo->indexes = NULL;
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "o136", 4);
+                        snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                                  ASN_OCTET_STR, "noload", 6);
+                        netsnmp_free_request_data_sets(req);
+                        netsnmp_request_add_list_data(
+                            req, netsnmp_create_data_list(TABLE_HANDLER_NAME,
+                                                          tinfo, NULL));
+                        netsnmp_insert_tdata_row(req, drow);
+                        memset(&dvb, 0, sizeof(dvb));
+                        tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                        snmp_set_var_typed_integer(&dvb, ASN_INTEGER, rs_del);
+                        req->requestvb = &dvb;
+                        reqinfo->mode = MODE_SET_COMMIT;
+                        schedTable_handler(handler, reginfo, reqinfo, req);
+                        netsnmp_ds_set_boolean(
+                            NETSNMP_DS_LIBRARY_ID,
+                            NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD,
+                            saved_no_load);
+                        OK(schedTable_isDestroyed("o136", "noload") == 0,
+                           "RS_DESTROY skips tombstone when DISABLE_PERSISTENT_LOAD is set");
+                        snmp_reset_var_buffers(&dvb);
+                    }
+                }
+
                 /* Aborted RS_CREATEANDGO (RESERVE2 -> UNDO) must preserve destroyed tombstone */
                 snmp_free_varbind(tinfo->indexes);
                 free(tinfo);

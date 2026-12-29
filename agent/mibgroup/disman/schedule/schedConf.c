@@ -634,6 +634,7 @@ parse_schedTable( const char *token, char *line )
                                   SCHEDULE_FLAG_DONE : 0)));
     }
     entry->schedStorageType = ST_NONVOLATILE;
+    entry->flags |= SCHEDULE_FLAG_WAS_NONVOLATILE;
     netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
                                  SCHEDULE_FLAG_OWN_SESSION,
                                  SCHEDULE_FLAG_NO_OWNER);
@@ -724,28 +725,38 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
     if (!schedule_table)
         return SNMPERR_SUCCESS;
 
-    for (row = netsnmp_tdata_row_first( schedule_table );
-         row;
-         row = netsnmp_tdata_row_next(  schedule_table, row )) {
+    {
+        int ok = !netsnmp_ds_get_boolean(NETSNMP_DS_LIBRARY_ID,
+                                         NETSNMP_DS_LIB_DONT_PERSIST_STATE) &&
+            !netsnmp_ds_get_boolean(NETSNMP_DS_LIBRARY_ID,
+                                    NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD);
 
-        if (!row->data)
-            continue;
-        entry = (struct schedTable_entry *)row->data;
+        for (row = netsnmp_tdata_row_first(schedule_table);
+             row;
+             row = netsnmp_tdata_row_next(schedule_table, row)) {
 
-        /*
-         * Only save (dynamically-created) validated 'nonVolatile' entries
-         *    (XXX - what about dynamic 'permanent' entries ??)
-         */
-        if (entry->schedStorageType != ST_NONVOLATILE ||
-            !(entry->flags & SCHEDULE_FLAG_VALID))
-            continue;
-        DEBUGMSGTL(( "disman:schedule:conf", "  Storing (%s, %s)\n",
-                             entry->schedOwner, entry->schedName));
+            if (!row->data)
+                continue;
+            entry = (struct schedTable_entry *)row->data;
 
-        snmpd_store_config_formatted("store_schedTable",
-                                     _format_schedTable, entry);
+            /*
+             * Only save (dynamically-created) validated 'nonVolatile' entries
+             *    (XXX - what about dynamic 'permanent' entries ??)
+             */
+            if (entry->schedStorageType != ST_NONVOLATILE ||
+                !(entry->flags & SCHEDULE_FLAG_VALID))
+                continue;
+            DEBUGMSGTL(("disman:schedule:conf", "  Storing (%s, %s)\n",
+                        entry->schedOwner, entry->schedName));
+
+            if (snmpd_store_config_formatted("store_schedTable",
+                                             _format_schedTable, entry) !=
+                SNMPERR_SUCCESS)
+                ok = 0;
+        }
+        if (ok)
+            schedTable_clearDestroyed();
     }
-    schedTable_clearDestroyed();
     DEBUGMSGTL(( "disman:schedule:conf", "  done.\n"));
     return SNMPERR_SUCCESS;
 }

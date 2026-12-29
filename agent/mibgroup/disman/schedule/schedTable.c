@@ -704,6 +704,8 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_SCHEDSTORAGETYPE:
                 entry->schedStorageType = *request->requestvb->val.integer;
+                if (entry->schedStorageType == ST_NONVOLATILE)
+                    entry->flags |= SCHEDULE_FLAG_WAS_NONVOLATILE;
                 break;
             case COLUMN_SCHEDROWSTATUS:
                 switch (*request->requestvb->val.integer) {
@@ -730,7 +732,11 @@ schedTable_handler(netsnmp_mib_handler *handler,
                     break;
 
                 case RS_DESTROY:
-                    if (entry->schedStorageType != ST_READONLY)
+                    if ((entry->schedStorageType == ST_NONVOLATILE ||
+                         (entry->flags & SCHEDULE_FLAG_WAS_NONVOLATILE)) &&
+                        !netsnmp_ds_get_boolean(
+                            NETSNMP_DS_LIBRARY_ID,
+                            NETSNMP_DS_LIB_DISABLE_PERSISTENT_LOAD))
                         schedTable_markDestroyed(entry->schedOwner,
                                                  entry->schedName);
                     netsnmp_remove_tdata_row(request, row);
