@@ -355,6 +355,33 @@ run_t041(void)
                "callback transport does not copy contextName to AGENTX_VERSION_1 PDUs");
         }
 
+#if !defined(WIN32) && defined(SIGALRM)
+        {
+            netsnmp_session *hsrv = netsnmp_callback_open(0, _t041_cb_recv,
+                                                          NULL, NULL);
+            netsnmp_transport *htr = hsrv ?
+                snmp_sess_transport(snmp_sess_pointer(hsrv)) : NULL;
+            int called = seen.called;
+
+            if (hsrv)
+                hsrv->callback_magic = &seen;
+            /*
+             * A nested event loop can receive a packet after select()
+             * reported that it is available. Reading must not block.
+             */
+            FD_ZERO(&fds);
+            if (htr)
+                FD_SET(htr->sock, &fds);
+            alarm(10);
+            snmp_read(&fds);
+            alarm(0);
+            OK(htr && seen.called == called,
+               "reading from a callback transport without packet does not block");
+            if (hsrv)
+                snmp_close(hsrv);
+        }
+#endif
+
         {
             static const oid walk_oid[] = { 1, 3, 6, 1, 99, 41, 1 };
             netsnmp_session *wsrv;

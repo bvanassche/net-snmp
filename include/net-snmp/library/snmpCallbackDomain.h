@@ -12,6 +12,7 @@ extern          "C" {
 #ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
 
 #include <net-snmp/types.h>
+config_require(SocketBase);
 #include <net-snmp/library/snmp_transport.h>
 
 NETSNMP_IMPORT const oid netsnmp_CallbackDomain[];

@@ -40,6 +40,7 @@
 #include <net-snmp/utilities.h>
 
 #include <net-snmp/library/snmp_transport.h>
+#include <net-snmp/library/snmpSocketBaseDomain.h>
 #include <net-snmp/library/snmp_api.h>
 #include <net-snmp/library/snmp_client.h>
 #include <net-snmp/library/snmp_secmod.h>
@@ -186,6 +187,20 @@ netsnmp_callback_fmtaddr(netsnmp_transport *t, const void *data, int len)
  * remember where a PDU came from, so that you can send a reply there...  
  */
 
+static int
+_callback_recv_would_block(void)
+{
+#ifdef WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+        || errno == EWOULDBLOCK
+#endif
+        ;
+#endif
+}
+
 int
 netsnmp_callback_recv(netsnmp_transport *t, void *buf, int size,
 		      void **opaque, int *olength)
@@ -205,6 +220,14 @@ netsnmp_callback_recv(netsnmp_transport *t, void *buf, int size,
 	if (rc < 0 && errno != EINTR) {
 	    break;
 	}
+    }
+    if (rc < 0 && _callback_recv_would_block()) {
+        /*
+         * No packet is available. This happens if the packet has been
+         * received by a nested event loop after the caller called select().
+         */
+        t->flags |= NETSNMP_TRANSPORT_FLAG_EMPTY_PKT;
+        return 0;
     }
     if (rc > 0)
         memset(buf, 0, rc);
@@ -424,6 +447,11 @@ netsnmp_callback_transport(int to)
 
     netsnmp_assert(NETSNMP_IS_VALID_SOCKET(mydata->pipefds[0]));
     t->sock = mydata->pipefds[0];
+    if (netsnmp_set_non_blocking_mode(t->sock, 1) < 0) {
+        netsnmp_callback_close(t);
+        netsnmp_transport_free(t);
+        return NULL;
+    }
 
     /*
      * Message size is not limited by this transport (hence msgMaxSize
