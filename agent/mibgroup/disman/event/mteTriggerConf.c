@@ -1300,6 +1300,13 @@ parse_mteTTable(const char *token, char *line)
         config_perror("cannot overwrite fixed trigger entry");
         return;
     }
+    if (entry->in_use > 0) {
+        if (tmp->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&tmp->session);
+        free(tmp);
+        config_perror("cannot reload busy trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
 
@@ -1446,6 +1453,11 @@ parse_mteTDTable(const char *token, char *line)
         free(tmp);
         return;
     }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy trigger entry");
+        free(tmp);
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
 
@@ -1553,6 +1565,11 @@ parse_mteTExTable(const char *token, char *line)
     entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
+        free(tmp);
+        return;
+    }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy trigger entry");
         free(tmp);
         return;
     }
@@ -1686,6 +1703,11 @@ parse_mteTBlTable(const char *token, char *line)
         free(tmp);
         return;
     }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy trigger entry");
+        free(tmp);
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
 
@@ -1815,6 +1837,11 @@ parse_mteTThTable(const char *token, char *line)
         free(tmp);
         return;
     }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy trigger entry");
+        free(tmp);
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
 
@@ -1913,6 +1940,11 @@ parse_mteTriggerTable(const char *token, char *line)
     entry = (struct mteTrigger *)row->data;
     if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
         config_perror("cannot overwrite fixed trigger entry");
+        free(tmp);
+        return;
+    }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy trigger entry");
         free(tmp);
         return;
     }

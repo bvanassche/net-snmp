@@ -486,6 +486,12 @@ parse_mteETable(const char *token, char *line )
         config_perror("cannot overwrite fixed event entry");
         return;
     }
+    if (entry->in_use > 0) {
+        if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&tmp_sess);
+        config_perror("cannot reload busy event entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
@@ -555,6 +561,10 @@ parse_mteENotTable(const char *token, char *line)
         config_perror("cannot overwrite fixed event entry");
         return;
     }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy event entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
@@ -622,6 +632,10 @@ parse_mteESetTable(const char *token, char *line)
     entry = (struct mteEvent *)row->data;
     if (entry->flags & MTE_EVENT_FLAG_FIXED) {
         config_perror("cannot overwrite fixed event entry");
+        return;
+    }
+    if (entry->in_use > 0) {
+        config_perror("cannot reload busy event entry");
         return;
     }
 
