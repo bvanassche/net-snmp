@@ -471,17 +471,24 @@ _mteEvent_select_session(const struct mteEvent *entry,
                          const struct mteTrigger *trigger,
                          netsnmp_session **sess_out)
 {
-    if (!(entry->flags & MTE_EVENT_FLAG_FIXED)) {
+    if (!(entry->flags & (MTE_EVENT_FLAG_FIXED | MTE_EVENT_FLAG_DEF_SESSION))) {
+        netsnmp_session *trig_sess;
+
         if (!entry->session)
             return -1;
-        if (trigger && !(trigger->flags & MTE_TRIGGER_FLAG_FIXED) &&
-            !netsnmp_iquery_same_caller(entry->session, trigger->session))
-            return -1;
+        if (trigger && !(trigger->flags & MTE_TRIGGER_FLAG_FIXED)) {
+            trig_sess = (trigger->flags & MTE_TRIGGER_FLAG_DEF_SESSION) ?
+                netsnmp_query_get_default_session_unchecked() :
+                trigger->session;
+            if (!netsnmp_iquery_same_caller(entry->session, trig_sess))
+                return -1;
+        }
         *sess_out = entry->session;
         return 0;
     }
     if (trigger && !(trigger->flags & MTE_TRIGGER_FLAG_FIXED)) {
-        if (!trigger->session)
+        if (!trigger->session &&
+            !(trigger->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
             return -1;
         *sess_out = trigger->session;
         return 0;

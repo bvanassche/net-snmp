@@ -1663,6 +1663,12 @@ run_t126(void)
                                                       oss);
                     if (oss && se) {
                         size_t olen = strlen(tpayload) + strlen(sbuf) + 2;
+                        char  *no_sess = strrchr(tpayload, ' ');
+
+                        OK(no_sess && strncmp(no_sess, " -1", 3) == 0,
+                           "a trigger without owner is stored with an invalid session");
+                        if (no_sess)
+                            *no_sess = '\0';
 
                         otpayload = malloc(olen);
                         if (otpayload) {

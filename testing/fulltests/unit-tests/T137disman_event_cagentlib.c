@@ -1492,6 +1492,75 @@ test_main(void)
 
 #ifdef USING_DISMAN_EVENT_MTEEVENTCONF_MODULE
     /*
+     * 10b. Rows saved by Net-SNMP versions that did not save the session use
+     *      the default session. Rows with an invalid session are not used.
+     */
+#ifdef USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE
+    {
+        char t_old[] = "\"o137\" \"old\" \"\" .1.3.6.1.2.1.1.3.0 \"\" \"\" 60 \"\" \"\" 768";
+        char b_old[] = "\"o137\" \"old\" 1 0 \"\" \"\" \"o137\" \"old\"";
+        char e_old[] = "\"o137\" \"old\" \"\" 3";
+        char t_inv[] = "\"o137\" \"inv\" \"\" .1.3.6.1.2.1.1.3.0 \"\" \"\" 60 \"\" \"\" 768 -1";
+        char e_inv[] = "\"o137\" \"inv\" \"\" 3 -1";
+        netsnmp_tdata_row *r, *next;
+        struct mteTrigger *told = NULL, *tinv = NULL;
+        struct mteEvent *eold = NULL, *einv = NULL;
+
+        parse_mteTTable("_mteTTable", t_old);
+        parse_mteTBlTable("_mteTBlTable", b_old);
+        parse_mteETable("_mteETable", e_old);
+        parse_mteTTable("_mteTTable", t_inv);
+        parse_mteETable("_mteETable", e_inv);
+        for (r = netsnmp_tdata_row_first(trigger_table_data); r;
+             r = netsnmp_tdata_row_next(trigger_table_data, r)) {
+            struct mteTrigger *t = (struct mteTrigger *)r->data;
+
+            if (strcmp(t->mteTName, "old") == 0)
+                told = t;
+            else if (strcmp(t->mteTName, "inv") == 0)
+                tinv = t;
+        }
+        for (r = netsnmp_tdata_row_first(event_table_data); r;
+             r = netsnmp_tdata_row_next(event_table_data, r)) {
+            struct mteEvent *e = (struct mteEvent *)r->data;
+
+            if (strcmp(e->mteEName, "old") == 0)
+                eold = e;
+            else if (strcmp(e->mteEName, "inv") == 0)
+                einv = e;
+        }
+        OK(told && (told->flags & MTE_TRIGGER_FLAG_DEF_SESSION) &&
+           !(told->flags & MTE_TRIGGER_FLAG_NO_OWNER) && !told->enable_cb,
+           "trigger without session uses the default session and is not started");
+        OK(eold && (eold->flags & MTE_EVENT_FLAG_DEF_SESSION) &&
+           !(eold->flags & MTE_EVENT_FLAG_NO_OWNER),
+           "event without session uses the default session");
+        OK(tinv && (tinv->flags & MTE_TRIGGER_FLAG_NO_OWNER) &&
+           !(tinv->flags & MTE_TRIGGER_FLAG_DEF_SESSION) && !tinv->enable_cb,
+           "trigger with an invalid session is not evaluated");
+        OK(einv && (einv->flags & MTE_EVENT_FLAG_NO_OWNER) &&
+           !(einv->flags & MTE_EVENT_FLAG_DEF_SESSION),
+           "event with an invalid session is not fired");
+        if (told && tinv) {
+            mteTrigger_enable(told);
+            mteTrigger_enable(tinv);
+            OK(told->alarm && !tinv->alarm,
+               "only the trigger without session can be enabled");
+        }
+        for (r = netsnmp_tdata_row_first(trigger_table_data); r; r = next) {
+            next = netsnmp_tdata_row_next(trigger_table_data, r);
+            if (r->data == told || r->data == tinv)
+                mteTrigger_removeEntry(r);
+        }
+        for (r = netsnmp_tdata_row_first(event_table_data); r; r = next) {
+            next = netsnmp_tdata_row_next(event_table_data, r);
+            if (r->data == eold || r->data == einv)
+                mteEvent_removeEntry(r);
+        }
+    }
+#endif
+
+    /*
      * 11. Persistent _mteENotTable/_mteESetTable restore flags & NO_OWNER fallback.
      */
     {

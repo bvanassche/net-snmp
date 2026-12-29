@@ -507,7 +507,8 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
             fired->val_len >= sizeof(long);
         if (have_oper)
             oper_val = *fired->val.integer;
-        fixed_flag = (trigger->flags & MTE_TRIGGER_FLAG_FIXED);
+        fixed_flag = (trigger->flags & (MTE_TRIGGER_FLAG_FIXED |
+                                        MTE_TRIGGER_FLAG_DEF_SESSION));
         ifIndexOid[    10 ] = if_index;
         ifAdminStatus[ 10 ] = if_index;
         ifOperStatus[  10 ] = if_index;

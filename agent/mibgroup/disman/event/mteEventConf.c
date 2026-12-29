@@ -461,16 +461,24 @@ parse_mteETable(const char *token, char *line )
         return;
     }
     tmp_flags |= (tmp & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE));
-    line = netsnmp_iquery_parse_session(line, &tmp_sess, &tmp_flags,
-                                        MTE_EVENT_FLAG_OWN_SESSION,
-                                        MTE_EVENT_FLAG_NO_OWNER);
-    if (line)
-        line = skip_white(line);
-    if (line && *line) {
-        if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
-            netsnmp_iquery_close_session(&tmp_sess);
-        config_perror("invalid trailing data in _mteETable");
-        return;
+    /*
+     * Rows without session information have been saved by an older Net-SNMP
+     * version. Use the session of the trigger or the default session.
+     */
+    if (!line || !*line)
+        tmp_flags |= MTE_EVENT_FLAG_DEF_SESSION;
+    else {
+        line = netsnmp_iquery_parse_session(line, &tmp_sess, &tmp_flags,
+                                            MTE_EVENT_FLAG_OWN_SESSION,
+                                            MTE_EVENT_FLAG_NO_OWNER);
+        if (line)
+            line = skip_white(line);
+        if (line && *line) {
+            if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
+                netsnmp_iquery_close_session(&tmp_sess);
+            config_perror("invalid trailing data in _mteETable");
+            return;
+        }
     }
 
     row = _find_or_create_mteEvent_row(owner, ename, &created);
@@ -502,11 +510,14 @@ parse_mteETable(const char *token, char *line )
     entry->mteEventActions = 0;
     entry->flags &= ~(MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
                       MTE_EVENT_FLAG_OWN_SESSION | MTE_EVENT_FLAG_NO_OWNER |
+                      MTE_EVENT_FLAG_DEF_SESSION |
                       MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD |
                       MTE_EVENT_FLAG_VALID);
     memcpy(entry->mteEventComment, comment, sizeof(entry->mteEventComment));
     entry->session = tmp_sess;
     entry->flags |= tmp_flags | MTE_EVENT_FLAG_VALID;
+    if (entry->flags & MTE_EVENT_FLAG_NO_OWNER)
+        config_perror("invalid owner; this event will not be fired");
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -574,7 +585,7 @@ parse_mteENotTable(const char *token, char *line)
     memcpy(entry->mteNotifyObjects, not_objects, sizeof(entry->mteNotifyObjects));
     entry->mteEventActions |= MTE_EVENT_NOTIFICATION;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_EVENT_FLAG_DEF_SESSION))
         entry->flags       |= MTE_EVENT_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -650,7 +661,7 @@ parse_mteESetTable(const char *token, char *line)
     entry->flags |= (tmp & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
     entry->mteEventActions |= MTE_EVENT_SET;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_EVENT_FLAG_DEF_SESSION))
         entry->flags       |= MTE_EVENT_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -704,6 +715,9 @@ _format_mteETable(void *ctx, char *buf, size_t len)
                                           MTE_EVENT_FLAG_ACTIVE));
     if (cptr && entry->session)
         cptr = netsnmp_iquery_store_session(cptr, buf + len, entry->session);
+    else if (cptr && !(entry->flags & MTE_EVENT_FLAG_DEF_SESSION))
+        /* An invalid version. Prevents that the default session is used. */
+        cptr = read_config_store_data2_long(cptr, buf + len - cptr, -1);
     return cptr;
 }
 

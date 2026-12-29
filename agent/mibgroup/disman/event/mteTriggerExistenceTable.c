@@ -208,7 +208,7 @@ mteTriggerExistenceTable_handler(netsnmp_mib_handler *handler,
                 !netsnmp_iquery_caller_authorized(
                     reqinfo->asp ? reqinfo->asp->pdu : NULL,
                     entry->session, entry->flags,
-                    0,
+                    MTE_TRIGGER_FLAG_DEF_SESSION,
                     MTE_TRIGGER_FLAG_NO_OWNER)) {
                 netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
                 return SNMP_ERR_NOERROR;

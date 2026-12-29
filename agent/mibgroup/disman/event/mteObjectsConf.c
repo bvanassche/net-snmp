@@ -203,6 +203,8 @@ parse_mteOTable(const char *token, char *line)
     entry->mteObjectID_len = tmp.mteObjectID_len;
     entry->session = tmp.session;
     entry->flags |= tmp.flags | MTE_OBJECT_FLAG_VALID;
+    if (entry->flags & MTE_OBJECT_FLAG_NO_OWNER)
+        config_perror("invalid owner; this object entry cannot be modified");
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }

@@ -560,7 +560,8 @@ _mteTrigger_run_aborted(const struct mteTrigger *entry)
 {
     return !entry || entry->deleted ||
         (entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
-        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
+        (!(entry->flags & (MTE_TRIGGER_FLAG_FIXED |
+                           MTE_TRIGGER_FLAG_DEF_SESSION)) && !entry->session) ||
         (entry->flags & (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
                          MTE_TRIGGER_FLAG_VALID)) !=
         (MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
@@ -1667,7 +1668,8 @@ mteTrigger_enable( struct mteTrigger *entry )
         return;
 
     if ((entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
-        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
+        (!(entry->flags & (MTE_TRIGGER_FLAG_FIXED |
+                           MTE_TRIGGER_FLAG_DEF_SESSION)) && !entry->session) ||
         (entry->flags & (MTE_TRIGGER_FLAG_ENABLED |
                          MTE_TRIGGER_FLAG_ACTIVE |
                          MTE_TRIGGER_FLAG_VALID)) !=

@@ -23,6 +23,7 @@ extern size_t _sysUpTime_inst_len;
 #define MTE_TRIGGER_FLAG_NO_OWNER    0x1000 /* missing owner session */
 #define MTE_TRIGGER_FLAG_OWN_SESSION 0x2000 /* owns session pointer  */
 #define MTE_TRIGGER_FLAG_SAMPLED     0x4000 /* completed initial poll */
+#define MTE_TRIGGER_FLAG_DEF_SESSION 0x8000 /* use the default session */
 
 
     /*

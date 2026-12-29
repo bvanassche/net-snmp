@@ -19,6 +19,7 @@ config_require(utilities/iquery);
 #define MTE_EVENT_FLAG_VALID       0x08 /* for row creation/undo      */
 #define MTE_EVENT_FLAG_NO_OWNER    0x40 /* missing owner session      */
 #define MTE_EVENT_FLAG_OWN_SESSION 0x80 /* owns session pointer       */
+#define MTE_EVENT_FLAG_DEF_SESSION 0x100 /* use the default session   */
 
     /*
      * ...and to the mteEventSetTable

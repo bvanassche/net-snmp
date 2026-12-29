@@ -1270,19 +1270,28 @@ parse_mteTTable(const char *token, char *line)
         free(tmp);
         return;
     }
+    /*
+     * Rows without session information have been saved by an older Net-SNMP
+     * version. Use the default session for these rows. Do not start these
+     * triggers automatically because older versions didn't do that either.
+     */
     if (line)
         line = skip_white(line);
-    line = netsnmp_iquery_parse_session(line, &tmp->session, &tmp->flags,
-                                        MTE_TRIGGER_FLAG_OWN_SESSION,
-                                        MTE_TRIGGER_FLAG_NO_OWNER);
-    if (line)
-        line = skip_white(line);
-    if (line && *line) {
-        if (tmp->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
-            netsnmp_iquery_close_session(&tmp->session);
-        config_perror("invalid trailing data in _mteTTable");
-        free(tmp);
-        return;
+    if (!line || !*line)
+        tmp->flags |= MTE_TRIGGER_FLAG_DEF_SESSION;
+    else {
+        line = netsnmp_iquery_parse_session(line, &tmp->session, &tmp->flags,
+                                            MTE_TRIGGER_FLAG_OWN_SESSION,
+                                            MTE_TRIGGER_FLAG_NO_OWNER);
+        if (line)
+            line = skip_white(line);
+        if (line && *line) {
+            if (tmp->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+                netsnmp_iquery_close_session(&tmp->session);
+            config_perror("invalid trailing data in _mteTTable");
+            free(tmp);
+            return;
+        }
     }
 
     row = _find_or_create_mteTrigger_row(owner, tname, &created);
@@ -1327,6 +1336,7 @@ parse_mteTTable(const char *token, char *line)
                       MTE_TRIGGER_FLAG_BSTART |
                       MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
                       MTE_TRIGGER_FLAG_OWN_SESSION |
+                      MTE_TRIGGER_FLAG_DEF_SESSION |
                       MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
     memcpy(entry->mteTriggerComment, tmp->mteTriggerComment,
            sizeof(entry->mteTriggerComment));
@@ -1346,7 +1356,10 @@ parse_mteTTable(const char *token, char *line)
     entry->flags |= tmp->flags | MTE_TRIGGER_FLAG_VALID;
     free(tmp);
 
-    if (!(entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) &&
+    if (entry->flags & MTE_TRIGGER_FLAG_NO_OWNER)
+        config_perror("invalid owner; this trigger will not be evaluated");
+    if (!(entry->flags & (MTE_TRIGGER_FLAG_NO_OWNER |
+                          MTE_TRIGGER_FLAG_DEF_SESSION)) &&
         (entry->flags & MTE_TRIGGER_FLAG_ENABLED) &&
         (entry->flags & MTE_TRIGGER_FLAG_ACTIVE)) {
         entry->enable_cb = _mteTrigger_callback_enable;
@@ -1471,7 +1484,7 @@ parse_mteTDTable(const char *token, char *line)
     free(tmp);
 
     entry->flags |= (MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_VALID);
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
         entry->flags |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -1590,7 +1603,7 @@ parse_mteTExTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_EXISTENCE;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
         entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -1727,7 +1740,7 @@ parse_mteTBlTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_BOOLEAN;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
         entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -1874,7 +1887,7 @@ parse_mteTThTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_THRESHOLD;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
-    if (!entry->session)
+    if (!entry->session && !(entry->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
         entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -1967,6 +1980,7 @@ parse_mteTriggerTable(const char *token, char *line)
                       MTE_TRIGGER_FLAG_BSTART | MTE_TRIGGER_FLAG_SYSUPT |
                       MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
                       MTE_TRIGGER_FLAG_OWN_SESSION |
+                      MTE_TRIGGER_FLAG_DEF_SESSION |
                       MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
     entry->mteTriggerTest = tmp->mteTriggerTest;
     memcpy(entry->mteTriggerComment, tmp->mteTriggerComment,
@@ -2033,7 +2047,7 @@ parse_mteTriggerTable(const char *token, char *line)
     memcpy(entry->mteTThDFallEvent, tmp->mteTThDFallEvent,
            sizeof(entry->mteTThDFallEvent));
     entry->flags |= tmp->flags | MTE_TRIGGER_FLAG_VALID |
-                    MTE_TRIGGER_FLAG_NO_OWNER;
+                    MTE_TRIGGER_FLAG_DEF_SESSION;
     free(tmp);
 
     /* XXX - mte_enable_trigger();  ??? */
@@ -2117,6 +2131,9 @@ _format_mteTTable(void *ctx, char *buf, size_t len)
                                           MTE_TRIGGER_FLAG_ACTIVE));
     if (cptr && entry->session)
         cptr = netsnmp_iquery_store_session(cptr, buf + len, entry->session);
+    else if (cptr && !(entry->flags & MTE_TRIGGER_FLAG_DEF_SESSION))
+        /* An invalid version. Prevents that the default session is used. */
+        cptr = read_config_store_data2_long(cptr, buf + len - cptr, -1);
     return cptr;
 }
 
