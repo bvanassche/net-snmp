@@ -6,8 +6,10 @@
 #include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 
+netsnmp_feature_require(iquery);
 netsnmp_tdata *objects_table_data;
 
     /*
@@ -242,6 +244,8 @@ mteObjects_removeEntry(netsnmp_tdata_row *row)
         return;                 /* Nothing to remove */
     entry = (struct mteObject *)
         netsnmp_tdata_remove_and_delete_row(objects_table_data, row);
+    if (entry && (entry->flags & MTE_OBJECT_FLAG_OWN_SESSION))
+        netsnmp_iquery_close_session(&entry->session);
     SNMP_FREE(entry);
 }
 
@@ -424,7 +428,8 @@ mteObjects_internal_vblist( netsnmp_variable_list *vblist,
                trigger->mteTriggerFired->val.integer,
                trigger->mteTriggerFired->val_len);
                /* ... then retrieve the actual value */
-        netsnmp_query_get( var->next_variable, sess );
+        if (sess || (trigger->flags & MTE_TRIGGER_FLAG_FIXED))
+            netsnmp_query_get( var->next_variable, sess );
 
         snmp_varlist_add_variable( &var,
                ifOperStatus, OID_LENGTH(ifOperStatus),

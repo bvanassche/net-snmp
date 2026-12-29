@@ -7,9 +7,14 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include <net-snmp/agent/agent_callbacks.h>
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 #include "disman/event/mteObjectsConf.h"
 
+netsnmp_feature_require(iquery);
 
 /** Initializes the mteObjectsConf module */
 void
@@ -45,6 +50,7 @@ parse_mteOTable(const char *token, char *line)
     u_long index = 0;
     unsigned int tmpint = 0;
     size_t len;
+    int    flags_ok = 0;
     netsnmp_tdata_row *row;
     struct mteObject  *entry;
 
@@ -102,15 +108,39 @@ parse_mteOTable(const char *token, char *line)
                 entry->flags |= MTE_OBJECT_FLAG_ACTIVE;
         }
     } else if (line) {
+        char         *tok = skip_white(line);
+        char         *endp = NULL;
+        unsigned long parsed;
+
         /*
          * This implementation saves the (relevant) flag bits directly
          */
-        tmpint = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmpint, &len);
-        if (tmpint & MTE_OBJECT_FLAG_WILD)
-            entry->flags |= MTE_OBJECT_FLAG_WILD;
-        if (tmpint & MTE_OBJECT_FLAG_ACTIVE)
-            entry->flags |= MTE_OBJECT_FLAG_ACTIVE;
+        if (tok && *tok && *tok != '-') {
+            errno = 0;
+            parsed = strtoul(tok, &endp, 0);
+            if (errno == 0 && endp != tok &&
+                (*endp == '\0' || isspace((unsigned char)*endp)) &&
+                parsed <= UINT_MAX) {
+                tmpint = (unsigned int)parsed;
+                if (tmpint & MTE_OBJECT_FLAG_WILD)
+                    entry->flags |= MTE_OBJECT_FLAG_WILD;
+                if (tmpint & MTE_OBJECT_FLAG_ACTIVE)
+                    entry->flags |= MTE_OBJECT_FLAG_ACTIVE;
+                line = skip_white(endp);
+                flags_ok = 1;
+            }
+        }
+    }
+
+    if (strcasecmp(token, "mteObjectsTable") != 0 && flags_ok) {
+        if (!line || !*line)
+            entry->flags |= MTE_OBJECT_FLAG_DEF_SESSION;
+        else
+            netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                         MTE_OBJECT_FLAG_OWN_SESSION,
+                                         MTE_OBJECT_FLAG_NO_OWNER);
+    } else if (strcasecmp(token, "mteObjectsTable") != 0 && line && *line) {
+        entry->flags |= MTE_OBJECT_FLAG_NO_OWNER;
     }
 
     entry->flags |= MTE_OBJECT_FLAG_VALID;
@@ -169,6 +199,10 @@ store_mteOTable(int majorID, int minorID, void *serverarg, void *clientarg)
                                              entry->flags &
                                              (MTE_OBJECT_FLAG_WILD |
                                               MTE_OBJECT_FLAG_ACTIVE));
+        if (cptr && entry->session)
+            cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
+        else if (cptr && !(entry->flags & MTE_OBJECT_FLAG_DEF_SESSION))
+            cptr = read_config_store_data2_long(cptr, end - cptr, -1);
         if (cptr)
             snmpd_store_config(line);
         else

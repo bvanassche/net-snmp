@@ -12,10 +12,12 @@
     /*
      * Flags relating to the mteEventTable....
      */
-#define MTE_EVENT_FLAG_ENABLED 0x01    /* for mteEventEnabled        */
-#define MTE_EVENT_FLAG_ACTIVE  0x02    /* for mteEventEntryStatus    */
-#define MTE_EVENT_FLAG_FIXED   0x04    /* for snmpd.conf persistence */
-#define MTE_EVENT_FLAG_VALID   0x08    /* for row creation/undo      */
+#define MTE_EVENT_FLAG_ENABLED     0x01 /* for mteEventEnabled        */
+#define MTE_EVENT_FLAG_ACTIVE      0x02 /* for mteEventEntryStatus    */
+#define MTE_EVENT_FLAG_FIXED       0x04 /* for snmpd.conf persistence */
+#define MTE_EVENT_FLAG_VALID       0x08 /* for row creation/undo      */
+#define MTE_EVENT_FLAG_NO_OWNER    0x40 /* missing owner session      */
+#define MTE_EVENT_FLAG_OWN_SESSION 0x80 /* owns session pointer       */
 
     /*
      * ...and to the mteEventSetTable

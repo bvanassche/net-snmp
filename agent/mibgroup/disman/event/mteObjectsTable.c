@@ -10,11 +10,14 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 #include "disman/event/mteObjectsTable.h"
 
+netsnmp_feature_require(iquery);
 netsnmp_feature_require(table_tdata);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
@@ -145,6 +148,25 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteObject *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && objects_table_data) {
+                row = netsnmp_tdata_row_get_byidx(objects_table_data,
+                                                  tinfo->indexes);
+                entry = (struct mteObject *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & MTE_OBJECT_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(
+                    reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                    entry->session, entry->flags,
+                    MTE_OBJECT_FLAG_DEF_SESSION,
+                    MTE_OBJECT_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEOBJECTSID:
@@ -236,6 +258,12 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
                     memcpy(mteOName,
                            tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
+                    if (strcmp(mteOwner, "snmpd.conf") == 0 ||
+                        strcmp(mteOwner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
                     ret = *tinfo->indexes->next_variable->next_variable->val.integer;
 
                     row = mteObjects_createEntry(mteOwner, mteOName, ret, 0);
@@ -300,6 +328,8 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
 
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_MTEOBJECTSENTRYSTATUS, 1);
         break;
 
     case MODE_SET_UNDO:
@@ -322,6 +352,18 @@ mteObjectsTable_handler(netsnmp_mib_handler *handler,
             entry = (struct mteObject *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            /* The owner of a row is the user who created it. */
+            if (tinfo->colnum == COLUMN_MTEOBJECTSENTRYSTATUS &&
+                (*request->requestvb->val.integer == RS_CREATEANDGO ||
+                 *request->requestvb->val.integer == RS_CREATEANDWAIT)) {
+                netsnmp_iquery_update_pdu_session(request,
+                                                  &entry->session,
+                                                  reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                                                  &entry->flags,
+                                                  MTE_OBJECT_FLAG_OWN_SESSION,
+                                                  MTE_OBJECT_FLAG_NO_OWNER);
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEOBJECTSID:

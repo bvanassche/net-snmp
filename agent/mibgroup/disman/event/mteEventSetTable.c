@@ -10,11 +10,13 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteEvent.h"
 #include "disman/event/mteEventSetTable.h"
 
 netsnmp_feature_require(table_tdata);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_type_and_max_size);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
@@ -157,7 +159,28 @@ mteEventSetTable_handler(netsnmp_mib_handler *handler,
             if (request->processed)
                 continue;
 
+            entry = (struct mteEvent *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && event_table_data) {
+                netsnmp_tdata_row *row =
+                    netsnmp_tdata_row_get_byidx(event_table_data,
+                                                tinfo->indexes);
+                entry = (struct mteEvent *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & MTE_EVENT_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(
+                    reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                    entry->session, entry->flags,
+                    0,
+                    MTE_EVENT_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
+                return SNMP_ERR_NOERROR;
+            }
 
             /*
              * Since the mteEventSetTable only contains entries for
@@ -311,6 +334,7 @@ mteEventSetTable_handler(netsnmp_mib_handler *handler,
                 break;
             }
         }
+        snmp_store_needed(NULL);
         break;
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
     }

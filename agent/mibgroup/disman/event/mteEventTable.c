@@ -152,6 +152,25 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteEvent *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && event_table_data) {
+                row = netsnmp_tdata_row_get_byidx(event_table_data,
+                                                  tinfo->indexes);
+                entry = (struct mteEvent *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & MTE_EVENT_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(
+                    reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                    entry->session, entry->flags,
+                    0,
+                    MTE_EVENT_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTCOMMENT:
@@ -259,6 +278,12 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
                     memcpy(mteEName,
                            tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
+                    if (strcmp(mteOwner, "snmpd.conf") == 0 ||
+                        strcmp(mteOwner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
 
                     row = mteEvent_createEntry(mteOwner, mteEName, 0);
                     if (!row) {
@@ -322,6 +347,8 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
 
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_MTEEVENTENTRYSTATUS, 1);
         break;
 
     case MODE_SET_UNDO:
@@ -344,6 +371,18 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
             entry = (struct mteEvent *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            /* The owner of a row is the user who created it. */
+            if (tinfo->colnum == COLUMN_MTEEVENTENTRYSTATUS &&
+                (*request->requestvb->val.integer == RS_CREATEANDGO ||
+                 *request->requestvb->val.integer == RS_CREATEANDWAIT)) {
+                netsnmp_iquery_update_pdu_session(request,
+                                                  &entry->session,
+                                                  reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                                                  &entry->flags,
+                                                  MTE_EVENT_FLAG_OWN_SESSION,
+                                                  MTE_EVENT_FLAG_NO_OWNER);
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTEEVENTCOMMENT:
@@ -375,16 +414,16 @@ mteEventTable_handler(netsnmp_mib_handler *handler,
                     NETSNMP_FALLTHROUGH;
                 case RS_CREATEANDWAIT:
                     entry->flags |= MTE_EVENT_FLAG_VALID;
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     break;
 
                 case RS_DESTROY:
                     netsnmp_remove_tdata_row(request, row);
                     mteEvent_removeEntry(row);
+                    entry = NULL;
                 }
             }
         }
+        snmp_store_needed(NULL);
         break;
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 

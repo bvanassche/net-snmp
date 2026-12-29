@@ -8,6 +8,7 @@
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
 #include <net-snmp/agent/agent_callbacks.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteObjects.h"
 #include "disman/event/mteEvent.h"
 #include "disman/event/mteEventConf.h"
@@ -362,9 +363,23 @@ parse_mteETable(const char *token, char *line )
     entry = _find_mteEvent_entry( owner, ename );
     if (!entry)
         return;
+    if (entry->flags & MTE_EVENT_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed event entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
-    
+
+    if (entry->flags & MTE_EVENT_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
+    entry->mteEventActions = 0;
+    entry->flags &= ~(MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                      MTE_EVENT_FLAG_OWN_SESSION | MTE_EVENT_FLAG_NO_OWNER |
+                      MTE_EVENT_FLAG_VALID);
+    memset(entry->mteEventComment, 0, sizeof(entry->mteEventComment));
+
     /*
      * Read in the accessible (event-independent) column values.
      */
@@ -379,9 +394,9 @@ parse_mteETable(const char *token, char *line )
         entry->flags |= (tmp &
             (MTE_EVENT_FLAG_ENABLED|MTE_EVENT_FLAG_ACTIVE));
     }
-    /*
-     * XXX - Will need to read in the 'iquery' access information
-     */
+    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                 MTE_EVENT_FLAG_OWN_SESSION,
+                                 MTE_EVENT_FLAG_NO_OWNER);
     entry->flags |= MTE_EVENT_FLAG_VALID;
 
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -536,7 +551,8 @@ store_mteETable(int majorID, int minorID, void *serverarg, void *clientarg)
                                              entry->flags &
                                              (MTE_EVENT_FLAG_ENABLED |
                                               MTE_EVENT_FLAG_ACTIVE));
-        /* XXX - Need to store the 'iquery' access information */
+        if (cptr && entry->session)
+            cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
         if (cptr)
             snmpd_store_config(line);
         else

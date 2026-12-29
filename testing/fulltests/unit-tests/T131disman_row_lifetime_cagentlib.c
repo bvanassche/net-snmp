@@ -1197,7 +1197,9 @@ test_main(void)
         char tname_qdel[] = "trig_qdel";
         char tname_fdel[] = "trig_fdel";
         char ename_fdel[] = "ev_fdel";
+#ifndef NETSNMP_NO_WRITE_SUPPORT
         char ename_set[]  = "ev_set";
+#endif
         struct _t131_nested_ctx ctx;
         netsnmp_session *ag_srv, *cli_ss;
         netsnmp_tdata_row *trow, *erow;
@@ -1463,13 +1465,43 @@ test_main(void)
                     _t131_srv_calls = 0;
                     netsnmp_query_set_default_session(cli_ss);
                     OK(mteEvent_fire(owner, ev_notif_obj, NULL, NULL,
+                                     0) == 1 && _t131_srv_calls == 0,
+                       "dynamic mteEvent_fire with NULL session refuses default query session");
+                    netsnmp_query_set_default_session(NULL);
+                }
+                if (erow) {
+                    mteEvent_removeEntry(erow);
+                    erow = NULL;
+                }
+
+                erow = mteEvent_createEntry(owner, "ev_notif_fixed", 1);
+                OK(erow != NULL && erow->data != NULL,
+                   "created fixed mteEvent row for NULL trigger query");
+                if (erow && erow->data) {
+                    ev = (struct mteEvent *)erow->data;
+                    ev->mteEventActions = MTE_EVENT_NOTIFICATION;
+                    memcpy(ev->mteNotification, trap_oid, sizeof(trap_oid));
+                    ev->mteNotification_len = OID_LENGTH(trap_oid);
+                    strlcpy(ev->mteNotifyOwner, owner,
+                            sizeof(ev->mteNotifyOwner));
+                    strlcpy(ev->mteNotifyObjects, "obj_null",
+                            sizeof(ev->mteNotifyObjects));
+                    ev->session = NULL;
+                    ev->flags |= MTE_EVENT_FLAG_ENABLED |
+                                 MTE_EVENT_FLAG_ACTIVE |
+                                 MTE_EVENT_FLAG_VALID;
+
+                    memset(&ctx, 0, sizeof(ctx));
+                    _t131_srv_calls = 0;
+                    netsnmp_query_set_default_session(cli_ss);
+                    OK(mteEvent_fire(owner, "ev_notif_fixed", NULL, NULL,
                                      0) == 1 && _t131_srv_calls == 1,
-                       "mteEvent_fire handles object query with NULL trigger/session");
+                       "fixed mteEvent_fire handles object query with NULL trigger/session");
                     netsnmp_query_set_default_session(NULL);
                     _t131_srv_calls = 0;
-                    OK(mteEvent_fire(owner, ev_notif_obj, NULL, NULL,
+                    OK(mteEvent_fire(owner, "ev_notif_fixed", NULL, NULL,
                                      0) == 1 && _t131_srv_calls == 0,
-                       "mteEvent_fire handles NULL trigger without default session");
+                       "fixed mteEvent_fire handles NULL trigger without default session");
                 }
                 if (erow) {
                     mteEvent_removeEntry(erow);
@@ -1483,6 +1515,7 @@ test_main(void)
 #ifndef NETSNMP_NO_WRITE_SUPPORT
             {
                 char ev_set_null[] = "ev_set_null";
+                char ev_set_fixed[] = "ev_set_fixed";
 
                 erow = mteEvent_createEntry(owner, ev_set_null, 0);
                 OK(erow != NULL && erow->data != NULL,
@@ -1501,13 +1534,74 @@ test_main(void)
                     memset(&ctx, 0, sizeof(ctx));
                     netsnmp_query_set_default_session(cli_ss);
                     OK(mteEvent_fire(owner, ev_set_null, NULL, NULL, 0) == 1 &&
+                       ctx.set_calls == 0,
+                       "dynamic mteEvent SET with NULL session refuses default query session");
+                    netsnmp_query_set_default_session(NULL);
+                }
+                if (erow) {
+                    mteEvent_removeEntry(erow);
+                    erow = NULL;
+                }
+
+                erow = mteEvent_createEntry(owner, ev_set_fixed, 1);
+                OK(erow != NULL && erow->data != NULL,
+                   "created fixed mteEvent SET row for NULL trigger/session test");
+                if (erow && erow->data) {
+                    ev = (struct mteEvent *)erow->data;
+                    ev->mteEventActions = MTE_EVENT_SET;
+                    memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+                    ev->mteSetOID_len = OID_LENGTH(set_oid);
+                    ev->mteSetValue = 9;
+                    ev->session = NULL;
+                    ev->flags |= MTE_EVENT_FLAG_ENABLED |
+                                 MTE_EVENT_FLAG_ACTIVE |
+                                 MTE_EVENT_FLAG_VALID;
+
+                    memset(&ctx, 0, sizeof(ctx));
+                    netsnmp_query_set_default_session(cli_ss);
+                    OK(mteEvent_fire(owner, ev_set_fixed, NULL, NULL, 0) == 1 &&
                        ctx.set_calls == 1,
-                       "mteEvent_fire handles SET event with NULL trigger/session");
+                       "fixed mteEvent_fire handles SET event with NULL trigger/session");
                     netsnmp_query_set_default_session(NULL);
                     ctx.set_calls = 0;
-                    OK(mteEvent_fire(owner, ev_set_null, NULL, NULL, 0) == 1 &&
+                    OK(mteEvent_fire(owner, ev_set_fixed, NULL, NULL, 0) == 1 &&
                        ctx.set_calls == 0,
-                       "mteEvent_fire handles SET event without default session");
+                       "fixed mteEvent_fire handles SET event without default session");
+                }
+                if (erow) {
+                    mteEvent_removeEntry(erow);
+                    erow = NULL;
+                }
+
+                /* Dynamic event + FIXED trigger must use event session, not trigger/default */
+                erow = mteEvent_createEntry(owner, "ev_dyn_fx", 0);
+                trow = mteTrigger_createEntry("snmpd.conf", "fx_trg", 1);
+                if (erow && erow->data && trow && trow->data) {
+                    netsnmp_session *low_ss = _t131_open_cb_client(ag_srv);
+                    char ev_dyn_fx[] = "ev_dyn_fx";
+
+                    ev = (struct mteEvent *)erow->data;
+                    ev->mteEventActions = MTE_EVENT_SET;
+                    memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+                    ev->mteSetOID_len = OID_LENGTH(set_oid);
+                    ev->mteSetValue = 11;
+                    ev->session = low_ss;
+                    ev->flags |= MTE_EVENT_FLAG_ENABLED |
+                                 MTE_EVENT_FLAG_ACTIVE |
+                                 MTE_EVENT_FLAG_VALID;
+                    trig = (struct mteTrigger *)trow->data;
+                    trig->session = NULL;
+
+                    memset(&ctx, 0, sizeof(ctx));
+                    OK(mteEvent_fire(owner, ev_dyn_fx, trig, NULL, 0) == 1 &&
+                       ctx.set_calls == 1,
+                       "dynamic mteEvent with FIXED trigger uses event session");
+                    if (low_ss)
+                        snmp_close(low_ss);
+                }
+                if (trow) {
+                    mteTrigger_removeEntry(trow);
+                    trow = NULL;
                 }
                 if (erow) {
                     mteEvent_removeEntry(erow);
@@ -1799,13 +1893,32 @@ test_main(void)
 
         /*
          * 2f-2. Dynamic (non-FIXED) trigger with NULL session must never fall
-         *       back to the default query session when sampled.
+         *       back to the default query session when sampled or firing.
          */
         cli_ss = _t131_open_cb_client(ag_srv);
         trow = mteTrigger_createEntry("o131", "trig_no_sess", 0);
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+        erow = mteEvent_createEntry("o131", "ev_fixed_s", 1);
+#else
+        erow = NULL;
+#endif
         if (trow && trow->data && cli_ss) {
             extern void mteTrigger_run(unsigned int, void *);
             static const oid d_val_oid[] = { 1, 3, 6, 1, 99, 98, 81, 0 };
+            char ev_fixed_s[] = "ev_fixed_s";
+
+#ifndef NETSNMP_NO_WRITE_SUPPORT
+            if (erow && erow->data) {
+                ev = (struct mteEvent *)erow->data;
+                ev->mteEventActions = MTE_EVENT_SET;
+                memcpy(ev->mteSetOID, set_oid, sizeof(set_oid));
+                ev->mteSetOID_len = OID_LENGTH(set_oid);
+                ev->mteSetValue = 1;
+                ev->session = NULL;
+                ev->flags |= MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
+                             MTE_EVENT_FLAG_VALID;
+            }
+#endif
 
             trig = (struct mteTrigger *)trow->data;
             memcpy(trig->mteTriggerValueID, d_val_oid, sizeof(d_val_oid));
@@ -1815,15 +1928,21 @@ test_main(void)
             trig->flags |= MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
                            MTE_TRIGGER_FLAG_VALID;
 
+            memset(&ctx, 0, sizeof(ctx));
             _t131_srv_calls = 0;
             netsnmp_query_set_default_session(cli_ss);
             mteTrigger_run(0, trig);
+            mteEvent_fire("o131", ev_fixed_s, trig, NULL, 0);
             netsnmp_query_set_default_session(NULL);
-            OK(_t131_srv_calls == 0,
+            OK(_t131_srv_calls == 0 && ctx.set_calls == 0,
                "dynamic mteTrigger with NULL session refuses default query session");
+            if (erow)
+                mteEvent_removeEntry(erow);
             mteTrigger_removeEntry(trow);
             snmp_close(cli_ss);
         } else {
+            if (erow)
+                mteEvent_removeEntry(erow);
             if (trow)
                 mteTrigger_removeEntry(trow);
             if (cli_ss)
@@ -1966,8 +2085,11 @@ test_main(void)
 
             trow_u = mteTrigger_createEntry("snmpd.conf", tr_uaf_name, 1);
             erow_u = mteEvent_createEntry("snmpd.conf", "ev_uaf", 1);
+            orow_u = mteObjects_createEntry("snmpd.conf", "ob_uaf", 1,
+                                            MTE_OBJECT_FLAG_FIXED);
             trow_d = mteTrigger_createEntry("o131", tr_del_name, 0);
-            if (trow_u && trow_u->data && erow_u && trow_d) {
+            if (trow_u && trow_u->data && erow_u && erow_u->data &&
+                orow_u && orow_u->data && trow_d) {
                 static const oid fx_cmt_oid[] = {
                     1, 3, 6, 1, 2, 1, 88, 1, 2, 2, 1, 3,
                     10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
@@ -2038,6 +2160,78 @@ test_main(void)
                 } else {
                     OK(0, "setup reserved owner mteTriggerTable test");
                 }
+
+                ((struct mteEvent *)erow_u->data)->flags |=
+                    MTE_EVENT_FLAG_VALID;
+                ((struct mteObject *)orow_u->data)->flags |=
+                    MTE_OBJECT_FLAG_VALID;
+                {
+                    static const oid fx_ev_oid[] = {
+                        1, 3, 6, 1, 2, 1, 88, 1, 4, 2, 1, 4,
+                        10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
+                        'e', 'v', '_', 'u', 'a', 'f'
+                    };
+                    static const oid fx_ob_oid[] = {
+                        1, 3, 6, 1, 2, 1, 88, 1, 3, 1, 1, 4,
+                        10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
+                        6, 'o', 'b', '_', 'u', 'a', 'f', 1
+                    };
+                    long v_tv = TV_TRUE;
+
+                    fpdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (fpdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                        fpdu->version = SNMP_VERSION_3;
+#else
+                        fpdu->version = SNMP_VERSION_2c;
+#endif
+                        fpdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                        snmp_pdu_add_variable(fpdu, fx_ev_oid,
+                                              OID_LENGTH(fx_ev_oid),
+                                              ASN_INTEGER, &v_tv, sizeof(v_tv));
+                        fasp = init_agent_snmp_session(NULL, fpdu);
+                        snmp_free_pdu(fpdu);
+                    } else {
+                        fasp = NULL;
+                    }
+                    if (fasp) {
+                        int frc = handle_pdu(fasp);
+                        OK(frc == SNMP_ERR_NOTWRITABLE &&
+                           fasp->status == SNMP_ERR_NOTWRITABLE,
+                           "mteEventTable RESERVE1 rejects FIXED row with NOTWRITABLE");
+                        if (netsnmp_processing_set == fasp)
+                            netsnmp_processing_set = NULL;
+                        free_agent_snmp_session(fasp);
+                    }
+
+                    fpdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (fpdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                        fpdu->version = SNMP_VERSION_3;
+#else
+                        fpdu->version = SNMP_VERSION_2c;
+#endif
+                        fpdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                        snmp_pdu_add_variable(fpdu, fx_ob_oid,
+                                              OID_LENGTH(fx_ob_oid),
+                                              ASN_INTEGER, &v_tv, sizeof(v_tv));
+                        fasp = init_agent_snmp_session(NULL, fpdu);
+                        snmp_free_pdu(fpdu);
+                    } else {
+                        fasp = NULL;
+                    }
+                    if (fasp) {
+                        int frc = handle_pdu(fasp);
+                        OK(frc == SNMP_ERR_NOTWRITABLE &&
+                           fasp->status == SNMP_ERR_NOTWRITABLE,
+                           "mteObjectsTable RESERVE1 rejects FIXED row with NOTWRITABLE");
+                        if (netsnmp_processing_set == fasp)
+                            netsnmp_processing_set = NULL;
+                        free_agent_snmp_session(fasp);
+                    }
+                }
+                mteObjects_removeEntry(orow_u);
+                orow_u = NULL;
             }
             snmp_call_callbacks(SNMP_CALLBACK_APPLICATION,
                                 SNMPD_CALLBACK_PRE_UPDATE_CONFIG, NULL);

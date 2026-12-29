@@ -1564,6 +1564,8 @@ run_t126(void)
                e->mteNotification_len == 6 &&
                e->mteSetOID_len == 6 &&
                e->mteSetValue == -42 &&
+               (e->flags & MTE_EVENT_FLAG_NO_OWNER) ==
+               MTE_EVENT_FLAG_NO_OWNER &&
                (e->flags & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |
                             MTE_EVENT_FLAG_VALID)) ==
                (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE |

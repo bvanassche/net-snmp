@@ -12,6 +12,7 @@
 #include "disman/event/mteEvent.h"
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteObjects.h"
+#include "utilities/iquery.h"
 
 netsnmp_feature_child_of(disman_debugging, libnetsnmpmibs);
 netsnmp_feature_child_of(mteevent, libnetsnmpmibs);
@@ -205,6 +206,10 @@ mteEvent_createEntry(const char *mteOwner, const char *mteEName, int fixed)
 static void
 _mteEvent_freeEntry(struct mteEvent *entry)
 {
+    if (entry->flags & MTE_EVENT_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
     SNMP_FREE(entry);
 }
 
@@ -271,7 +276,8 @@ mteEvent_fire( char *owner, char *event,      /* Event to invoke    */
     entry = (struct mteEvent *)
                 netsnmp_tdata_row_entry(
                     netsnmp_tdata_row_get_byidx( event_table_data, &owner_var ));
-    if (!entry || entry->deleted) {
+    if (!entry || entry->deleted ||
+        (entry->flags & MTE_EVENT_FLAG_NO_OWNER)) {
         DEBUGMSGTL(("disman:event:fire", "No matching event\n"));
         return -1;
     }
@@ -360,6 +366,31 @@ _insert_internal_objects( netsnmp_variable_list *vblist, char *oname,
 }
 #endif /* __NOT_NEEDED */
 
+static int
+_mteEvent_select_session(const struct mteEvent *entry,
+                         const struct mteTrigger *trigger,
+                         netsnmp_session **sess_out)
+{
+    if (!(entry->flags & MTE_EVENT_FLAG_FIXED)) {
+        if (!entry->session)
+            return -1;
+        if (trigger && !(trigger->flags & MTE_TRIGGER_FLAG_FIXED) &&
+            !netsnmp_iquery_same_caller(entry->session, trigger->session))
+            return -1;
+        *sess_out = entry->session;
+        return 0;
+    }
+    if (trigger && !(trigger->flags & MTE_TRIGGER_FLAG_FIXED)) {
+        if (!trigger->session)
+            return -1;
+        *sess_out = trigger->session;
+        return 0;
+    }
+    *sess_out = entry->session ? entry->session :
+                (trigger ? trigger->session : NULL);
+    return 0;
+}
+
 int
 _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
                        struct mteTrigger *trigger,   /* Trigger that fired */
@@ -427,17 +458,20 @@ _mteEvent_fire_notify( struct mteEvent   *entry,     /* The event to fire  */
                                      suffix, sfx_len );
     }
 
+    if (entry->flags & MTE_EVENT_FLAG_NO_OWNER) {
+        snmp_free_varbind(var);
+        return -1;
+    }
+
     /*
      * Query the agent to retrieve the necessary values...
      *   (skipping the initial snmpTrapOID varbind)
      */
     v2 = var->next_variable;
-    if (entry->session)
-        s = entry->session;
-    else if (trigger)
-        s = trigger->session;
-    else
-        s = NULL;
+    if (_mteEvent_select_session(entry, trigger, &s) < 0) {
+        snmp_free_varbind(var);
+        return -1;
+    }
     netsnmp_query_get( v2, s );
     if (entry->deleted || (trigger && trigger->deleted)) {
         snmp_free_varbind(var);
@@ -482,6 +516,11 @@ _mteEvent_fire_set( struct mteEvent   *entry,      /* The event to fire */
     oid    set_oid[ MAX_OID_LEN ];
     size_t set_len;
 
+    netsnmp_session *s;
+
+    if (entry->flags & MTE_EVENT_FLAG_NO_OWNER)
+        return -1;
+
     /*
      * Set the basic assignment OID...
      */
@@ -514,10 +553,9 @@ _mteEvent_fire_set( struct mteEvent   *entry,      /* The event to fire */
     memset( &var, 0, sizeof(var));
     snmp_set_var_objid( &var, set_oid, set_len );
     snmp_set_var_typed_integer( &var, ASN_INTEGER, entry->mteSetValue );
-    if (entry->session)
-        return netsnmp_query_set( &var, entry->session );
-    else
-        return netsnmp_query_set( &var, trigger ? trigger->session : NULL );
+    if (_mteEvent_select_session(entry, trigger, &s) < 0)
+        return -1;
+    return netsnmp_query_set( &var, s );
 
     /* XXX - Need to check result */
 }
