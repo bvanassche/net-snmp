@@ -2314,6 +2314,145 @@ struct traceroute_col_def {
                                       const u_char *, size_t);
 };
 
+struct traceroute_child_st_save {
+    void                             *row;
+    int                               kind;
+    int                               old_st;
+    struct traceroute_child_st_save  *next;
+};
+
+static void
+_traceroute_free_child_st_save(struct traceroute_child_st_save **head)
+{
+    struct traceroute_child_st_save *cur = *head;
+
+    while (cur) {
+        struct traceroute_child_st_save *next = cur->next;
+
+        free(cur);
+        cur = next;
+    }
+    *head = NULL;
+}
+
+static int
+_traceroute_save_child_st(struct traceroute_child_st_save **save_out,
+                          void *row, int kind, int old_st)
+{
+    struct traceroute_child_st_save *s;
+
+    if (!save_out)
+        return 0;
+    s = malloc(sizeof(*s));
+    if (!s)
+        return -1;
+    s->row = row;
+    s->kind = kind;
+    s->old_st = old_st;
+    s->next = *save_out;
+    *save_out = s;
+    return 0;
+}
+
+static void
+_traceroute_restore_child_storage_type(struct traceroute_child_st_save **head)
+{
+    struct traceroute_child_st_save *s;
+
+    for (s = *head; s; s = s->next) {
+        struct header_complex_index *hci =
+            s->kind == 0 ? traceRouteResultsTableStorage :
+            (s->kind == 1 ? traceRouteProbeHistoryTableStorage :
+             traceRouteHopsTableStorage);
+
+        for (; hci; hci = hci->next) {
+            if (hci->data == s->row) {
+                if (s->kind == 0)
+                    ((struct traceRouteResultsTable_data *) s->row)->storageType =
+                        s->old_st;
+                else if (s->kind == 1)
+                    ((struct traceRouteProbeHistoryTable_data *) s->row)->storageType =
+                        s->old_st;
+                else
+                    ((struct traceRouteHopsTable_data *) s->row)->storageType =
+                        s->old_st;
+                break;
+            }
+        }
+    }
+    _traceroute_free_child_st_save(head);
+}
+
+static int
+_traceroute_sync_child_storage_type(const struct traceRouteCtlTable_data *ctl,
+                                    int st,
+                                    struct traceroute_child_st_save **save_out)
+{
+    struct header_complex_index *hci;
+
+    if (!ctl)
+        return 0;
+    for (hci = traceRouteResultsTableStorage; hci; hci = hci->next) {
+        struct traceRouteResultsTable_data *r = hci->data;
+
+        if (r &&
+            r->traceRouteCtlOwnerIndexLen == ctl->traceRouteCtlOwnerIndexLen &&
+            r->traceRouteCtlTestNameLen == ctl->traceRouteCtlTestNameLen &&
+            (ctl->traceRouteCtlOwnerIndexLen == 0 ||
+             memcmp(r->traceRouteCtlOwnerIndex, ctl->traceRouteCtlOwnerIndex,
+                    ctl->traceRouteCtlOwnerIndexLen) == 0) &&
+            (ctl->traceRouteCtlTestNameLen == 0 ||
+             memcmp(r->traceRouteCtlTestName, ctl->traceRouteCtlTestName,
+                    ctl->traceRouteCtlTestNameLen) == 0)) {
+            if (_traceroute_save_child_st(save_out, r, 0, r->storageType) < 0) {
+                _traceroute_restore_child_storage_type(save_out);
+                return -1;
+            }
+            r->storageType = st;
+        }
+    }
+    for (hci = traceRouteProbeHistoryTableStorage; hci; hci = hci->next) {
+        struct traceRouteProbeHistoryTable_data *h = hci->data;
+
+        if (h &&
+            h->traceRouteCtlOwnerIndexLen == ctl->traceRouteCtlOwnerIndexLen &&
+            h->traceRouteCtlTestNameLen == ctl->traceRouteCtlTestNameLen &&
+            (ctl->traceRouteCtlOwnerIndexLen == 0 ||
+             memcmp(h->traceRouteCtlOwnerIndex, ctl->traceRouteCtlOwnerIndex,
+                    ctl->traceRouteCtlOwnerIndexLen) == 0) &&
+            (ctl->traceRouteCtlTestNameLen == 0 ||
+             memcmp(h->traceRouteCtlTestName, ctl->traceRouteCtlTestName,
+                    ctl->traceRouteCtlTestNameLen) == 0)) {
+            if (_traceroute_save_child_st(save_out, h, 1, h->storageType) < 0) {
+                _traceroute_restore_child_storage_type(save_out);
+                return -1;
+            }
+            h->storageType = st;
+        }
+    }
+    for (hci = traceRouteHopsTableStorage; hci; hci = hci->next) {
+        struct traceRouteHopsTable_data *hp = hci->data;
+
+        if (hp &&
+            hp->traceRouteCtlOwnerIndexLen == ctl->traceRouteCtlOwnerIndexLen &&
+            hp->traceRouteCtlTestNameLen == ctl->traceRouteCtlTestNameLen &&
+            (ctl->traceRouteCtlOwnerIndexLen == 0 ||
+             memcmp(hp->traceRouteCtlOwnerIndex, ctl->traceRouteCtlOwnerIndex,
+                    ctl->traceRouteCtlOwnerIndexLen) == 0) &&
+            (ctl->traceRouteCtlTestNameLen == 0 ||
+             memcmp(hp->traceRouteCtlTestName, ctl->traceRouteCtlTestName,
+                    ctl->traceRouteCtlTestNameLen) == 0)) {
+            if (_traceroute_save_child_st(save_out, hp, 2,
+                                          hp->storageType) < 0) {
+                _traceroute_restore_child_storage_type(save_out);
+                return -1;
+            }
+            hp->storageType = st;
+        }
+    }
+    return 0;
+}
+
 struct traceroute_col_op {
     oid             name[MAX_OID_LEN];
     size_t          name_len;
@@ -2324,6 +2463,7 @@ struct traceroute_col_op {
     long            new_long;
     unsigned long   new_ulong;
     int             old_storage_type;
+    struct traceroute_child_st_save *saved_child_st;
     char           *old_str;
     size_t          old_len;
     char           *new_str;
@@ -2805,6 +2945,7 @@ _traceroute_cleanup_pending_ops(void)
         SNMP_FREE(cop->new_str);
         SNMP_FREE(cop->old_oid);
         SNMP_FREE(cop->new_oid);
+        _traceroute_free_child_st_save(&cop->saved_child_st);
         free(cop);
     }
 }
@@ -2989,8 +3130,15 @@ _traceroute_write_col_handle(int action,
             op->old_long = *dst;
             op->old_storage_type = row->storageType;
             *dst = op->new_long;
-            if (magic == COLUMN_TRACEROUTECTLSTORAGETYPE)
+            if (magic == COLUMN_TRACEROUTECTLSTORAGETYPE) {
                 row->storageType = (int) op->new_long;
+                if (_traceroute_sync_child_storage_type(row, row->storageType,
+                                                        &op->saved_child_st) < 0) {
+                    *dst = op->old_long;
+                    row->storageType = op->old_storage_type;
+                    return SNMP_ERR_RESOURCEUNAVAILABLE;
+                }
+            }
             break;
         }
         case TR_COL_ULONG: {
@@ -3074,10 +3222,13 @@ _traceroute_write_col_handle(int action,
             }
             }
         }
+        if (op->acted && magic == COLUMN_TRACEROUTECTLSTORAGETYPE)
+            _traceroute_restore_child_storage_type(&op->saved_child_st);
         SNMP_FREE(op->old_str);
         SNMP_FREE(op->new_str);
         SNMP_FREE(op->old_oid);
         SNMP_FREE(op->new_oid);
+        _traceroute_free_child_st_save(&op->saved_child_st);
         free(op);
         break;
 
@@ -3092,6 +3243,7 @@ _traceroute_write_col_handle(int action,
             SNMP_FREE(op->new_str);
             SNMP_FREE(op->old_oid);
             SNMP_FREE(op->new_oid);
+            _traceroute_free_child_st_save(&op->saved_child_st);
             free(op);
         }
         if (StorageTmp &&
