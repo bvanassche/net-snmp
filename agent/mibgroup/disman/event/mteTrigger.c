@@ -10,6 +10,7 @@
 #include "agent_global_vars.h"
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteEvent.h"
+#include "utilities/iquery.h"
 
 netsnmp_feature_child_of(disman_debugging, libnetsnmpmibs);
 netsnmp_feature_child_of(mtetrigger, libnetsnmpmibs);
@@ -153,6 +154,10 @@ static void
 _mteTrigger_freeEntry(struct mteTrigger *entry)
 {
     mteTrigger_disable(entry);
+    if (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
     snmp_free_varbind(entry->old_results);
     snmp_free_varbind(entry->old_deltaDs);
     SNMP_FREE(entry);
@@ -294,7 +299,9 @@ _mteTrigger_run_entry(struct mteTrigger *entry)
 
     memset(&sysUT_var, 0, sizeof(netsnmp_variable_list));
 
-    if (!(entry->flags & MTE_TRIGGER_FLAG_ENABLED ) ||
+    if ((entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
+        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session) ||
+        !(entry->flags & MTE_TRIGGER_FLAG_ENABLED ) ||
         !(entry->flags & MTE_TRIGGER_FLAG_ACTIVE  ) ||
         !(entry->flags & MTE_TRIGGER_FLAG_VALID  )) {
         return;
@@ -1311,7 +1318,8 @@ mteTrigger_run(unsigned int reg, void *clientarg)
 void
 mteTrigger_enable( struct mteTrigger *entry )
 {
-    if (!entry)
+    if (!entry || (entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) ||
+        (!(entry->flags & MTE_TRIGGER_FLAG_FIXED) && !entry->session))
         return;
 
     if (entry->oneshot_reg) {

@@ -196,6 +196,25 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteTrigger *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && trigger_table_data) {
+                row = netsnmp_tdata_row_get_byidx(trigger_table_data,
+                                                  tinfo->indexes);
+                entry = (struct mteTrigger *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & MTE_TRIGGER_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(
+                    reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                    entry->session, entry->flags,
+                    0,
+                    MTE_TRIGGER_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTETRIGGERCOMMENT:
@@ -328,6 +347,12 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
                     memcpy(mteTName,
                            tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
+                    if (strcmp(mteOwner, "snmpd.conf") == 0 ||
+                        strcmp(mteOwner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
 
                     row = mteTrigger_createEntry(mteOwner, mteTName, 0);
                     if (!row) {
@@ -391,6 +416,8 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
 
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_MTETRIGGERENTRYSTATUS, 1);
         break;
 
     case MODE_SET_UNDO:
@@ -413,6 +440,18 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
             entry = (struct mteTrigger *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            /* The owner of a row is the user who created it. */
+            if (tinfo->colnum == COLUMN_MTETRIGGERENTRYSTATUS &&
+                (*request->requestvb->val.integer == RS_CREATEANDGO ||
+                 *request->requestvb->val.integer == RS_CREATEANDWAIT)) {
+                netsnmp_iquery_update_pdu_session(request,
+                                                  &entry->session,
+                                                  reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                                                  &entry->flags,
+                                                  MTE_TRIGGER_FLAG_OWN_SESSION,
+                                                  MTE_TRIGGER_FLAG_NO_OWNER);
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_MTETRIGGERCOMMENT:
@@ -497,19 +536,16 @@ mteTriggerTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDGO:
                     entry->flags |= MTE_TRIGGER_FLAG_ACTIVE;
                     entry->flags |= MTE_TRIGGER_FLAG_VALID;
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     mteTrigger_enable( entry );
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= MTE_TRIGGER_FLAG_VALID;
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     break;
 
                 case RS_DESTROY:
                     netsnmp_remove_tdata_row(request, row);
                     mteTrigger_removeEntry(row);
+                    entry = NULL;
                 }
                 break;
             }

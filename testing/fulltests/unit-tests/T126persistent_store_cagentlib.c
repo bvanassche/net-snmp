@@ -1631,8 +1631,80 @@ run_t126(void)
                    rt->mteTThFallValue == -200 &&
                    rt->mteTThDRiseValue == -300 &&
                    rt->mteTThDFallValue == -400 &&
-                   strcmp(rt->mteTThDFallEvent, "thdfe") == 0,
+                   strcmp(rt->mteTThDFallEvent, "thdfe") == 0 &&
+                   (rt->flags & MTE_TRIGGER_FLAG_NO_OWNER) ==
+                   MTE_TRIGGER_FLAG_NO_OWNER,
                    "parse_mteT*Table cold-reloads all trigger subtables intact");
+#if defined(USING_UTILITIES_IQUERY_MODULE) && !defined(NETSNMP_NO_LISTEN_SUPPORT) && defined(NETSNMP_TRANSPORT_CALLBACK_DOMAIN) && !defined(NETSNMP_DISABLE_SNMPV3)
+                {
+                    char             sbuf[512];
+                    u_char           eid[5] = { 0x80, 0x00, 0x1f, 0x88, 0x04 };
+                    netsnmp_session *oss;
+                    char            *se;
+                    char            *otpayload;
+
+                    while ((reloaded = netsnmp_tdata_row_first(trigger_table_data)) != NULL) {
+                        struct mteTrigger *td =
+                            (struct mteTrigger *)
+                            netsnmp_tdata_remove_and_delete_row(
+                                trigger_table_data, reloaded);
+                        if (td)
+                            mteTrigger_release(td);
+                    }
+                    oss = netsnmp_iquery_session("o126own", SNMP_VERSION_3,
+                                                 SNMP_SEC_MODEL_USM,
+                                                 SNMP_SEC_LEVEL_AUTHNOPRIV,
+                                                 eid, sizeof(eid));
+                    sbuf[0] = '\0';
+                    se = netsnmp_iquery_store_session(sbuf, sbuf + sizeof(sbuf),
+                                                      oss);
+                    if (oss && se) {
+                        size_t olen = strlen(tpayload) + strlen(sbuf) + 2;
+
+                        otpayload = malloc(olen);
+                        if (otpayload) {
+                            snprintf(otpayload, olen, "%s %s", tpayload, sbuf);
+                            parse_mteTTable("_mteTTable", otpayload);
+                            parse_mteTDTable("_mteTDTable", tdpayload);
+                            parse_mteTExTable("_mteTExTable", texpayload);
+                            parse_mteTBlTable("_mteTBlTable", tblpayload);
+                            parse_mteTThTable("_mteTThTable", tthpayload);
+                            reloaded = netsnmp_tdata_row_first(trigger_table_data);
+                            rt = reloaded ?
+                                 (struct mteTrigger *)reloaded->data : NULL;
+                            OK(rt != NULL && rt->session != NULL &&
+                               (rt->flags & MTE_TRIGGER_FLAG_OWN_SESSION) ==
+                               MTE_TRIGGER_FLAG_OWN_SESSION &&
+                               (rt->flags & MTE_TRIGGER_FLAG_NO_OWNER) == 0 &&
+                               (rt->mteTriggerTest &
+                                (MTE_TRIGGER_EXISTENCE | MTE_TRIGGER_BOOLEAN |
+                                 MTE_TRIGGER_THRESHOLD)) ==
+                               (MTE_TRIGGER_EXISTENCE | MTE_TRIGGER_BOOLEAN |
+                                MTE_TRIGGER_THRESHOLD),
+                               "parse_mteT{Ex,Bl,Th}Table preserve valid owner session from _mteTTable");
+                            free(otpayload);
+                            while ((reloaded = netsnmp_tdata_row_first(trigger_table_data)) != NULL) {
+                                struct mteTrigger *td =
+                                    (struct mteTrigger *)
+                                    netsnmp_tdata_remove_and_delete_row(
+                                        trigger_table_data, reloaded);
+                                if (td)
+                                    mteTrigger_release(td);
+                            }
+                        }
+                    }
+                    if (oss)
+                        snmp_close(oss);
+                }
+#endif
+                while ((reloaded = netsnmp_tdata_row_first(trigger_table_data)) != NULL) {
+                    struct mteTrigger *td =
+                        (struct mteTrigger *)
+                        netsnmp_tdata_remove_and_delete_row(
+                            trigger_table_data, reloaded);
+                    if (td)
+                        mteTrigger_release(td);
+                }
             }
             free(tpayload);
             free(tdpayload);

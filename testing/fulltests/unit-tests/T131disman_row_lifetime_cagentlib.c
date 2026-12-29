@@ -97,6 +97,41 @@ int test_main(void);
 static int _t131_srv_calls = 0;
 
 #if !defined(NETSNMP_NO_WRITE_SUPPORT) && !defined(NETSNMP_DISABLE_SET_SUPPORT)
+static void
+_t131_remove_dyn_event_rows(void)
+{
+#if defined(USING_DISMAN_EVENT_MTETRIGGER_MODULE) && \
+    defined(USING_DISMAN_EVENT_MTEEVENT_MODULE) && \
+    defined(USING_DISMAN_EVENT_MTEOBJECTS_MODULE)
+    netsnmp_tdata_row *r, *next;
+
+    if (trigger_table_data) {
+        for (r = netsnmp_tdata_row_first(trigger_table_data); r; r = next) {
+            struct mteTrigger *t = (struct mteTrigger *)r->data;
+            next = netsnmp_tdata_row_next(trigger_table_data, r);
+            if (t && !(t->flags & MTE_TRIGGER_FLAG_FIXED))
+                mteTrigger_removeEntry(r);
+        }
+    }
+    if (event_table_data) {
+        for (r = netsnmp_tdata_row_first(event_table_data); r; r = next) {
+            struct mteEvent *e = (struct mteEvent *)r->data;
+            next = netsnmp_tdata_row_next(event_table_data, r);
+            if (e && !(e->flags & MTE_EVENT_FLAG_FIXED))
+                mteEvent_removeEntry(r);
+        }
+    }
+    if (objects_table_data) {
+        for (r = netsnmp_tdata_row_first(objects_table_data); r; r = next) {
+            struct mteObject *o = (struct mteObject *)r->data;
+            next = netsnmp_tdata_row_next(objects_table_data, r);
+            if (o && !(o->flags & MTE_OBJECT_FLAG_FIXED))
+                mteObjects_removeEntry(r);
+        }
+    }
+#endif
+}
+
 static int
 _t131_reconfig_scalar_cb(netsnmp_mib_handler *handler,
                           netsnmp_handler_registration *reginfo,
@@ -107,11 +142,14 @@ _t131_reconfig_scalar_cb(netsnmp_mib_handler *handler,
     (void)reginfo;
     if (reqinfo->mode == MODE_SET_COMMIT && requests &&
         requests->requestvb && requests->requestvb->val.integer) {
-        if (*requests->requestvb->val.integer == 1)
+        long mode = *requests->requestvb->val.integer;
+        if (mode == 1)
             free_config();
-        else
+        else if (mode == 2)
             snmp_call_callbacks(SNMP_CALLBACK_APPLICATION,
                                 SNMPD_CALLBACK_PRE_UPDATE_CONFIG, NULL);
+        else if (mode == 3)
+            _t131_remove_dyn_event_rows();
     }
     return SNMP_ERR_NOERROR;
 }
@@ -1759,6 +1797,39 @@ test_main(void)
                 snmp_close(cli_ss);
         }
 
+        /*
+         * 2f-2. Dynamic (non-FIXED) trigger with NULL session must never fall
+         *       back to the default query session when sampled.
+         */
+        cli_ss = _t131_open_cb_client(ag_srv);
+        trow = mteTrigger_createEntry("o131", "trig_no_sess", 0);
+        if (trow && trow->data && cli_ss) {
+            extern void mteTrigger_run(unsigned int, void *);
+            static const oid d_val_oid[] = { 1, 3, 6, 1, 99, 98, 81, 0 };
+
+            trig = (struct mteTrigger *)trow->data;
+            memcpy(trig->mteTriggerValueID, d_val_oid, sizeof(d_val_oid));
+            trig->mteTriggerValueID_len = OID_LENGTH(d_val_oid);
+            trig->mteTriggerTest = MTE_TRIGGER_EXISTENCE;
+            trig->session = NULL;
+            trig->flags |= MTE_TRIGGER_FLAG_ENABLED | MTE_TRIGGER_FLAG_ACTIVE |
+                           MTE_TRIGGER_FLAG_VALID;
+
+            _t131_srv_calls = 0;
+            netsnmp_query_set_default_session(cli_ss);
+            mteTrigger_run(0, trig);
+            netsnmp_query_set_default_session(NULL);
+            OK(_t131_srv_calls == 0,
+               "dynamic mteTrigger with NULL session refuses default query session");
+            mteTrigger_removeEntry(trow);
+            snmp_close(cli_ss);
+        } else {
+            if (trow)
+                mteTrigger_removeEntry(trow);
+            if (cli_ss)
+                snmp_close(cli_ss);
+        }
+
 #if defined(USING_DISMAN_EVENT_MTETRIGGERTABLE_MODULE) && \
     defined(USING_DISMAN_EVENT_MTETRIGGERCONF_MODULE) && \
     defined(USING_DISMAN_EVENT_MTEEVENTTABLE_MODULE) && \
@@ -1782,75 +1853,63 @@ test_main(void)
             };
             static const oid trig_cmt_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 2, 1, 3,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'u', 'a', 'f'
             };
             static const oid trig_del_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 2, 1, 15,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'd', 'e', 'l'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'd', 'e', 'l'
             };
 #ifdef USING_DISMAN_EVENT_MTETRIGGERDELTATABLE_MODULE
             static const oid trig_dwild_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 3, 1, 2,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'u', 'a', 'f'
             };
 #endif
 #ifdef USING_DISMAN_EVENT_MTETRIGGEREXISTENCETABLE_MODULE
             static const oid trig_eobj_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 4, 1, 4,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'u', 'a', 'f'
             };
 #endif
 #ifdef USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE
             static const oid trig_bval_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 5, 1, 2,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'u', 'a', 'f'
             };
 #endif
 #ifdef USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE
             static const oid trig_trise_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 2, 6, 1, 2,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                't', 'r', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 't', 'r', '_', 'u', 'a', 'f'
             };
 #endif
             static const oid ev_ena_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 4, 2, 1, 4,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                'e', 'v', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 'e', 'v', '_', 'u', 'a', 'f'
             };
             static const oid ev_del_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 4, 2, 1, 5,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                'e', 'v', '_', 'd', 'e', 'l'
+                4, 'o', '1', '3', '1', 'e', 'v', '_', 'd', 'e', 'l'
             };
 #ifdef USING_DISMAN_EVENT_MTEEVENTNOTIFICATIONTABLE_MODULE
             static const oid ev_nobj_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 4, 3, 1, 3,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                'e', 'v', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 'e', 'v', '_', 'u', 'a', 'f'
             };
 #endif
 #ifdef USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE
             static const oid ev_sval_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 4, 4, 1, 3,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                'e', 'v', '_', 'u', 'a', 'f'
+                4, 'o', '1', '3', '1', 'e', 'v', '_', 'u', 'a', 'f'
             };
 #endif
             static const oid ob_wild_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 3, 1, 1, 4,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                6, 'o', 'b', '_', 'u', 'a', 'f', 1
+                4, 'o', '1', '3', '1', 6, 'o', 'b', '_', 'u', 'a', 'f', 1
             };
             static const oid ob_del_oid[] = {
                 1, 3, 6, 1, 2, 1, 88, 1, 3, 1, 1, 5,
-                10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
-                6, 'o', 'b', '_', 'd', 'e', 'l', 1
+                4, 'o', '1', '3', '1', 6, 'o', 'b', '_', 'd', 'e', 'l', 1
             };
             char tr_uaf_name[] = "tr_uaf";
             char tr_del_name[] = "tr_del";
@@ -1861,7 +1920,7 @@ test_main(void)
             struct mteObject *ob_u = NULL, *ob_d = NULL;
             netsnmp_pdu *mpdu;
             netsnmp_agent_session *masp;
-            long val_reconf = 2, val_tv = TV_TRUE, val_dest = RS_DESTROY;
+            long val_reconf = 3, val_tv = TV_TRUE, val_dest = RS_DESTROY;
 #if defined(USING_DISMAN_EVENT_MTETRIGGERBOOLEANTABLE_MODULE) || \
     defined(USING_DISMAN_EVENT_MTETRIGGERTHRESHOLDTABLE_MODULE) || \
     defined(USING_DISMAN_EVENT_MTEEVENTSETTABLE_MODULE)
@@ -1906,11 +1965,95 @@ test_main(void)
                "registered trigger scalar for DisMan Event COMMIT test");
 
             trow_u = mteTrigger_createEntry("snmpd.conf", tr_uaf_name, 1);
-            trow_d = mteTrigger_createEntry("snmpd.conf", tr_del_name, 1);
             erow_u = mteEvent_createEntry("snmpd.conf", "ev_uaf", 1);
-            erow_d = mteEvent_createEntry("snmpd.conf", "ev_del", 1);
-            orow_u = mteObjects_createEntry("snmpd.conf", "ob_uaf", 1, 1);
-            orow_d = mteObjects_createEntry("snmpd.conf", "ob_del", 1, 1);
+            trow_d = mteTrigger_createEntry("o131", tr_del_name, 0);
+            if (trow_u && trow_u->data && erow_u && trow_d) {
+                static const oid fx_cmt_oid[] = {
+                    1, 3, 6, 1, 2, 1, 88, 1, 2, 2, 1, 3,
+                    10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
+                    't', 'r', '_', 'u', 'a', 'f'
+                };
+                static const oid rs_own_oid[] = {
+                    1, 3, 6, 1, 2, 1, 88, 1, 2, 2, 1, 15,
+                    6, '_', 's', 'n', 'm', 'p', 'd', 'r', 's', 'v'
+                };
+                netsnmp_pdu *fpdu;
+                netsnmp_agent_session *fasp;
+                long v_cgo = RS_CREATEANDWAIT;
+
+                ((struct mteTrigger *)trow_u->data)->flags |=
+                    MTE_TRIGGER_FLAG_VALID;
+                fpdu = snmp_pdu_create(SNMP_MSG_SET);
+                if (fpdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                    fpdu->version = SNMP_VERSION_3;
+#else
+                    fpdu->version = SNMP_VERSION_2c;
+#endif
+                    fpdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                    snmp_pdu_add_variable(fpdu, fx_cmt_oid,
+                                          OID_LENGTH(fx_cmt_oid),
+                                          ASN_OCTET_STR, "bad", 3);
+                    fasp = init_agent_snmp_session(NULL, fpdu);
+                    snmp_free_pdu(fpdu);
+                } else {
+                    fasp = NULL;
+                }
+                if (fasp) {
+                    int frc = handle_pdu(fasp);
+                    OK(frc == SNMP_ERR_NOTWRITABLE &&
+                       fasp->status == SNMP_ERR_NOTWRITABLE,
+                       "mteTriggerTable RESERVE1 rejects FIXED row with NOTWRITABLE");
+                    if (netsnmp_processing_set == fasp)
+                        netsnmp_processing_set = NULL;
+                    free_agent_snmp_session(fasp);
+                } else {
+                    OK(0, "setup FIXED mteTriggerTable rejection test");
+                }
+
+                fpdu = snmp_pdu_create(SNMP_MSG_SET);
+                if (fpdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                    fpdu->version = SNMP_VERSION_3;
+#else
+                    fpdu->version = SNMP_VERSION_2c;
+#endif
+                    fpdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                    snmp_pdu_add_variable(fpdu, rs_own_oid,
+                                          OID_LENGTH(rs_own_oid),
+                                          ASN_INTEGER, &v_cgo, sizeof(v_cgo));
+                    fasp = init_agent_snmp_session(NULL, fpdu);
+                    snmp_free_pdu(fpdu);
+                } else {
+                    fasp = NULL;
+                }
+                if (fasp) {
+                    int frc = handle_pdu(fasp);
+                    OK(frc == SNMP_ERR_NOACCESS &&
+                       fasp->status == SNMP_ERR_NOACCESS,
+                       "mteTriggerTable RESERVE2 rejects _snmpd owner with NOACCESS");
+                    if (netsnmp_processing_set == fasp)
+                        netsnmp_processing_set = NULL;
+                    free_agent_snmp_session(fasp);
+                } else {
+                    OK(0, "setup reserved owner mteTriggerTable test");
+                }
+            }
+            snmp_call_callbacks(SNMP_CALLBACK_APPLICATION,
+                                SNMPD_CALLBACK_PRE_UPDATE_CONFIG, NULL);
+            OK(netsnmp_tdata_row_first(trigger_table_data) == trow_d &&
+               netsnmp_tdata_row_next(trigger_table_data, trow_d) == NULL &&
+               netsnmp_tdata_row_first(event_table_data) == NULL,
+               "PRE_UPDATE_CONFIG clears snmpd.conf trigger/event rows cleanly");
+            if (trow_d)
+                mteTrigger_removeEntry(trow_d);
+
+            trow_u = mteTrigger_createEntry("o131", tr_uaf_name, 0);
+            trow_d = mteTrigger_createEntry("o131", tr_del_name, 0);
+            erow_u = mteEvent_createEntry("o131", "ev_uaf", 0);
+            erow_d = mteEvent_createEntry("o131", "ev_del", 0);
+            orow_u = mteObjects_createEntry("o131", "ob_uaf", 1, 0);
+            orow_d = mteObjects_createEntry("o131", "ob_del", 1, 0);
             if (trow_u && trow_u->data && trow_d && trow_d->data &&
                 erow_u && erow_u->data && erow_d && erow_d->data &&
                 orow_u && orow_u->data && orow_d && orow_d->data) {
@@ -2013,13 +2156,7 @@ test_main(void)
                     if (netsnmp_processing_set == masp)
                         netsnmp_processing_set = NULL;
                     free_agent_snmp_session(masp);
-                    /*
-                     * Preexisting clear_mteOTable unlinks and deletes rows
-                     * without freeing row->data (clear_mteETable now uses
-                     * mteEvent_removeEntry()).
-                     */
-                    free(ob_u);
-                    free(ob_d);
+                    /* All o131 rows cleaned by callback and RS_DESTROY */
                 } else {
                     OK(0, "setup DisMan Event PRE_UPDATE_CONFIG COMMIT test");
                     mteTrigger_removeEntry(trow_u);

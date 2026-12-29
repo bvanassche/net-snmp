@@ -16,6 +16,7 @@
 #include <ctype.h>
 
 netsnmp_feature_require(iquery);
+netsnmp_feature_require(mtetrigger_removeentry);
 
 /** Initializes the mteTriggerConf module */
 void
@@ -412,6 +413,10 @@ parse_mteMonitor(const char *token, const char *line)
     
             case 'u':   /*  user */
                 cp     = copy_nword_const(cp, buf, SPRINT_MAX_LEN);
+                if (flags & MTE_TRIGGER_FLAG_OWN_SESSION) {
+                    netsnmp_iquery_close_session(&sess);
+                    flags &= ~MTE_TRIGGER_FLAG_OWN_SESSION;
+                }
                 sess   = netsnmp_iquery_user_session(buf);
                 if (NULL == sess) {
                     snmp_log(LOG_ERR, "user name %s not found\n", buf);
@@ -419,6 +424,7 @@ parse_mteMonitor(const char *token, const char *line)
                     mteObjects_removeEntries( "snmpd.conf", tname );
                     return;
                 }
+                flags |= MTE_TRIGGER_FLAG_OWN_SESSION;
                 break;
             }
         } else {
@@ -540,6 +546,8 @@ parse_mteMonitor(const char *token, const char *line)
     entry = _find_typed_mteTrigger_entry( "snmpd.conf", tname+2, test );
     if (!entry) {
         /* mteObjects_removeEntries( "snmpd.conf", tname ); */
+        if (flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&sess);
         return;
     }
 
@@ -558,6 +566,8 @@ parse_mteMonitor(const char *token, const char *line)
         snmp_log(LOG_ERR, "trigger OID: %s\n", oid_name_buf);
         config_perror("unknown monitor OID");
         mteObjects_removeEntries( "snmpd.conf", tname );
+        if (flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&sess);
         return;
     }
     entry->session               = sess;
@@ -921,17 +931,39 @@ parse_mteTTable(const char *token, char *line)
     entry = _find_mteTrigger_entry( owner, tname );
     if (!entry)
         return;
+    if (entry->flags & MTE_TRIGGER_FLAG_FIXED) {
+        config_perror("cannot overwrite fixed trigger entry");
+        return;
+    }
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, tname));
+
+    mteTrigger_disable(entry);
+    if (entry->flags & MTE_TRIGGER_FLAG_OWN_SESSION)
+        netsnmp_iquery_close_session(&entry->session);
+    else
+        entry->session = NULL;
+    entry->mteTriggerTest = 0;
+    entry->flags &= ~(MTE_TRIGGER_FLAG_DELTA | MTE_TRIGGER_FLAG_VWILD |
+                      MTE_TRIGGER_FLAG_CWILD | MTE_TRIGGER_FLAG_ENABLED |
+                      MTE_TRIGGER_FLAG_ACTIVE | MTE_TRIGGER_FLAG_OWN_SESSION |
+                      MTE_TRIGGER_FLAG_NO_OWNER | MTE_TRIGGER_FLAG_VALID);
     
     /*
      * Read in the accessible (trigger-independent) column values.
      */
     line = _parse_mteTCols( line, entry, 0 );
-    /*
-     * XXX - Will need to read in the 'iquery' access information
-     */
+    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                 MTE_TRIGGER_FLAG_OWN_SESSION,
+                                 MTE_TRIGGER_FLAG_NO_OWNER);
     entry->flags |= MTE_TRIGGER_FLAG_VALID;
+    if (!(entry->flags & MTE_TRIGGER_FLAG_NO_OWNER) &&
+        (entry->flags & MTE_TRIGGER_FLAG_ENABLED) &&
+        (entry->flags & MTE_TRIGGER_FLAG_ACTIVE)) {
+        snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                               SNMP_CALLBACK_POST_READ_CONFIG,
+                               _mteTrigger_callback_enable, entry);
+    }
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -1087,6 +1119,8 @@ parse_mteTExTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_EXISTENCE;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
+    if (!entry->session)
+        entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -1175,6 +1209,8 @@ parse_mteTBlTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_BOOLEAN;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
+    if (!entry->session)
+        entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -1261,6 +1297,8 @@ parse_mteTThTable(const char *token, char *line)
 
     entry->mteTriggerTest |= MTE_TRIGGER_THRESHOLD;
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
+    if (!entry->session)
+        entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -1312,6 +1350,8 @@ parse_mteTriggerTable(const char *token, char *line)
      *   XXX - TODO
      */
     entry->flags          |= MTE_TRIGGER_FLAG_VALID;
+    if (!entry->session)
+        entry->flags      |= MTE_TRIGGER_FLAG_NO_OWNER;
 
     /* XXX - mte_enable_trigger();  ??? */
     DEBUGMSG(("disman:event:conf", "\n"));
@@ -1392,6 +1432,8 @@ _format_mteTTable(void *ctx, char *buf, size_t len)
                                           MTE_TRIGGER_FLAG_CWILD |
                                           MTE_TRIGGER_FLAG_ENABLED |
                                           MTE_TRIGGER_FLAG_ACTIVE));
+    if (cptr && entry->session)
+        cptr = netsnmp_iquery_store_session(cptr, buf + len, entry->session);
     return cptr;
 }
 
@@ -1601,18 +1643,25 @@ store_mteTTable(int majorID, int minorID, void *serverarg, void *clientarg)
 int
 clear_mteTTable(int majorID, int minorID, void *serverarg, void *clientarg)
 {
-    netsnmp_tdata_row *row;
-   
-    while (( row = netsnmp_tdata_row_first( trigger_table_data ))) {
-        struct mteTrigger *entry = (struct mteTrigger *)
-            netsnmp_tdata_remove_and_delete_row(trigger_table_data, row);
-        if (entry) {
-            /* Remove from the callbacks list and disable triggers */
-            snmp_unregister_callback( SNMP_CALLBACK_LIBRARY,
-                                      SNMP_CALLBACK_POST_READ_CONFIG,
-                                      _mteTrigger_callback_enable, entry, 0 ); 
-            mteTrigger_release(entry);
-        }
+    netsnmp_tdata_row    *row;
+    netsnmp_variable_list owner_var;
+
+    if (!trigger_table_data)
+        return SNMPERR_SUCCESS;
+
+    /*
+     * We're only interested in entries set up via the config files
+     */
+    memset(&owner_var, 0, sizeof(netsnmp_variable_list));
+    snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR,
+                             "snmpd.conf", strlen("snmpd.conf"));
+    while ((row = netsnmp_tdata_row_next_byidx(trigger_table_data,
+                                               &owner_var))) {
+        struct mteTrigger *entry = (struct mteTrigger *)row->data;
+
+        if (!entry || strcmp(entry->mteOwner, "snmpd.conf") != 0)
+            break;
+        mteTrigger_removeEntry(row);
     }
     return SNMPERR_SUCCESS;
 }

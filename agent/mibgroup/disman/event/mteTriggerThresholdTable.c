@@ -10,11 +10,13 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include "utilities/iquery.h"
 #include "disman/event/mteTrigger.h"
 #include "disman/event/mteTriggerThresholdTable.h"
 
 netsnmp_feature_require(table_tdata);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_type_and_max_size);
 #endif /* NETSNMP_NO_WRITE_SUPPORT */
 
@@ -201,6 +203,26 @@ mteTriggerThresholdTable_handler(netsnmp_mib_handler *handler,
 
             entry = (struct mteTrigger *) netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && trigger_table_data) {
+                netsnmp_tdata_row *row =
+                    netsnmp_tdata_row_get_byidx(trigger_table_data,
+                                                tinfo->indexes);
+                entry = (struct mteTrigger *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & MTE_TRIGGER_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(
+                    reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                    entry->session, entry->flags,
+                    0,
+                    MTE_TRIGGER_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
+                return SNMP_ERR_NOERROR;
+            }
 
             /*
              * Since the mteTriggerThresholdTable only contains entries for
@@ -391,6 +413,7 @@ mteTriggerThresholdTable_handler(netsnmp_mib_handler *handler,
                 break;
             }
         }
+        snmp_store_needed(NULL);
         break;
 #endif /* !NETSNMP_NO_WRITE_SUPPORT */
 
