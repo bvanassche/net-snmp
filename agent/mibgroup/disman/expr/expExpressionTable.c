@@ -275,6 +275,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 /* XXX - check new expression is syntactically valid */
                 if (ret == SNMP_ERR_NOERROR && request->requestvb->val_len == 0)
                     ret = SNMP_ERR_WRONGLENGTH;
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len > 0 &&
+                    (!request->requestvb->val.string ||
+                     memchr(request->requestvb->val.string, '\0',
+                            request->requestvb->val_len) != NULL))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
@@ -290,6 +296,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             case COLUMN_EXPEXPRESSIONCOMMENT:
                 ret = netsnmp_check_vb_type_and_max_size(
                           request->requestvb, ASN_OCTET_STR, EXP_STR2_LEN);
+                if (ret == SNMP_ERR_NOERROR &&
+                    request->requestvb->val_len > 0 &&
+                    (!request->requestvb->val.string ||
+                     memchr(request->requestvb->val.string, '\0',
+                            request->requestvb->val_len) != NULL))
+                    ret = SNMP_ERR_WRONGVALUE;
                 if (ret != SNMP_ERR_NOERROR) {
                     netsnmp_set_request_error(reqinfo, request, ret);
                     return SNMP_ERR_NOERROR;
