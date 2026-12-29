@@ -5,6 +5,8 @@
 #ifndef MTETRIGGEREXISTENCETABLE_H
 #define MTETRIGGEREXISTENCETABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

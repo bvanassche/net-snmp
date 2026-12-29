@@ -1,6 +1,8 @@
 #ifndef MTETRIGGER_H
 #define MTETRIGGER_H
 
+config_require(utilities/iquery);
+
 extern oid    _sysUpTime_instance[];
 extern size_t _sysUpTime_inst_len;
     /*

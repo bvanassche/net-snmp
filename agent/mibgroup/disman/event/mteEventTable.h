@@ -5,6 +5,8 @@
 #ifndef MTEEVENTTABLE_H
 #define MTEEVENTTABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

@@ -5,6 +5,8 @@
 #ifndef MTETRIGGERTHRESHOLDTABLE_H
 #define MTETRIGGERTHRESHOLDTABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

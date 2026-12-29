@@ -5,6 +5,8 @@
 #ifndef MTETRIGGERBOOLEANTABLE_H
 #define MTETRIGGERBOOLEANTABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

@@ -5,6 +5,8 @@
 #ifndef MTEEVENTNOTIFICATIONTABLE_H
 #define MTEEVENTNOTIFICATIONTABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

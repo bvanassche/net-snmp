@@ -1,6 +1,7 @@
 #ifndef MTEOBJECTS_H
 #define MTEOBJECTS_H
 
+config_require(utilities/iquery);
 #include "disman/event/mteTrigger.h"
 
     /*

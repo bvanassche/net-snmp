@@ -5,6 +5,8 @@
 #ifndef MTETRIGGERDELTATABLE_H
 #define MTETRIGGERDELTATABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

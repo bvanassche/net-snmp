@@ -1,6 +1,8 @@
 #ifndef MTEOBJECTSCONF_H
 #define MTEOBJECTSCONF_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */

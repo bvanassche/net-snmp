@@ -5,6 +5,8 @@
 #ifndef MTEOBJECTSTABLE_H
 #define MTEOBJECTSTABLE_H
 
+config_require(utilities/iquery);
+
 /*
  * function declarations 
  */
