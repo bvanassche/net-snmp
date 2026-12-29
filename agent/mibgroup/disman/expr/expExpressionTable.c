@@ -496,6 +496,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 memcpy(entry->expExpression,
                        request->requestvb->val.string,
                        request->requestvb->val_len);
+                entry->config_gen++;
                 expExpression_resetTemporal(entry);
                 expExpression_updatePrefix(entry->expOwner, entry->expName);
                 if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
@@ -506,6 +507,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 break;
             case COLUMN_EXPEXPRESSIONVALUETYPE:
                 entry->expValueType = *request->requestvb->val.integer;
+                entry->config_gen++;
+                if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                    (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                    !(entry->flags & EXP_FLAG_NO_OWNER) &&
+                    entry->expDeltaInterval > 0)
+                    expExpression_enable_deferred(entry);
                 break;
             case COLUMN_EXPEXPRESSIONCOMMENT:
                 memset(entry->expComment, 0, EXP_STR2_LEN+1);
