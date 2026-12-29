@@ -2227,16 +2227,8 @@ run_t126(void)
                                  "evtrunc", 7);
         ovar.next_variable = &nvar;
         crow = netsnmp_tdata_row_get_byidx(event_table_data, &ovar);
-        if (crow && crow->data) {
-            struct mteEvent *ce = (struct mteEvent *)crow->data;
-
-            OK(ce->mteNotification_len != MAX_OID_LEN &&
-               ce->mteSetOID_len != MAX_OID_LEN &&
-               !(ce->flags & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE)),
-               "mteEventConf preserves defaults on truncated lines");
-        } else {
-            OK(0, "mteEventConf created truncated entry");
-        }
+        OK(crow == NULL,
+           "parse_mteETable rejects truncated line without DEF_SESSION");
         while ((crow = netsnmp_tdata_row_first(event_table_data)) != NULL) {
             struct mteEvent *ce =
                 (struct mteEvent *)
@@ -2289,9 +2281,8 @@ run_t126(void)
 
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "obtrunc", 7);
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
-        OK(crow && crow->data &&
-           ((struct mteObject *)crow->data)->mteObjectID_len != MAX_OID_LEN,
-           "parse_mteOTable avoids MAX_OID_LEN on truncated line");
+        OK(crow == NULL,
+           "parse_mteOTable rejects truncated _mteOTable line");
 
         idx = 1;
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "ob1", 3);
@@ -2305,12 +2296,8 @@ run_t126(void)
 
         snmp_set_var_typed_value(&nvar, ASN_OCTET_STR, "objtrunc", 8);
         crow = netsnmp_tdata_row_get_byidx(objects_table_data, &ovar);
-        OK(crow && crow->data &&
-           (((struct mteObject *)crow->data)->flags &
-            MTE_OBJECT_FLAG_WILD) != 0 &&
-           (((struct mteObject *)crow->data)->flags &
-            MTE_OBJECT_FLAG_ACTIVE) == 0,
-           "parse_mteOTable drops missing status column on truncated line");
+        OK(crow == NULL,
+           "parse_mteOTable rejects truncated legacy mteObjectsTable line");
 
         while ((crow = netsnmp_tdata_row_first(objects_table_data)) != NULL) {
             struct mteObject *oe =
@@ -2353,64 +2340,32 @@ run_t126(void)
                                  "trtrunc", 7);
         ovar.next_variable = &nvar;
         crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        if (crow && crow->data) {
-            struct mteTrigger *te = (struct mteTrigger *)crow->data;
-
-            OK(te->mteTriggerValueID_len != MAX_OID_LEN &&
-               te->mteDeltaDiscontID_len != MAX_OID_LEN,
-               "parse_mteT*Table avoids MAX_OID_LEN on truncated lines");
-        } else {
-            OK(0, "parse_mteT*Table created truncated entry");
-        }
+        OK(crow == NULL,
+           "parse_mteTTable rejects truncated line without DEF_SESSION");
 
         snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
                                  "trleg", 5);
         crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        if (crow && crow->data) {
-            struct mteTrigger *rt_trunc = (struct mteTrigger *)crow->data;
-
-            OK((rt_trunc->flags & MTE_TRIGGER_FLAG_ENABLED) != 0 &&
-               (rt_trunc->flags & MTE_TRIGGER_FLAG_ACTIVE) == 0 &&
-               (rt_trunc->flags & MTE_TRIGGER_FLAG_DWILD) == 0,
-               "parse_mteTriggerTable ignores stale tmp on truncated line");
-        } else {
-            OK(0, "parse_mteTriggerTable created truncated entry");
-        }
+        OK(crow == NULL,
+           "parse_mteTriggerTable rejects truncated legacy line");
 
         snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
                                  "tdstr", 5);
         crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        OK(crow && crow->data &&
-           (((struct mteTrigger *)crow->data)->flags &
-            MTE_TRIGGER_FLAG_DWILD) != 0 &&
-           ((struct mteTrigger *)crow->data)->mteDeltaDiscontIDType ==
-           MTE_DELTAD_TTICKS,
-           "parse_mteTDTable preserves DiscontIDType on truncated line");
+        OK(crow == NULL,
+           "parse_mteTDTable rejects truncated line");
 
         snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
                                  "exstr", 5);
         crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-        {
-            netsnmp_tdata_row *lrow;
-            struct mteTrigger *lt = NULL;
+        OK(crow == NULL,
+           "parse_mteTExTable rejects index-only line");
 
-            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
-                                     "trleg", 5);
-            lrow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-            if (lrow && lrow->data)
-                lt = (struct mteTrigger *)lrow->data;
-            OK(crow == NULL && lt != NULL &&
-               lt->mteTExTest == (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT) &&
-               lt->mteTExStartup == (MTE_EXIST_PRESENT | MTE_EXIST_ABSENT),
-               "parse_mteTExTable rejects index-only line and truncated trigger preserves Existence defaults");
-
-            snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
-                                     "blstr", 5);
-            crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
-            OK(crow == NULL && lt != NULL &&
-               lt->mteTBoolComparison == MTE_BOOL_UNEQUAL,
-               "parse_mteTBlTable rejects index-only line and truncated trigger preserves BoolComparison");
-        }
+        snmp_set_var_typed_value(&nvar, ASN_PRIV_IMPLIED_OCTET_STR,
+                                 "blstr", 5);
+        crow = netsnmp_tdata_row_get_byidx(trigger_table_data, &ovar);
+        OK(crow == NULL,
+           "parse_mteTBlTable rejects index-only line");
 
         {
             char hex_owner[128];

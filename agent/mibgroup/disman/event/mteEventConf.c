@@ -13,6 +13,8 @@
 #include "disman/event/mteEvent.h"
 #include "disman/event/mteEventConf.h"
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(mteevent_removeentry);
@@ -420,32 +422,67 @@ parse_setEvent( const char *token, char *line )
 void
 parse_mteETable(const char *token, char *line )
 {
-    char   owner[MTE_STR1_LEN+1];
-    char   ename[MTE_STR1_LEN+1];
-    unsigned int tmp = 0;
+    char              owner[MTE_STR1_LEN+1];
+    char              ename[MTE_STR1_LEN+1];
+    char              comment[MTE_STR2_LEN+1];
+    unsigned int      tmp = 0;
+    long              tmp_flags = 0;
+    netsnmp_session  *tmp_sess = NULL;
     netsnmp_tdata_row *row;
     struct mteEvent  *entry;
-    int    created = 0;
+    int               created = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteEventTable config...  "));
 
     /*
-     * Read in the index information for this entry
-     *  and create a (non-fixed) data structure for it.
+     * Read in the index information for this entry.
      */
-    memset( owner, 0, sizeof(owner));
-    memset( ename, 0, sizeof(ename));
+    memset(owner, 0, sizeof(owner));
+    memset(ename, 0, sizeof(ename));
+    memset(comment, 0, sizeof(comment));
     if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
         mteObjects_read_str(&line, ename, sizeof(ename)) <= 0 ||
-        !line || ename[0] == '\0') {
+        ename[0] == '\0') {
         config_perror("missing event name");
         return;
     }
-    row = _find_or_create_mteEvent_row(owner, ename, &created);
-    if (!row || !row->data)
+    if (!line) {
+        config_perror("invalid specification for mteEventTable");
         return;
+    }
+    line = skip_white(line);
+    if (!line ||
+        mteObjects_read_str(&line, comment, sizeof(comment)) <= 0) {
+        config_perror("invalid specification for mteEventComment");
+        return;
+    }
+    if (!mteObjects_read_uint(&line, &tmp)) {
+        config_perror("invalid specification for mteEventTable");
+        return;
+    }
+    tmp_flags |= (tmp & (MTE_EVENT_FLAG_ENABLED | MTE_EVENT_FLAG_ACTIVE));
+    line = netsnmp_iquery_parse_session(line, &tmp_sess, &tmp_flags,
+                                        MTE_EVENT_FLAG_OWN_SESSION,
+                                        MTE_EVENT_FLAG_NO_OWNER);
+    if (line)
+        line = skip_white(line);
+    if (line && *line) {
+        if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&tmp_sess);
+        config_perror("invalid trailing data in _mteETable");
+        return;
+    }
+
+    row = _find_or_create_mteEvent_row(owner, ename, &created);
+    if (!row || !row->data) {
+        if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&tmp_sess);
+        return;
+    }
     entry = (struct mteEvent *)row->data;
     if (entry->flags & MTE_EVENT_FLAG_FIXED) {
+        if (tmp_flags & MTE_EVENT_FLAG_OWN_SESSION)
+            netsnmp_iquery_close_session(&tmp_sess);
         config_perror("cannot overwrite fixed event entry");
         return;
     }
@@ -461,31 +498,9 @@ parse_mteETable(const char *token, char *line )
                       MTE_EVENT_FLAG_OWN_SESSION | MTE_EVENT_FLAG_NO_OWNER |
                       MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD |
                       MTE_EVENT_FLAG_VALID);
-    memset(entry->mteEventComment, 0, sizeof(entry->mteEventComment));
-
-    /*
-     * Read in the accessible (event-independent) column values.
-     */
-    if (line && mteObjects_read_str(&line, entry->mteEventComment,
-                                    sizeof(entry->mteEventComment)) < 0) {
-        config_perror("invalid specification for mteEventComment");
-        if (created)
-            mteEvent_removeEntry(row);
-        return;
-    }
-    /*
-     * Skip the mteEventAction field, and note that the
-     *   boolean values are combined into a single field.
-     */
-    if (line) {
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp &
-            (MTE_EVENT_FLAG_ENABLED|MTE_EVENT_FLAG_ACTIVE));
-    }
-    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
-                                 MTE_EVENT_FLAG_OWN_SESSION,
-                                 MTE_EVENT_FLAG_NO_OWNER);
-    entry->flags |= MTE_EVENT_FLAG_VALID;
+    memcpy(entry->mteEventComment, comment, sizeof(entry->mteEventComment));
+    entry->session = tmp_sess;
+    entry->flags |= tmp_flags | MTE_EVENT_FLAG_VALID;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }
@@ -494,27 +509,44 @@ parse_mteETable(const char *token, char *line )
 void
 parse_mteENotTable(const char *token, char *line)
 {
-    char   owner[MTE_STR1_LEN+1];
-    char   ename[MTE_STR1_LEN+1];
-    void  *vp;
+    char              owner[MTE_STR1_LEN+1];
+    char              ename[MTE_STR1_LEN+1];
+    oid               not_oid[MAX_OID_LEN];
+    size_t            not_oid_len = 0;
+    char              not_owner[MTE_STR1_LEN+1];
+    char              not_objects[MTE_STR1_LEN+1];
     netsnmp_tdata_row *row;
     struct mteEvent  *entry;
-    int    created = 0;
+    int               created = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteENotifyTable config...  "));
 
     /*
-     * Read in the index information for this entry
-     *  and create a (non-fixed) data structure for it.
+     * Read in the index information for this entry.
      */
-    memset( owner, 0, sizeof(owner));
-    memset( ename, 0, sizeof(ename));
+    memset(owner, 0, sizeof(owner));
+    memset(ename, 0, sizeof(ename));
     if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
         mteObjects_read_str(&line, ename, sizeof(ename)) <= 0 ||
-        !line || ename[0] == '\0') {
+        ename[0] == '\0') {
         config_perror("missing event name");
         return;
     }
+    if (!line) {
+        config_perror("invalid specification for mteEventNotificationTable");
+        return;
+    }
+
+    memset(not_owner, 0, sizeof(not_owner));
+    memset(not_objects, 0, sizeof(not_objects));
+    if (!mteObjects_read_oid(&line, not_oid, &not_oid_len, 1) ||
+        mteObjects_read_str(&line, not_owner, sizeof(not_owner)) <= 0 ||
+        mteObjects_read_str(&line, not_objects, sizeof(not_objects)) <= 0 ||
+        (line && (line = skip_white(line)) != NULL && *line != '\0')) {
+        config_perror("invalid specification for mteEventNotificationTable");
+        return;
+    }
+
     row = _find_or_create_mteEvent_row(owner, ename, &created);
     if (!row || !row->data)
         return;
@@ -526,33 +558,10 @@ parse_mteENotTable(const char *token, char *line)
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
-    /*
-     * Read in the accessible column values.
-     */
-    if (line) {
-        memset(entry->mteNotification, 0, sizeof(entry->mteNotification));
-        entry->mteNotification_len = MAX_OID_LEN;
-        vp = entry->mteNotification;
-        line  = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                     &entry->mteNotification_len);
-    }
-    memset(entry->mteNotifyOwner, 0, sizeof(entry->mteNotifyOwner));
-    if (line && mteObjects_read_str(&line, entry->mteNotifyOwner,
-                                    sizeof(entry->mteNotifyOwner)) < 0) {
-        config_perror("invalid specification for mteNotifyOwner");
-        if (created)
-            mteEvent_removeEntry(row);
-        return;
-    }
-    memset(entry->mteNotifyObjects, 0, sizeof(entry->mteNotifyObjects));
-    if (line && mteObjects_read_str(&line, entry->mteNotifyObjects,
-                                    sizeof(entry->mteNotifyObjects)) < 0) {
-        config_perror("invalid specification for mteNotifyObjects");
-        if (created)
-            mteEvent_removeEntry(row);
-        return;
-    }
-
+    memcpy(entry->mteNotification, not_oid, sizeof(entry->mteNotification));
+    entry->mteNotification_len = not_oid_len;
+    memcpy(entry->mteNotifyOwner, not_owner, sizeof(entry->mteNotifyOwner));
+    memcpy(entry->mteNotifyObjects, not_objects, sizeof(entry->mteNotifyObjects));
     entry->mteEventActions |= MTE_EVENT_NOTIFICATION;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
     if (!entry->session)
@@ -565,28 +574,48 @@ parse_mteENotTable(const char *token, char *line)
 void
 parse_mteESetTable(const char *token, char *line)
 {
-    char   owner[MTE_STR1_LEN+1];
-    char   ename[MTE_STR1_LEN+1];
-    void  *vp;
-    unsigned int tmp = 0;
+    char              owner[MTE_STR1_LEN+1];
+    char              ename[MTE_STR1_LEN+1];
+    oid               set_oid[MAX_OID_LEN];
+    size_t            set_oid_len = 0;
+    long              set_val = 0;
+    char              set_target[MTE_STR2_LEN+1];
+    char              set_ctx[MTE_STR2_LEN+1];
+    unsigned int      tmp = 0;
     netsnmp_tdata_row *row;
     struct mteEvent  *entry;
-    int    created = 0;
+    int               created = 0;
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteESetTable config...  "));
 
     /*
-     * Read in the index information for this entry
-     *  and create a (non-fixed) data structure for it.
+     * Read in the index information for this entry.
      */
-    memset( owner, 0, sizeof(owner));
-    memset( ename, 0, sizeof(ename));
+    memset(owner, 0, sizeof(owner));
+    memset(ename, 0, sizeof(ename));
     if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
         mteObjects_read_str(&line, ename, sizeof(ename)) <= 0 ||
-        !line || ename[0] == '\0') {
+        ename[0] == '\0') {
         config_perror("missing event name");
         return;
     }
+    if (!line) {
+        config_perror("invalid specification for mteEventSetTable");
+        return;
+    }
+
+    memset(set_target, 0, sizeof(set_target));
+    memset(set_ctx, 0, sizeof(set_ctx));
+    if (!mteObjects_read_oid(&line, set_oid, &set_oid_len, 1) ||
+        !mteObjects_read_long(&line, &set_val) ||
+        mteObjects_read_str(&line, set_target, sizeof(set_target)) <= 0 ||
+        mteObjects_read_str(&line, set_ctx, sizeof(set_ctx)) <= 0 ||
+        !mteObjects_read_uint(&line, &tmp) ||
+        (line && (line = skip_white(line)) != NULL && *line != '\0')) {
+        config_perror("invalid specification for mteEventSetTable");
+        return;
+    }
+
     row = _find_or_create_mteEvent_row(owner, ename, &created);
     if (!row || !row->data)
         return;
@@ -598,40 +627,13 @@ parse_mteESetTable(const char *token, char *line)
 
     DEBUGMSG(("disman:event:conf", "(%s, %s) ", owner, ename));
 
-    /*
-     * Read in the accessible column values.
-     */
-    if (line) {
-        memset(entry->mteSetOID, 0, sizeof(entry->mteSetOID));
-        entry->mteSetOID_len = MAX_OID_LEN;
-        vp = entry->mteSetOID;
-        line  = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                     &entry->mteSetOID_len);
-    }
-    line  = read_config_read_data_long(line, &entry->mteSetValue);
-
-    memset(entry->mteSetTarget, 0, sizeof(entry->mteSetTarget));
-    if (line && mteObjects_read_str(&line, entry->mteSetTarget,
-                                    sizeof(entry->mteSetTarget)) < 0) {
-        config_perror("invalid specification for mteSetTarget");
-        if (created)
-            mteEvent_removeEntry(row);
-        return;
-    }
-    memset(entry->mteSetContext, 0, sizeof(entry->mteSetContext));
-    if (line && mteObjects_read_str(&line, entry->mteSetContext,
-                                    sizeof(entry->mteSetContext)) < 0) {
-        config_perror("invalid specification for mteSetContext");
-        if (created)
-            mteEvent_removeEntry(row);
-        return;
-    }
+    memcpy(entry->mteSetOID, set_oid, sizeof(entry->mteSetOID));
+    entry->mteSetOID_len = set_oid_len;
+    entry->mteSetValue = set_val;
+    memcpy(entry->mteSetTarget, set_target, sizeof(entry->mteSetTarget));
+    memcpy(entry->mteSetContext, set_ctx, sizeof(entry->mteSetContext));
     entry->flags &= ~(MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD);
-    if (line) {
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
-    }
-
+    entry->flags |= (tmp & (MTE_SET_FLAG_OBJWILD | MTE_SET_FLAG_CTXWILD));
     entry->mteEventActions |= MTE_EVENT_SET;
     entry->flags           |= MTE_EVENT_FLAG_VALID;
     if (!entry->session)

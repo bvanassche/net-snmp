@@ -580,6 +580,86 @@ mteObjects_read_str(char **linep, char *buf, size_t buf_size)
     return ret;
 }
 
+int
+mteObjects_read_uint(char **linep, unsigned int *valp)
+{
+    char         *tok, *endp = NULL;
+    unsigned long parsed;
+
+    *valp = 0;
+    if (!linep || !*linep)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !isdigit((unsigned char)*tok)) {
+        *linep = NULL;
+        return 0;
+    }
+    errno = 0;
+    parsed = strtoul(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char)*endp)) ||
+        parsed > UINT_MAX) {
+        *linep = NULL;
+        return 0;
+    }
+    *valp = (unsigned int)parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+int
+mteObjects_read_long(char **linep, long *valp)
+{
+    char *tok, *endp = NULL;
+    long  parsed;
+
+    *valp = 0;
+    if (!linep || !*linep)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok ||
+        !(isdigit((unsigned char)*tok) ||
+          (*tok == '-' && isdigit((unsigned char)tok[1])))) {
+        *linep = NULL;
+        return 0;
+    }
+    errno = 0;
+    parsed = strtol(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char)*endp))) {
+        *linep = NULL;
+        return 0;
+    }
+    *valp = parsed;
+    *linep = skip_white(endp);
+    return 1;
+}
+
+int
+mteObjects_read_oid(char **linep, oid *buf, size_t *len, int allow_null)
+{
+    char *tok;
+    void *vp = buf;
+
+    if (!linep || !*linep)
+        return 0;
+    tok = skip_white(*linep);
+    if (!tok || !*tok) {
+        *linep = NULL;
+        return 0;
+    }
+    memset(buf, 0, MAX_OID_LEN * sizeof(oid));
+    *len = MAX_OID_LEN;
+    *linep = read_config_read_data(ASN_OBJECT_ID, tok, &vp, len);
+    if (*len == 0 &&
+        !(allow_null && strncmp(tok, "NULL", 4) == 0 &&
+          (tok[4] == '\0' || isspace((unsigned char)tok[4])))) {
+        *linep = NULL;
+        return 0;
+    }
+    return 1;
+}
+
 /*
  * Converts a configuration token into an integer. Returns 1 upon success and
  * 0 if the token is empty, out of range or has trailing characters.

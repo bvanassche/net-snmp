@@ -66,6 +66,9 @@ int  mteObjects_internal_vblist( netsnmp_variable_list *vblist,
                                  char *oname,   struct mteTrigger *trigger,
                                  netsnmp_session *s);
 int  mteObjects_read_str(char **linep, char *buf, size_t buf_size);
+int  mteObjects_read_uint(char **linep, unsigned int *valp);
+int  mteObjects_read_long(char **linep, long *valp);
+int  mteObjects_read_oid(char **linep, oid *buf, size_t *len, int allow_null);
 int  mteObjects_parse_long(const char *arg, long *val);
 
 #endif                          /* MTEOBJECTS_H */

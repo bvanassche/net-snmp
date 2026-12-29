@@ -69,47 +69,101 @@ shutdown_mteObjectsConf(void)
 void
 parse_mteOTable(const char *token, char *line)
 {
-    char   owner[MTE_STR1_LEN+1];
-    char   oname[MTE_STR1_LEN+1];
-    void  *vp;
-    u_long index = 0;
-    unsigned int tmpint = 0;
-    size_t len = 0;
-    int    flags_ok = 0;
+    char              owner[MTE_STR1_LEN+1];
+    char              oname[MTE_STR1_LEN+1];
+    unsigned int      index = 0;
+    unsigned int      tmpint = 0;
+    struct mteObject  tmp;
     netsnmp_tdata_row *row;
     struct mteObject  *entry;
+    int               is_legacy = (strcasecmp(token, "mteObjectsTable") == 0);
 
     DEBUGMSGTL(("disman:event:conf", "Parsing mteObjectTable config...  "));
 
     /*
-     * Read in the index information for this entry
-     *  and create a (non-fixed) data structure for it.
+     * Read in the index information for this entry.
      */
-    memset( owner, 0, sizeof(owner));
-    memset( oname, 0, sizeof(oname));
+    memset(owner, 0, sizeof(owner));
+    memset(oname, 0, sizeof(oname));
     if (mteObjects_read_str(&line, owner, sizeof(owner)) <= 0 ||
-        mteObjects_read_str(&line, oname, sizeof(oname)) <= 0) {
-        config_perror("invalid mteObjectsTable index");
-        return;
-    }
-    line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &index);
-    if (!line || oname[0] == '\0' || index == 0) {
+        mteObjects_read_str(&line, oname, sizeof(oname)) <= 0 ||
+        !mteObjects_read_uint(&line, &index) || oname[0] == '\0' ||
+        index == 0) {
         config_perror("invalid mteObjectsTable index");
         return;
     }
 
-    DEBUGMSG(("disman:event:conf", "(%s, %s, %lu) ", owner, oname, index));
+    DEBUGMSG(("disman:event:conf", "(%s, %s, %u) ", owner, oname, index));
+
+    memset(&tmp, 0, sizeof(tmp));
+    if (!mteObjects_read_oid(&line, tmp.mteObjectID, &tmp.mteObjectID_len, 0)) {
+        config_perror("invalid mteObjectsID");
+        return;
+    }
+
+    if (is_legacy) {
+        /*
+         * The previous Event-MIB implementation saved
+         *   these fields as separate (integer) values
+         * Accept this (for backwards compatibility)
+         */
+        if (!mteObjects_read_uint(&line, &tmpint)) {
+            config_perror("invalid mteObjectsIDWildcard");
+            return;
+        }
+        if (tmpint == TV_TRUE)
+            tmp.flags |= MTE_OBJECT_FLAG_WILD;
+        if (!mteObjects_read_uint(&line, &tmpint)) {
+            config_perror("invalid mteObjectsEntryStatus");
+            return;
+        }
+        if (tmpint == RS_ACTIVE)
+            tmp.flags |= MTE_OBJECT_FLAG_ACTIVE;
+        if (line && (line = skip_white(line)) != NULL && *line != '\0') {
+            config_perror("invalid trailing data in mteObjectsTable");
+            return;
+        }
+        tmp.flags |= MTE_OBJECT_FLAG_DEF_SESSION;
+    } else {
+        /*
+         * This implementation saves the (relevant) flag bits directly
+         */
+        if (!mteObjects_read_uint(&line, &tmpint)) {
+            config_perror("invalid mteObjects flags");
+            return;
+        }
+        if (tmpint & MTE_OBJECT_FLAG_WILD)
+            tmp.flags |= MTE_OBJECT_FLAG_WILD;
+        if (tmpint & MTE_OBJECT_FLAG_ACTIVE)
+            tmp.flags |= MTE_OBJECT_FLAG_ACTIVE;
+        if (!line || !*line)
+            tmp.flags |= MTE_OBJECT_FLAG_DEF_SESSION;
+        else {
+            line = netsnmp_iquery_parse_session(line, &tmp.session, &tmp.flags,
+                                                MTE_OBJECT_FLAG_OWN_SESSION,
+                                                MTE_OBJECT_FLAG_NO_OWNER);
+            if (line)
+                line = skip_white(line);
+            if (line && *line) {
+                if (tmp.flags & MTE_OBJECT_FLAG_OWN_SESSION)
+                    netsnmp_iquery_close_session(&tmp.session);
+                config_perror("invalid trailing data in _mteOTable");
+                return;
+            }
+        }
+    }
 
     row = NULL;
     if (objects_table_data) {
         netsnmp_variable_list owner_var, oname_var, idx_var;
+        u_long                idx_ul = index;
 
         memset(&owner_var, 0, sizeof(owner_var));
         memset(&oname_var, 0, sizeof(oname_var));
         memset(&idx_var, 0, sizeof(idx_var));
         snmp_set_var_typed_value(&owner_var, ASN_OCTET_STR, owner, strlen(owner));
         snmp_set_var_typed_value(&oname_var, ASN_OCTET_STR, oname, strlen(oname));
-        snmp_set_var_typed_value(&idx_var, ASN_UNSIGNED, &index, sizeof(u_long));
+        snmp_set_var_typed_value(&idx_var, ASN_UNSIGNED, &idx_ul, sizeof(idx_ul));
         owner_var.next_variable = &oname_var;
         oname_var.next_variable = &idx_var;
         row = netsnmp_tdata_row_get_byidx(objects_table_data, &owner_var);
@@ -120,6 +174,8 @@ parse_mteOTable(const char *token, char *line)
     if (row && row->data) {
         entry = (struct mteObject *)row->data;
         if (entry->flags & MTE_OBJECT_FLAG_FIXED) {
+            if (tmp.flags & MTE_OBJECT_FLAG_OWN_SESSION)
+                netsnmp_iquery_close_session(&tmp.session);
             config_perror("cannot overwrite fixed mteObjects entry");
             return;
         }
@@ -127,8 +183,6 @@ parse_mteOTable(const char *token, char *line)
             netsnmp_iquery_close_session(&entry->session);
         else
             entry->session = NULL;
-        memset(entry->mteObjectID, 0, sizeof(entry->mteObjectID));
-        entry->mteObjectID_len = 2;
         entry->flags &= ~(MTE_OBJECT_FLAG_WILD | MTE_OBJECT_FLAG_ACTIVE |
                           MTE_OBJECT_FLAG_VALID |
                           MTE_OBJECT_FLAG_OWN_SESSION |
@@ -137,79 +191,18 @@ parse_mteOTable(const char *token, char *line)
     } else {
         row = mteObjects_createEntry(owner, oname, index, 0);
         if (!row || !row->data) {
+            if (tmp.flags & MTE_OBJECT_FLAG_OWN_SESSION)
+                netsnmp_iquery_close_session(&tmp.session);
             config_perror("create mteObjects entry failure");
             return;
         }
-    }
-    /* entry = (struct mteObject *)netsnmp_tdata_row_entry( row ); */
-    entry = (struct mteObject *)row->data;
-
-    
-    /*
-     * Read in the accessible column values
-     */
-    if (line) {
-        entry->mteObjectID_len = MAX_OID_LEN;
-        vp   = entry->mteObjectID;
-        line = read_config_read_data(ASN_OBJECT_ID, line, &vp,
-                                    &entry->mteObjectID_len);
+        entry = (struct mteObject *)row->data;
     }
 
-    if (!strcasecmp(token, "mteObjectsTable")) {
-        /*
-         * The previous Event-MIB implementation saved
-         *   these fields as separate (integer) values
-         * Accept this (for backwards compatibility)
-         */
-        if (line) {
-            tmpint = 0;
-            line = read_config_read_data(ASN_UNSIGNED, line, &tmpint, &len);
-            if (tmpint == TV_TRUE)
-                entry->flags |= MTE_OBJECT_FLAG_WILD;
-        }
-        if (line) {
-            tmpint = 0;
-            line = read_config_read_data(ASN_UNSIGNED, line, &tmpint, &len);
-            if (tmpint == RS_ACTIVE)
-                entry->flags |= MTE_OBJECT_FLAG_ACTIVE;
-        }
-    } else if (line) {
-        char         *tok = skip_white(line);
-        char         *endp = NULL;
-        unsigned long parsed;
-
-        /*
-         * This implementation saves the (relevant) flag bits directly
-         */
-        if (tok && *tok && *tok != '-') {
-            errno = 0;
-            parsed = strtoul(tok, &endp, 0);
-            if (errno == 0 && endp != tok &&
-                (*endp == '\0' || isspace((unsigned char)*endp)) &&
-                parsed <= UINT_MAX) {
-                tmpint = (unsigned int)parsed;
-                if (tmpint & MTE_OBJECT_FLAG_WILD)
-                    entry->flags |= MTE_OBJECT_FLAG_WILD;
-                if (tmpint & MTE_OBJECT_FLAG_ACTIVE)
-                    entry->flags |= MTE_OBJECT_FLAG_ACTIVE;
-                line = skip_white(endp);
-                flags_ok = 1;
-            }
-        }
-    }
-
-    if (strcasecmp(token, "mteObjectsTable") != 0 && flags_ok) {
-        if (!line || !*line)
-            entry->flags |= MTE_OBJECT_FLAG_DEF_SESSION;
-        else
-            netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
-                                         MTE_OBJECT_FLAG_OWN_SESSION,
-                                         MTE_OBJECT_FLAG_NO_OWNER);
-    } else if (strcasecmp(token, "mteObjectsTable") != 0 && line && *line) {
-        entry->flags |= MTE_OBJECT_FLAG_NO_OWNER;
-    }
-
-    entry->flags |= MTE_OBJECT_FLAG_VALID;
+    memcpy(entry->mteObjectID, tmp.mteObjectID, sizeof(entry->mteObjectID));
+    entry->mteObjectID_len = tmp.mteObjectID_len;
+    entry->session = tmp.session;
+    entry->flags |= tmp.flags | MTE_OBJECT_FLAG_VALID;
 
     DEBUGMSG(("disman:event:conf", "\n"));
 }

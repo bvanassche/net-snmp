@@ -1663,7 +1663,8 @@ test_main(void)
         if (row)
             mteEvent_removeEntry(row);
 #endif
-        snprintf(linebuf, sizeof(linebuf), "\"%s\" \"%s\" \"%s\" .1.3.6.1",
+        snprintf(linebuf, sizeof(linebuf),
+                 "\"%s\" \"%s\" \"%s\" .1.3.6.1 \"\" \"\" 600 \"\" \"\" 0",
                  str32, str32, str255);
         parse_mteTTable("_mteTTable", linebuf);
         row = netsnmp_tdata_row_first(trigger_table_data);
@@ -1699,7 +1700,7 @@ test_main(void)
             {
                 char td_wild[128];
                 char td_nowild[] = "\"o137\" \"dwclear\" .1.3.6.1.2.1.1.3.0 0 1";
-                char t_relo[] = "\"o137\" \"dwclear\" \"\" .1.3.6.1 0 60 \"\" \"\" 0";
+                char t_relo[] = "\"o137\" \"dwclear\" \"\" .1.3.6.1 \"\" \"\" 60 \"\" \"\" 0";
 
                 snprintf(td_wild, sizeof(td_wild),
                          "\"o137\" \"dwclear\" .1.3.6.1.2.1.1.3.0 %u 1",
@@ -2392,7 +2393,7 @@ test_main(void)
             ".0.0 2 1 "
             "0x40 0x20 \"\" \"\" \"\" \"\" "
             "1 0 2 \"\" \"\" \"\" \"\" "
-            "0 0 0 0 0 \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\"";
+            "3 0 0 0 0 \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\" \"\"";
         netsnmp_variable_list idx_o, idx_n;
         netsnmp_tdata_row *trow;
         struct mteTrigger *te;
