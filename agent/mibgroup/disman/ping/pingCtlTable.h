@@ -181,8 +181,12 @@ struct pingCtlTable_data {
     int             test_failed;
     int             fail_series;
     int             in_progress;
+    /* row existed before the configuration files were re-read */
+    int             reloading;
 };
 
+int             pingCtlTable_reloading(const char *owner, size_t owner_len,
+                                       const char *name, size_t name_len);
 int             ping_read_long(char **linep, long *val);
 int             ping_read_ulong(char **linep, u_long *val);
 int             ping_valid_datetime(const u_char *dt, size_t len);

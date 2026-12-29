@@ -3117,6 +3117,80 @@ test_main(void)
 #endif
     }
 
+    /* Re-reading the configuration files must not duplicate rows. */
+    {
+        struct config_line *cl;
+        int i;
+        char d_ctl[] =
+            "\"o\" \"dup\" 1 \"127.0.0.1\" 0 3 1 2 \"00\" 0 50 3 \"\" 1 1 .0.0 \"d\" 1 \"\" 0 2 0 2 0";
+        char d_res[] =
+            "\"o\" \"dup\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 \"\"";
+        char d_his[] =
+            "\"o\" \"dup\" 7 1 1 0 \"\"";
+        char d_old[] =
+            "\"o\" \"dup\" 6 1 1 0 \"\"";
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+
+        for (i = 0; i < 2; i++) {
+            {
+                char *l = strdup(d_ctl);
+
+                parse_pingCtlTable("pingCtlTable", l);
+                free(l);
+            }
+            {
+                char *l = strdup(d_res);
+
+                parse_pingResultsTable("pingResultsTable", l);
+                free(l);
+            }
+            {
+                char *l = strdup(d_his);
+
+                parse_pingProbeHistoryTable("pingProbeHistoryTable", l);
+                free(l);
+            }
+        }
+        OK(pingCtlTableStorage && !pingCtlTableStorage->next &&
+           pingResultsTableStorage && !pingResultsTableStorage->next &&
+           pingProbeHistoryTableStorage && !pingProbeHistoryTableStorage->next,
+           "duplicate rows are ignored");
+
+        for (cl = read_config_get_handlers("T140ping"); cl; cl = cl->next)
+            if (cl->config_token && cl->free_func &&
+                strcmp(cl->config_token, "pingCtlTable") == 0)
+                cl->free_func();
+        {
+            char *d_old_after = strdup(d_old);
+
+            parse_pingProbeHistoryTable("pingProbeHistoryTable", d_old);
+            OK(pingCtlTableStorage && !pingCtlTableStorage->next &&
+               pingResultsTableStorage && !pingResultsTableStorage->next &&
+               pingProbeHistoryTableStorage &&
+               !pingProbeHistoryTableStorage->next,
+               "old results of an existing row are ignored");
+
+            snmp_call_callbacks(SNMP_CALLBACK_LIBRARY,
+                                SNMP_CALLBACK_POST_READ_CONFIG, NULL);
+            if (d_old_after) {
+                parse_pingProbeHistoryTable("pingProbeHistoryTable",
+                                            d_old_after);
+                free(d_old_after);
+            }
+            OK(pingProbeHistoryTableStorage &&
+               pingProbeHistoryTableStorage->next &&
+               !pingProbeHistoryTableStorage->next->next,
+               "history row accepted after POST_READ_CONFIG clears reloading");
+        }
+
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
+    }
+
     /* ST_OTHER mapping, DateAndTime decode, and status range checks */
     {
         char r_other[] = "\"po\" \"ro\" 3 1 \"127.0.0.1\" 1 1 1 1 1 1 0x07d0010203040500 1";

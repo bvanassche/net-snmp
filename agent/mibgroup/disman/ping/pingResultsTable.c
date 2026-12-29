@@ -192,6 +192,7 @@ shutdown_pingResultsTable(void)
 void
 parse_pingResultsTable(const char *token, char *line)
 {
+    int             rc;
     struct pingResultsTable_data *StorageTmp =
         SNMP_MALLOC_STRUCT(pingResultsTable_data);
 
@@ -325,7 +326,23 @@ parse_pingResultsTable(const char *token, char *line)
         }
         StorageTmp->storageType = (st == ST_OTHER) ? ST_NONVOLATILE : (int) st;
     }
-    if (pingResultsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+#ifdef USING_DISMAN_PING_PINGCTLTABLE_MODULE
+    /*
+     * The results that are present in memory are more recent than the results
+     * in the persistent configuration file.
+     */
+    if (pingCtlTable_reloading(StorageTmp->pingCtlOwnerIndex,
+                               StorageTmp->pingCtlOwnerIndexLen,
+                               StorageTmp->pingCtlTestName,
+                               StorageTmp->pingCtlTestNameLen))
+        goto out;
+#endif
+    rc = pingResultsTable_inadd(StorageTmp);
+    if (rc > 0) {
+        DEBUGMSGTL(("pingResultsTable", "ignoring duplicate row\n"));
+        goto out;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add pingResultsTable entry");
         goto out;
     }
@@ -480,6 +497,10 @@ pingResultsTable_inadd(struct pingResultsTable_data *thedata)
      * used by header_complex to index the data 
      */
 
+    if (header_complex_get(pingResultsTableStorage, vars_list)) {
+        snmp_free_varbind(vars_list);
+        return 1;               /* duplicate index */
+    }
     if (header_complex_add_data(&pingResultsTableStorage, vars_list,
                                 thedata) == NULL)
         return SNMPERR_GENERR;

@@ -183,6 +183,59 @@ struct header_complex_index *pingProbeHistoryTableStorage = NULL;
 
 static int      pingCtl_initialized;
 
+/*
+ * Called before the configuration files are re-read. The rows that already
+ * exist are more recent than the rows in the persistent configuration file.
+ */
+static void
+pingCtlTable_mark_reload(void)
+{
+    struct header_complex_index *hci;
+
+    for (hci = pingCtlTableStorage; hci; hci = hci->next)
+        ((struct pingCtlTable_data *) hci->data)->reloading = 1;
+}
+
+static int
+pingCtlTable_clear_reload(int majorID, int minorID, void *serverarg,
+                          void *clientarg)
+{
+    struct header_complex_index *hci;
+
+    (void) majorID;
+    (void) minorID;
+    (void) serverarg;
+    (void) clientarg;
+    for (hci = pingCtlTableStorage; hci; hci = hci->next)
+        ((struct pingCtlTable_data *) hci->data)->reloading = 0;
+    return SNMPERR_SUCCESS;
+}
+
+/*
+ * Whether the control row with the given index existed before the
+ * configuration files were re-read.
+ */
+int
+pingCtlTable_reloading(const char *owner, size_t owner_len,
+                       const char *name, size_t name_len)
+{
+    struct header_complex_index *hci;
+
+    for (hci = pingCtlTableStorage; hci; hci = hci->next) {
+        const struct pingCtlTable_data *ctl = hci->data;
+
+        if (ctl->reloading &&
+            ctl->pingCtlOwnerIndexLen == owner_len &&
+            ctl->pingCtlTestNameLen == name_len &&
+            (owner_len == 0 ||
+             memcmp(ctl->pingCtlOwnerIndex, owner, owner_len) == 0) &&
+            (name_len == 0 ||
+             memcmp(ctl->pingCtlTestName, name, name_len) == 0))
+            return 1;
+    }
+    return 0;
+}
+
 void
 init_pingCtlTable(void)
 {
@@ -202,13 +255,16 @@ init_pingCtlTable(void)
      * register our config handler(s) to deal with registrations 
      */
     snmpd_register_config_handler("pingCtlTable", parse_pingCtlTable,
-                                  NULL, NULL);
+                                  pingCtlTable_mark_reload, NULL);
 
     /*
      * we need to be called back later to store our data 
      */
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_pingCtlTable, NULL);
+    snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                           SNMP_CALLBACK_POST_READ_CONFIG,
+                           pingCtlTable_clear_reload, NULL);
 
     pingCtl_initialized = 1;
     DEBUGMSGTL(("pingCtlTable", "done.\n"));
@@ -236,6 +292,9 @@ void shutdown_pingCtlTable(void)
         snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
                                  SNMP_CALLBACK_STORE_DATA,
                                  store_pingCtlTable, NULL, 1);
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 pingCtlTable_clear_reload, NULL, 1);
         snmpd_unregister_config_handler("pingCtlTable");
         for (i = 0;
              i < sizeof(pingCtlTable_variables) /
@@ -369,6 +428,10 @@ pingCtlTable_add(struct pingCtlTable_data *thedata)
                                   thedata->pingCtlTestNameLen) == NULL) {
         snmp_free_varbind(vars);
         return SNMPERR_GENERR;
+    }
+    if (header_complex_get(pingCtlTableStorage, vars)) {
+        snmp_free_varbind(vars);
+        return 1;               /* duplicate index */
     }
     if (header_complex_add_data(&pingCtlTableStorage, vars, thedata) == NULL)
         return SNMPERR_GENERR;
@@ -808,6 +871,7 @@ _ping_sync_child_storage_type(const struct pingCtlTable_data *ctl, int st,
 void
 parse_pingCtlTable(const char *token, char *line)
 {
+    int             rc;
     struct pingCtlTable_data *StorageTmp =
         SNMP_MALLOC_STRUCT(pingCtlTable_data);
 
@@ -1055,7 +1119,12 @@ parse_pingCtlTable(const char *token, char *line)
     if (StorageTmp->pingCtlStorageType == ST_OTHER)
         StorageTmp->pingCtlStorageType = ST_NONVOLATILE;
     StorageTmp->storageType = (int) StorageTmp->pingCtlStorageType;
-    if (pingCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
+    rc = pingCtlTable_add(StorageTmp);
+    if (rc > 0) {
+        DEBUGMSGTL(("pingCtlTable", "ignoring duplicate row\n"));
+        goto out;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add pingCtlTable entry");
         goto out;
     }
