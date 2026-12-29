@@ -539,12 +539,19 @@ test_main(void)
                 dns4->traceRouteCtlTargetAddress = strdup("127.0.0.1");
                 dns4->traceRouteCtlTargetAddressLen = 9;
                 init_trResultsTable(dns4);
+#ifdef HAVE_GETADDRINFO
                 OK(dns4->traceRouteResults != NULL &&
                    dns4->traceRouteResults->traceRouteResultsIpTgtAddrType == 1 &&
                    dns4->traceRouteResults->traceRouteResultsIpTgtAddr != NULL &&
                    strcmp(dns4->traceRouteResults->traceRouteResultsIpTgtAddr,
                           "127.0.0.1") == 0,
                    "init_trResultsTable dns(16) dispatches IPv4 literal");
+#else
+                OK(dns4->traceRouteResults != NULL &&
+                   dns4->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+                   dns4->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
+                   "init_trResultsTable dns(16) returns unknown(0) without getaddrinfo");
+#endif
             }
 #ifdef NETSNMP_ENABLE_IPV6
             {
@@ -556,12 +563,19 @@ test_main(void)
                     dns6->traceRouteCtlTargetAddress = strdup("::1");
                     dns6->traceRouteCtlTargetAddressLen = 3;
                     init_trResultsTable(dns6);
+#ifdef HAVE_GETADDRINFO
                     OK(dns6->traceRouteResults != NULL &&
                        dns6->traceRouteResults->traceRouteResultsIpTgtAddrType == 2 &&
                        dns6->traceRouteResults->traceRouteResultsIpTgtAddr != NULL &&
                        strcmp(dns6->traceRouteResults->traceRouteResultsIpTgtAddr,
                               "::1") == 0,
                        "init_trResultsTable dns(16) dispatches IPv6 literal");
+#else
+                    OK(dns6->traceRouteResults != NULL &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+                       dns6->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
+                       "init_trResultsTable dns(16) IPv6 returns unknown(0) without getaddrinfo");
+#endif
                 }
             }
 #else /* !NETSNMP_ENABLE_IPV6 */
@@ -2336,11 +2350,18 @@ test_main(void)
             ctl6->traceRouteCtlTargetAddressLen = 9;
             ctl6->traceRouteCtlTargetAddressType = 16;
             init_trResultsTable(ctl6);
+#ifdef HAVE_GETADDRINFO
             OK(ctl6->traceRouteResults != NULL &&
                ctl6->traceRouteResults->traceRouteResultsIpTgtAddrType == 1 &&
                strcmp(ctl6->traceRouteResults->traceRouteResultsIpTgtAddr,
                       "127.0.0.1") == 0,
                "init_trResultsTable handles dns(16) target resolution");
+#else
+            OK(ctl6->traceRouteResults != NULL &&
+               ctl6->traceRouteResults->traceRouteResultsIpTgtAddrType == 0 &&
+               ctl6->traceRouteResults->traceRouteResultsIpTgtAddrLen == 0,
+               "init_trResultsTable dns(16) returns unknown(0) without getaddrinfo");
+#endif
             {
                 struct sockaddr_in s4;
 

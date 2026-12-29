@@ -250,10 +250,12 @@ init_trResultsTable_ipv6(char *host,
 {
     struct sockaddr_in6 whereto;    /* Who to try to reach */
     struct sockaddr_in6 *to = (struct sockaddr_in6 *) &whereto;
+#ifdef HAVE_GETADDRINFO
     struct addrinfo *ai = NULL;
     char            pa[64];
 
     memset(pa, '\0', sizeof(pa));
+#endif
     memset(&whereto, 0, sizeof(whereto));
 #ifdef HAVE_STRUCT_SOCKADDR_SA_LEN
     to->sin6_len = sizeof(*to);
@@ -271,6 +273,7 @@ init_trResultsTable_ipv6(char *host,
         StorageTmp->traceRouteResultsIpTgtAddrType = 2;
         StorageTmp->traceRouteResultsIpTgtAddrLen = strlen(host);
     } else {
+#ifdef HAVE_GETADDRINFO
         ai = (host && *host) ? host_serv_tr(host, NULL, AF_INET6, 0) : NULL;
         if (ai != NULL && ai->ai_family == AF_INET6 && ai->ai_addr &&
             ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6)) {
@@ -294,6 +297,7 @@ init_trResultsTable_ipv6(char *host,
         }
         if (ai != NULL)
             freeaddrinfo(ai);
+#endif
         DEBUGMSGTL(("traceRouteCtlTable",
                     "traceroute: unknown host %s\n", host ? host : ""));
         StorageTmp->traceRouteResultsIpTgtAddrType = 0;
@@ -368,6 +372,7 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
         init_trResultsTable_ipv4(host, StorageTmp);
         break;
     case 16: {
+#ifdef HAVE_GETADDRINFO
         struct addrinfo *ai;
         int             family;
 
@@ -401,6 +406,11 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
         }
         if (ai)
             freeaddrinfo(ai);
+#else
+        StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+        StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+        StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+#endif
         break;
     }
 #ifdef NETSNMP_ENABLE_IPV6
@@ -4842,6 +4852,7 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
         run_traceRoute_ipv4(item);
         break;
     case 16: {
+#ifdef HAVE_GETADDRINFO
         struct addrinfo *ai;
         int             family;
 
@@ -4873,6 +4884,13 @@ run_traceRoute(unsigned int clientreg, void *clientarg)
             _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
                                        time(NULL));
         }
+#else
+        DEBUGMSGTL(("traceRouteCtlTable", "unknown host %s\n",
+                    item->traceRouteCtlTargetAddress ?
+                    item->traceRouteCtlTargetAddress : ""));
+        _traceRoute_record_outcome(item, _traceRoute_get_results(item), 0,
+                                   time(NULL));
+#endif
         break;
     }
 #ifdef NETSNMP_ENABLE_IPV6
@@ -5492,6 +5510,7 @@ setsin(struct sockaddr_in *sin, u_int32_t addr)
 struct addrinfo *
 host_serv_tr(const char *host, const char *serv, int family, int socktype)
 {
+#ifdef HAVE_GETADDRINFO
     struct addrinfo hints, *res = NULL;
 
     memset(&hints, '\0', sizeof(struct addrinfo));
@@ -5503,6 +5522,13 @@ host_serv_tr(const char *host, const char *serv, int family, int socktype)
         return NULL;
 
     return res;
+#else
+    (void) host;
+    (void) serv;
+    (void) family;
+    (void) socktype;
+    return NULL;
+#endif
 }
 
 char           *
