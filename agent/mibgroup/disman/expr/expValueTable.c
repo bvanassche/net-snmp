@@ -9,6 +9,7 @@
 #include <net-snmp/net-snmp-config.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include <net-snmp/library/snmpCallbackDomain.h>
 #include "expValue.h"
 #include "expValueTable.h"
 
@@ -334,8 +335,15 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
             return res;
         } else {
             int has_cur = 0;
+            int concurrent = expExpression_concurrent(exp);
 
-            if (exp->flags & EXP_FLAG_EVALUATING) {
+            if (concurrent && !exp->alarm) {
+                /* There is no previous sample that can be reported. */
+                exp = _expValueTable_advanceExpr(exp, cur_owner, cur_name);
+                at_start = 1;
+                continue;
+            }
+            if (!concurrent && (exp->flags & EXP_FLAG_EVALUATING)) {
                 if (!(exp->flags & EXP_FLAG_REC_HIT)) {
                     exp->flags |= EXP_FLAG_REC_HIT;
                     _expValue_setError(exp, EXPERRCODE_RECURSION, NULL, 0, NULL);
@@ -344,13 +352,14 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
                 at_start = 1;
                 continue;
             }
-            if ((!exp->alarm || exp->oneshot_reg) && !exp->deleted) {
-                exp->flags &= ~EXP_FLAG_REC_HIT;
-                exp->flags |= EXP_FLAG_EVALUATING;
+            if (!concurrent && (!exp->alarm || exp->oneshot_reg) &&
+                !exp->deleted) {
+                expExpression_startEval(exp);
                 expExpression_getData(0, exp);
                 exp->flags &= ~EXP_FLAG_EVALUATING;
             }
-            if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT)) {
+            if (exp->deleted ||
+                (!concurrent && (exp->flags & EXP_FLAG_REC_HIT))) {
                 exp->flags &= ~EXP_FLAG_REC_HIT;
                 exp = _expValueTable_advanceExpr(exp, cur_owner, cur_name);
                 at_start = 1;
@@ -448,6 +457,22 @@ expValueTable_getEntry(netsnmp_variable_list *indexes,
     return _expValueTable_getEntry_impl(indexes, NULL, 0, mode, colnum);
 }
 
+/*
+ * Whether a request has been received from another process instead of having
+ * been sent by the agent to itself.
+ */
+static int
+_expValueTable_isExternal(const netsnmp_agent_request_info *reqinfo)
+{
+    if (!reqinfo->asp || !reqinfo->asp->pdu)
+        return 0;
+#ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
+    if (reqinfo->asp->pdu->tDomain == netsnmp_CallbackDomain)
+        return 0;
+#endif
+    return 1;
+}
+
 /** handles requests for the expValueTable table */
 int
 expValueTable_handler(netsnmp_mib_handler *handler,
@@ -463,9 +488,13 @@ expValueTable_handler(netsnmp_mib_handler *handler,
     size_t expValueOID_len = OID_LENGTH(expValueOID);
     oid    name_buf[ MAX_OID_LEN ];
     size_t name_buf_len;
+    u_int  saved_epoch = 0;
+    int    external = _expValueTable_isExternal(reqinfo);
 
     DEBUGMSGTL(("disman:expr:mib", "Expression Value Table handler (%d)\n",
                                     reqinfo->mode));
+    if (external)
+        saved_epoch = expExpression_enterEpoch();
     switch (reqinfo->mode) {
     case MODE_GET:
     case MODE_GETNEXT:
@@ -640,6 +669,8 @@ expValueTable_handler(netsnmp_mib_handler *handler,
         break;
 
     }
+    if (external)
+        expExpression_leaveEpoch(saved_epoch);
     DEBUGMSGTL(("disman:expr:mib", "Expression Value handler - done \n"));
     return SNMP_ERR_NOERROR;
 }

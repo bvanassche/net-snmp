@@ -1634,6 +1634,7 @@ _expValue_evalTemporal(struct expExpression *exp, const char *fname,
     netsnmp_variable_list *a1 = args;
     netsnmp_variable_list *a2 = a1 ? a1->next_variable : NULL;
     struct expTempSample local_acc, *ts;
+    int concurrent = exp && expExpression_concurrent(exp);
     int err;
 
     if (!a1 || a2) {
@@ -1641,7 +1642,8 @@ _expValue_evalTemporal(struct expExpression *exp, const char *fname,
         return _expValue_errorVar(NULL, EXPERRCODE_FUNCTION, pos);
     }
     if (a1->type == ASN_PRIV_MISSING) {
-        _expValue_removeTemp(exp, expr_offset, suffix, suffix_len);
+        if (!concurrent)
+            _expValue_removeTemp(exp, expr_offset, suffix, suffix_len);
         snmp_reset_var_buffers(a1);
         a1->type = ASN_PRIV_MISSING;
         a1->data = NULL;
@@ -1655,6 +1657,19 @@ _expValue_evalTemporal(struct expExpression *exp, const char *fname,
         return _expValue_errorVar(NULL, EXPERRCODE_TYPE, pos);
     }
 
+    ts = exp && suffix_len <= MAX_OID_LEN ?
+        _expValue_findTemp(exp, expr_offset, suffix, suffix_len, NULL) : NULL;
+    if (concurrent) {
+        if (ts) {
+            _expValue_freeVarbind(args);
+            return _expValue_aggResult(ts, fname, pos);
+        }
+        snmp_reset_var_buffers(a1);
+        a1->type = ASN_PRIV_MISSING;
+        a1->index = 0;
+        a1->data = NULL;
+        return a1;
+    }
     if (!exp || suffix_len > MAX_OID_LEN) {
         memset(&local_acc, 0, sizeof(local_acc));
         err = _expValue_aggStep(&local_acc, fname, a1);
@@ -3202,10 +3217,21 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
     netsnmp_variable_list owner_var, name_var, param_var;
     u_long idx;
     char *cp = NULL;
+    int concurrent;
 
     if (!exp || exp->deleted)
         return NULL;
-    if (exp->flags & EXP_FLAG_EVALUATING) {
+    concurrent = expExpression_concurrent(exp);
+    if (concurrent) {
+        /*
+         * This expression is being evaluated for another request. Use the
+         * most recent sample if there is one.
+         */
+        if (!exp->alarm)
+            return NULL;
+        gather = 0;
+        record_err = 0;
+    } else if (exp->flags & EXP_FLAG_EVALUATING) {
         if (!(exp->flags & EXP_FLAG_REC_HIT)) {
             exp->flags |= EXP_FLAG_REC_HIT;
             if (record_err)
@@ -3215,8 +3241,8 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
     }
 
     exp->in_use++;
-    exp->flags &= ~EXP_FLAG_REC_HIT;
-    exp->flags |= EXP_FLAG_EVALUATING;
+    if (!concurrent)
+        expExpression_startEval(exp);
 
     /*
      * Gather data for evaluating expressions with no regular delta-value
@@ -3266,7 +3292,8 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
     var = _expValue_evalExpr_impl(exp, &owner_var, exprRaw, exprRaw, &cp,
                                   suffix, suffix_len, 0, 0);
     snmp_reset_var_buffers(&owner_var);
-    exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
+    if (!concurrent)
+        exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
     /*
      * Check for any problems, and record the appropriate error
      */

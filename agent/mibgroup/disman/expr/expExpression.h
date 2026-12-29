@@ -92,6 +92,7 @@ struct expExpression {
     long            flags;
     uint64_t        sample_gen;
     u_int           config_gen;    /* incremented if sampling changes */
+    u_int           epoch;         /* epoch in which evaluation started */
     struct expTempSample *temp_samples;
 };
 
@@ -111,6 +112,10 @@ void             expExpression_cleanup_table(void);
  */
 int              expExpression_aborted(const struct expExpression *entry,
                                        u_int config_gen);
+u_int            expExpression_enterEpoch(void);
+void             expExpression_leaveEpoch(u_int saved_epoch);
+void             expExpression_startEval(struct expExpression *entry);
+int              expExpression_concurrent(const struct expExpression *entry);
 void             init_expExpression(void);
 void             shutdown_expExpression(void);
 

@@ -210,6 +210,51 @@ static struct expExpression *_t138_edit_exp;
 static int _t138_edit_mode;
 static int _t138_edit_calls;
 
+static int _t138_poll_get;
+static int _t138_poll_next;
+
+/*
+ * Reads the value of an expression the way this happens if another process
+ * sends a GET or GETNEXT request while the expression is being sampled.
+ */
+static void
+_t138_poll(struct expExpression *exp)
+{
+    static const oid inst[] = { 0, 1 };
+    netsnmp_variable_list io, in, ii, *res;
+    u_int saved_epoch;
+    int next;
+
+    saved_epoch = expExpression_enterEpoch();
+    for (next = 0; next < 2; next++) {
+        memset(&io, 0, sizeof(io));
+        memset(&in, 0, sizeof(in));
+        memset(&ii, 0, sizeof(ii));
+        snmp_set_var_typed_value(&io, ASN_OCTET_STR, exp->expOwner,
+                                 strlen(exp->expOwner));
+        snmp_set_var_typed_value(&in, ASN_OCTET_STR, exp->expName,
+                                 strlen(exp->expName));
+        snmp_set_var_typed_value(&ii, ASN_PRIV_IMPLIED_OBJECT_ID, inst,
+                                 next ? sizeof(oid) : sizeof(inst));
+        io.next_variable = &in;
+        in.next_variable = &ii;
+        res = expValueTable_getEntry(&io, next ? MODE_GETNEXT : MODE_GET,
+                                     COLUMN_EXPVALUEINTEGER32VAL);
+        if (res && res->val.integer) {
+            if (next) {
+                /* Ignore the values of other expressions */
+                if (in.val_len == strlen(exp->expName) &&
+                    memcmp(in.val.string, exp->expName, in.val_len) == 0)
+                    _t138_poll_next = *res->val.integer;
+            } else
+                _t138_poll_get = *res->val.integer;
+        }
+        snmp_free_varbind(res);
+        snmp_reset_var_buffers(&io);
+    }
+    expExpression_leaveEpoch(saved_epoch);
+}
+
 /* Modifies an expression while one of its queries is in progress */
 static int
 _t138_edit_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
@@ -221,6 +266,8 @@ _t138_edit_srv_cb(int op, netsnmp_session *sess, int reqid, netsnmp_pdu *pdu,
             _t138_edit_exp->config_gen++;
         else if (_t138_edit_exp && _t138_edit_mode == 2)
             _t138_edit_exp->session = NULL;
+        else if (_t138_edit_exp && _t138_edit_mode == 3)
+            _t138_poll(_t138_edit_exp);
     }
     return _t138_srv_cb(op, sess, reqid, pdu, magic);
 }
@@ -3344,6 +3391,45 @@ test_main(void)
             _t138_edit_mode = 0;
             expObject_getData(ee, oe);
             OK(oe->vars != NULL, "expObject_getData stores unmodified samples");
+
+            /* A request received during a sample is not a recursion */
+            memcpy(ee->expPrefix, val_oid, sizeof(val_oid) - sizeof(oid));
+            ee->expPrefix_len = OID_LENGTH(val_oid) - 1;
+            ee->expValueType = EXPVALTYPE_INTEGER;
+            memcpy(oe->expObjectID, ee->expPrefix, sizeof(val_oid));
+            oe->expObjectID_len = ee->expPrefix_len;
+            oe->expObjCond_len = 0;
+            oe->flags |= EXP_OBJ_FLAG_OWILD;
+            ee->alarm = 0x7fffffff;
+            _t138_inst1 = 21;
+            expExpression_getData(ee->alarm, ee);
+            _t138_inst1 = 22;
+            _t138_edit_mode = 3;
+            _t138_edit_calls = 0;
+            _t138_poll_get = _t138_poll_next = -1;
+            expExpression_getData(ee->alarm, ee);
+            _t138_edit_mode = 0;
+            OK(_t138_edit_calls >= 2 && ee->expErrorCount == 0 &&
+               oe->vars && oe->vars->val.integer &&
+               *oe->vars->val.integer == 22,
+               "a request received during a sample does not discard the sample");
+            OK((_t138_poll_get == 21 || _t138_poll_get == 22) &&
+               _t138_poll_next == _t138_poll_get,
+               "a request received during a sample reports a sampled value");
+            OKF(!(ee->flags & (EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT)),
+                ("flags %#lx, get %d, next %d", ee->flags, _t138_poll_get,
+                 _t138_poll_next));
+
+            /* Without previous sample there is nothing to report */
+            ee->alarm = 0;
+            _t138_edit_mode = 3;
+            _t138_poll_get = _t138_poll_next = -1;
+            expExpression_getData(0, ee);
+            _t138_edit_mode = 0;
+            OK(_t138_poll_get == -1 && _t138_poll_next == -1 &&
+               ee->expErrorCount == 0 && oe->vars != NULL,
+               "a request does not affect a concurrent on-demand evaluation");
+            _t138_inst1 = 10;
             ee->session = NULL;
         } else {
             OK(0, "setup expression modification test");

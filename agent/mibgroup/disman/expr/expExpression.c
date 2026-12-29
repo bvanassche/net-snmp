@@ -484,6 +484,50 @@ expExpression_aborted(const struct expExpression *entry, u_int config_gen)
 }
 
 /*
+ * While a query is in progress, the agent processes other requests. Such a
+ * request may read the expression that is being evaluated. That is only a
+ * recursion if the request has been sent by the evaluation itself. An epoch
+ * identifies all work that is performed on behalf of a single external
+ * request or a single alarm.
+ */
+static u_int    _exp_epoch;
+static u_int    _exp_last_epoch;
+
+/* Starts a new epoch and returns the current epoch */
+u_int
+expExpression_enterEpoch(void)
+{
+    u_int saved_epoch = _exp_epoch;
+
+    if (++_exp_last_epoch == 0)
+        _exp_last_epoch = 1;
+    _exp_epoch = _exp_last_epoch;
+    return saved_epoch;
+}
+
+void
+expExpression_leaveEpoch(u_int saved_epoch)
+{
+    _exp_epoch = saved_epoch;
+}
+
+/* Marks an expression as being evaluated */
+void
+expExpression_startEval(struct expExpression *entry)
+{
+    entry->flags &= ~EXP_FLAG_REC_HIT;
+    entry->flags |= EXP_FLAG_EVALUATING;
+    entry->epoch = _exp_epoch;
+}
+
+/* Whether an expression is being evaluated on behalf of another request */
+int
+expExpression_concurrent(const struct expExpression *entry)
+{
+    return (entry->flags & EXP_FLAG_EVALUATING) && entry->epoch != _exp_epoch;
+}
+
+/*
  *  Gather the data necessary for evaluating an expression.
  *
  *  This will retrieve *all* the data relevant for all
@@ -500,6 +544,7 @@ expExpression_getData( unsigned int reg, void *clientarg )
     int ret;
     int own_eval = 0;
     u_int config_gen;
+    u_int saved_epoch = _exp_epoch;
 
     if ( !entry ) {
         if ( reg )
@@ -551,10 +596,10 @@ expExpression_getData( unsigned int reg, void *clientarg )
         return;
 
     own_eval = !(entry->flags & EXP_FLAG_EVALUATING);
-    if (own_eval) {
-        entry->flags &= ~EXP_FLAG_REC_HIT;
-        entry->flags |= EXP_FLAG_EVALUATING;
-    }
+    if (reg)
+        saved_epoch = expExpression_enterEpoch();
+    if (own_eval)
+        expExpression_startEval(entry);
 
     entry->in_use++;
     config_gen = entry->config_gen;
@@ -578,15 +623,10 @@ expExpression_getData( unsigned int reg, void *clientarg )
      *   than walking the object instances separately and merging
      *   merging the results).
      *
-     * NB: Releasing any old results is handled by expObject_getData.
-     *     Assigning to 'entry->pvars' without first releasing the
-     *     previous contents does *not* introduce a memory leak.
+     * NB: Keep the previous results during the walk because these are
+     *     used for requests that are processed during the walk.
      */
     if ( entry->expPrefix_len ) {
-        if ( entry->pvars ) {
-            snmp_free_varbind( entry->pvars );
-            entry->pvars = NULL;
-        }
         var = (netsnmp_variable_list *)
                    SNMP_MALLOC_TYPEDEF( netsnmp_variable_list );
         if (!var)
@@ -597,6 +637,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
         if (expExpression_aborted(entry, config_gen) ||
             (entry->flags & EXP_FLAG_REC_HIT)) {
             snmp_free_varbind(var);
+            snmp_free_varbind(entry->pvars);
+            entry->pvars = NULL;
             goto out;
         }
         if ((ret != SNMP_ERR_NOERROR && ret != SNMP_ERR_NOSUCHNAME) ||
@@ -629,6 +671,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
             if (expExpression_aborted(entry, config_gen) ||
                 (entry->flags & EXP_FLAG_REC_HIT)) {
                 snmp_free_varbind(var);
+                snmp_free_varbind(entry->pvars);
+                entry->pvars = NULL;
                 goto out;
             }
             if (ret == SNMP_ERR_NOERROR && var->val.integer &&
@@ -720,11 +764,15 @@ expExpression_getData( unsigned int reg, void *clientarg )
             entry->flags |= saved_eval;
             entry->flags &= ~EXP_FLAG_TEMP_SYNC;
         }
+    } else {
+        snmp_free_varbind(entry->pvars);
+        entry->pvars = NULL;
     }
 
 out:
     if (own_eval)
         entry->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
+    expExpression_leaveEpoch(saved_epoch);
     expExpression_release(entry);
 }
 
