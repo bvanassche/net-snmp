@@ -173,6 +173,10 @@ parse_expOTable(const char *token, char *line)
         expObject_read_str(&line, oname, sizeof(oname)) <= 0 ||
         !line || oname[0] == '\0')
         return;
+    if (strcmp(owner, "snmpd.conf") == 0 || strcmp(owner, "_snmpd") == 0) {
+        config_perror("reserved expExpressionOwner");
+        return;
+    }
     line = expObject_read_uint(line, &idx, &err);
     if (err || !line || idx < 1)
         return;

@@ -610,6 +610,10 @@ parse_expETable(const char *token, char *line)
         expObject_read_str(&line, ename, sizeof(ename)) <= 0 ||
         !line || ename[0] == '\0')
         return;
+    if (strcmp(owner, "snmpd.conf") == 0 || strcmp(owner, "_snmpd") == 0) {
+        config_perror("reserved expExpressionOwner");
+        return;
+    }
     row = expExpression_createRow( owner, ename, 0 );
     if (!row || !row->data)
         return;
