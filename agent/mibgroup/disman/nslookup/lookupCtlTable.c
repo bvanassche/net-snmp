@@ -836,7 +836,7 @@ _lookup_get_h_errno(void)
 #endif
 }
 
-/* Records reverse-lookup hostnames and sets lookupCtlRc. */
+/* Records reverse-lookup hostnames and sets lookupCtlRc (-1 if empty). */
 void
 lookup_record_reverse_hostent(struct lookupTable_data *item,
                               const struct hostent *lookup)
@@ -847,13 +847,15 @@ lookup_record_reverse_hostent(struct lookupTable_data *item,
     if (!item || !lookup)
         return;
 
-    if (lookup->h_name != NULL &&
+    if (lookup->h_name != NULL && lookup->h_name[0] != '\0' &&
         _lookup_append_result(item, &current, &n, INETADDRESSTYPE_DNS,
                               lookup->h_name, strlen(lookup->h_name)) < 0)
         rc = -1;
 
     if (rc == 0 && lookup->h_aliases) {
         for (i = 0; lookup->h_aliases[i]; i++) {
+            if (lookup->h_aliases[i][0] == '\0')
+                continue;
             if (_lookup_append_result(item, &current, &n, INETADDRESSTYPE_DNS,
                                       lookup->h_aliases[i],
                                       strlen(lookup->h_aliases[i])) < 0) {
@@ -862,8 +864,9 @@ lookup_record_reverse_hostent(struct lookupTable_data *item,
             }
         }
     }
-    if (rc == 0 && item->ResultsTable != NULL &&
-        lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
+    if (rc == 0 && item->ResultsTable == NULL)
+        rc = -1;
+    if (rc == 0 && lookupResultsTable_add(item) != SNMPERR_SUCCESS) {
         rc = -1;
         DEBUGMSGTL(("lookupResultsTable", "registered an entry error\n"));
     }

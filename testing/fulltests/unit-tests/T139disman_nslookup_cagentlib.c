@@ -1474,6 +1474,45 @@ test_main(void)
         }
     }
 
+    /* Empty hostent reverse lookup sets lookupCtlRc = -1 rather than 0 */
+    {
+        struct lookupTable_data *empty_rev =
+            _t139_make_ctl("o139", "empty_rev", 1, "127.0.0.1");
+
+        if (empty_rev) {
+            struct hostent empty_he;
+
+            memset(&empty_he, 0, sizeof(empty_he));
+            lookup_record_reverse_hostent(empty_rev, &empty_he);
+            OK(empty_rev->lookupCtlRc == -1 &&
+               _t139_count_results("o139", "empty_rev") == 0,
+               "lookup_record_reverse_hostent sets rc=-1 when zero results exist");
+        } else {
+            OK(0, "setup empty reverse lookup test");
+        }
+    }
+
+    /* Empty h_name and empty h_aliases entries are skipped */
+    {
+        struct lookupTable_data *blank_rev =
+            _t139_make_ctl("o139", "blank_rev", 1, "127.0.0.1");
+
+        if (blank_rev) {
+            struct hostent he;
+            char *aliases[2];
+
+            memset(&he, 0, sizeof(he));
+            he.h_name = (char *)"";
+            aliases[0] = (char *)"";
+            aliases[1] = NULL;
+            he.h_aliases = aliases;
+            lookup_record_reverse_hostent(blank_rev, &he);
+            OK(blank_rev->lookupCtlRc == -1 &&
+               _t139_count_results("o139", "blank_rev") == 0,
+               "lookup_record_reverse_hostent skips empty h_name and aliases");
+        }
+    }
+
     shutdown_lookupResultsTable();
     shutdown_lookupCtlTable();
 
