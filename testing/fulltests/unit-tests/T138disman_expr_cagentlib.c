@@ -790,6 +790,87 @@ test_main(void)
             }
         }
 
+        {
+        struct expExpression *exp_prec;
+
+        exp_prec = expExpression_createEntry("o138", "prec_ops", 0);
+        if (exp_prec) {
+            exp_prec->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            exp_prec->expValueType = EXPVALTYPE_INTEGER;
+
+            strlcpy(exp_prec->expExpression, "10-3-2",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 5,
+               "expValue evaluates subtraction left-associatively");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "12/3*2+1==9",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 1,
+               "expValue honors ANSI C operator precedence and associativity");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "1||0&&0",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->val.integer && *res->val.integer == 1,
+               "expValue binds && tighter than ||");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "!(0)",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_UNSIGNED && res->val.integer &&
+               *res->val.integer == 1,
+               "expValue unary ! returns Unsigned32 per RFC 2982");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "(~0) + -(3+2)",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_INTEGER && res->val.integer &&
+               *res->val.integer == -6,
+               "expValue evaluates unary ~ and -(expr)");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "-(-2147483647-1)",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_INTEGER && res->val.integer &&
+               *res->val.integer == (-2147483647L - 1),
+               "expValue unary - narrows negated INT32_MIN on LP64");
+            snmp_free_varbind(res);
+
+            strlcpy(exp_prec->expExpression, "!",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res == NULL && exp_prec->expErrorCode == EXPERRCODE_SYNTAX &&
+               exp_prec->expErrorIndex == 1,
+               "expValue records 1-based expErrorIndex at character 1");
+
+            strlcpy(exp_prec->expExpression, "-0xffffffff",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_INTEGER &&
+               res->val.integer && *res->val.integer == 1L,
+               "-0xffffffff matches unary -(0xffffffff) cleanly");
+            snmp_free_varbind(res);
+
+            exp_prec->expValueType = EXPVALTYPE_INTEGER;
+            strlcpy(exp_prec->expExpression, "-0x100000000",
+                    sizeof(exp_prec->expExpression));
+            res = expValue_evaluateExpression(exp_prec, NULL, 0);
+            OK(res != NULL && res->type == ASN_INTEGER &&
+               res->val.integer && *res->val.integer == 0L,
+               "-0x100000000 narrows unary negation of Counter64 to Integer32");
+            snmp_free_varbind(res);
+        } else {
+            OK(0, "setup precedence and unary op tests");
+        }
+        }
+
         if (exp_empty)
             exp_empty->session = NULL;
         if (exp_inact)
@@ -1267,6 +1348,13 @@ test_main(void)
                    "expValue parses INT32_MIN -2147483648 accurately");
                 snmp_free_varbind(res);
 
+                strlcpy(ep->expExpression, "1 + -", sizeof(ep->expExpression));
+                res = expValue_evaluateExpression(ep, NULL, 0);
+                OK(res == NULL && ep->expErrorCode == EXPERRCODE_SYNTAX &&
+                   ep->expErrorIndex == 5,
+                   "expValue final stack drain reports trailing unary - at index 5");
+                snmp_free_varbind(res);
+
 
             }
         }
@@ -1505,6 +1593,45 @@ test_main(void)
             expExpression_removeEntry(er_oo);
     }
 #endif
+
+    /* Bitwise XOR '^' must not collide with ops['|'-10] (||) after init_expValue */
+    {
+        netsnmp_tdata_row *er_x = expExpression_createRow("o138", "xor_t", 0);
+        struct expExpression *ex = er_x ? (struct expExpression *)er_x->data : NULL;
+
+        if (ex) {
+            netsnmp_variable_list *rx;
+
+            init_expValue();
+            ex->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+            ex->expValueType = EXPVALTYPE_INTEGER;
+
+            strlcpy(ex->expExpression, "5 ^ 3", sizeof(ex->expExpression));
+            rx = expValue_evaluateExpression(ex, NULL, 0);
+            OK(rx != NULL && rx->type == ASN_INTEGER && rx->val.integer &&
+               *rx->val.integer == 6,
+               "expValue evaluates 5 ^ 3 == 6 after init_expValue");
+            snmp_free_varbind(rx);
+
+            strlcpy(ex->expExpression, "1 ^ 2 | 3", sizeof(ex->expExpression));
+            rx = expValue_evaluateExpression(ex, NULL, 0);
+            OK(rx != NULL && rx->type == ASN_INTEGER && rx->val.integer &&
+               *rx->val.integer == 3,
+               "expValue evaluates 1 ^ 2 | 3 == 3");
+            snmp_free_varbind(rx);
+
+            ex->expValueType = EXPVALTYPE_STRING;
+            strlcpy(ex->expExpression, "\"ab\" ^ \"bc\"", sizeof(ex->expExpression));
+            rx = expValue_evaluateExpression(ex, NULL, 0);
+            OK(rx != NULL && rx->type == ASN_OCTET_STR && rx->val_len == 2 &&
+               rx->val.string[0] == ('a' ^ 'b') &&
+               rx->val.string[1] == ('b' ^ 'c'),
+               "expValue evaluates OCTET STRING bitwise XOR");
+            snmp_free_varbind(rx);
+
+            expExpression_removeEntry(er_x);
+        }
+    }
 
     shutdown_expExpression();
     shutdown_expObject();

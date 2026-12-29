@@ -23,6 +23,8 @@ void _expValue_setError( struct expExpression *exp, int reason,
 
 #define ASN_PRIV_OPERATOR    (ASN_PRIVATE | 0x0f)
 #define ASN_PRIV_FUNCTION    (ASN_PRIVATE | 0x0e)
+#define ASN_PRIV_UNARY       (ASN_PRIVATE | 0x0d)
+#define EXP_OPERATOR_NEGATE  21
 #define MAX_EXPR_DEPTH       32
 #define EXP_ERR_POS(base, p) ((void *)((uintptr_t)((p) - (base)) + 1))
 
@@ -89,10 +91,10 @@ DEBUGMSGTL(("disman:expr:eval", "Init expValue"));
     ops['>'+20] = EXP_OPERATOR_GREATEQ;
 
         /* "XX" operators */
-    ops['|'-30] = EXP_OPERATOR_OR;
-    ops['&'-30] = EXP_OPERATOR_AND;
-    ops['<'-30] = EXP_OPERATOR_LSHIFT;
-    ops['>'-30] = EXP_OPERATOR_RSHIFT;
+    ops['|'-10] = EXP_OPERATOR_OR;
+    ops['&'-10] = EXP_OPERATOR_AND;
+    ops['<'-10] = EXP_OPERATOR_LSHIFT;
+    ops['>'-10] = EXP_OPERATOR_RSHIFT;
 }
 
 static netsnmp_variable_list *
@@ -585,6 +587,46 @@ _expParse_escape(const char *start, const char **end, u_char *ch_out)
     return 1;
 }
 
+
+static int
+_expValue_extractU32(const netsnmp_variable_list *vp, uint32_t *out)
+{
+    if (!vp)
+        return 0;
+    if (vp->type == ASN_IPADDRESS) {
+        if (vp->val_len != 4 || !vp->val.string)
+            return 0;
+        *out = ((uint32_t)vp->val.string[0] << 24) |
+               ((uint32_t)vp->val.string[1] << 16) |
+               ((uint32_t)vp->val.string[2] << 8) |
+               (uint32_t)vp->val.string[3];
+        return 1;
+    }
+    if (!vp->val.integer)
+        return 0;
+    *out = (uint32_t)*vp->val.integer;
+    return 1;
+}
+
+static void
+_expValue_storeU32(netsnmp_variable_list *vp, u_char type, uint32_t val)
+{
+    vp->data = NULL;
+    if (type == ASN_IPADDRESS) {
+        uint8_t ip4[4];
+
+        ip4[0] = (uint8_t)((val >> 24) & 0xff);
+        ip4[1] = (uint8_t)((val >> 16) & 0xff);
+        ip4[2] = (uint8_t)((val >> 8) & 0xff);
+        ip4[3] = (uint8_t)(val & 0xff);
+        snmp_set_var_typed_value(vp, ASN_IPADDRESS, ip4, sizeof(ip4));
+    } else if (type == ASN_INTEGER) {
+        snmp_set_var_typed_integer(vp, ASN_INTEGER, (long)(int32_t)val);
+    } else {
+        snmp_set_var_typed_integer(vp, type, (u_long)val);
+    }
+}
+
 static int
 _expValue_typeCompatible(long expValueType, u_char val_type)
 {
@@ -727,6 +769,137 @@ _expValue_evalOperator(netsnmp_variable_list *left,
     right->data = NULL;
     snmp_set_var_typed_integer( right, ASN_INTEGER, n );
     return right;
+}
+
+static int
+_expValue_opPrec(long op)
+{
+    switch (op) {
+    case EXP_OPERATOR_OR:        return 1;
+    case EXP_OPERATOR_AND:       return 2;
+    case EXP_OPERATOR_BITOR:     return 3;
+    case EXP_OPERATOR_BITXOR:    return 4;
+    case EXP_OPERATOR_BITAND:    return 5;
+    case EXP_OPERATOR_EQUAL:
+    case EXP_OPERATOR_NOTEQ:     return 6;
+    case EXP_OPERATOR_LESS:
+    case EXP_OPERATOR_LESSEQ:
+    case EXP_OPERATOR_GREAT:
+    case EXP_OPERATOR_GREATEQ:   return 7;
+    case EXP_OPERATOR_LSHIFT:
+    case EXP_OPERATOR_RSHIFT:    return 8;
+    case EXP_OPERATOR_ADD:
+    case EXP_OPERATOR_SUBTRACT:  return 9;
+    case EXP_OPERATOR_MULTIPLY:
+    case EXP_OPERATOR_DIVIDE:
+    case EXP_OPERATOR_REMAINDER: return 10;
+    default:                     return 0;
+    }
+}
+
+static netsnmp_variable_list *
+_expValue_applyUnary(netsnmp_variable_list *op, netsnmp_variable_list *val)
+{
+    void *pos = op ? op->data : NULL;
+    long v, n, op_code;
+    u_char rtype = ASN_INTEGER;
+
+    if (!op || !val || !op->val.integer || val->type == ASN_NULL ||
+        !val->type || val->type >= SNMP_NOSUCHOBJECT) {
+        if (op) {
+            op->next_variable = NULL;
+            _expValue_freeVarbind(op);
+        }
+        return _expValue_errorVar(val, EXPERRCODE_SYNTAX, pos);
+    }
+    op_code = *op->val.integer;
+    op->next_variable = NULL;
+    _expValue_freeVarbind(op);
+
+    if (val->type == ASN_COUNTER64) {
+        struct counter64 c64;
+
+        if (!val->val.counter64)
+            return _expValue_errorVar(val, EXPERRCODE_SYNTAX, pos);
+        c64 = *val->val.counter64;
+        switch (op_code) {
+        case EXP_OPERATOR_BITNEGATE:
+            c64.high = (u_long)(~(uint32_t)c64.high);
+            c64.low  = (u_long)(~(uint32_t)c64.low);
+            snmp_set_var_typed_value(val, ASN_COUNTER64, &c64, sizeof(c64));
+            val->data = NULL;
+            return val;
+        case EXP_OPERATOR_NOT:
+            snmp_set_var_typed_integer(val, ASN_UNSIGNED,
+                                       (c64.high == 0 && c64.low == 0) ? 1 : 0);
+            val->data = NULL;
+            return val;
+        case EXP_OPERATOR_NEGATE: {
+            uint64_t u64 = ((uint64_t)(uint32_t)c64.high << 32) |
+                           (uint32_t)c64.low;
+
+            snmp_set_var_typed_integer(val, ASN_INTEGER,
+                                       (long)(int32_t)(uint32_t)(0ULL - u64));
+            val->data = NULL;
+            return val;
+        }
+        default:
+            return _expValue_errorVar(val, EXPERRCODE_OPERATOR, pos);
+        }
+    }
+
+    if (val->type == ASN_IPADDRESS) {
+        uint32_t u32;
+
+        if (!_expValue_extractU32(val, &u32))
+            return _expValue_errorVar(val, EXPERRCODE_SYNTAX, pos);
+        switch (op_code) {
+        case EXP_OPERATOR_NEGATE:
+            _expValue_storeU32(val, ASN_INTEGER, (uint32_t)(0U - u32));
+            return val;
+        case EXP_OPERATOR_BITNEGATE:
+            _expValue_storeU32(val, ASN_IPADDRESS, ~u32);
+            return val;
+        case EXP_OPERATOR_NOT:
+            snmp_set_var_typed_integer(val, ASN_UNSIGNED, u32 == 0 ? 1 : 0);
+            val->data = NULL;
+            return val;
+        default:
+            return _expValue_errorVar(val, EXPERRCODE_OPERATOR, pos);
+        }
+    }
+
+    if ((val->type != ASN_INTEGER && val->type != ASN_UNSIGNED &&
+         val->type != ASN_COUNTER && val->type != ASN_TIMETICKS) ||
+        !val->val.integer) {
+        return _expValue_errorVar(val, EXPERRCODE_TYPE, pos);
+    }
+    v = *val->val.integer;
+    switch (op_code) {
+    case EXP_OPERATOR_NEGATE:
+        n = (long)(int32_t)(0U - (uint32_t)v);
+        rtype = ASN_INTEGER;
+        break;
+    case EXP_OPERATOR_BITNEGATE:
+        if (val->type == ASN_INTEGER) {
+            n = (int32_t)~(uint32_t)v;
+            rtype = ASN_INTEGER;
+        } else {
+            n = (u_long)(~(uint32_t)v);
+            rtype = (u_char)val->type;
+        }
+        break;
+    case EXP_OPERATOR_NOT:
+        n = ((val->type == ASN_INTEGER) ?
+             ((int32_t)v == 0) : ((uint32_t)v == 0)) ? 1 : 0;
+        rtype = ASN_UNSIGNED;
+        break;
+    default:
+        return _expValue_errorVar(val, EXPERRCODE_OPERATOR, pos);
+    }
+    val->data = NULL;
+    snmp_set_var_typed_integer(val, rtype, n);
+    return val;
 }
 
 netsnmp_variable_list *
@@ -988,7 +1161,7 @@ DIGIT:
 
                     for (p = hex_start; p < hp; p++)
                         hval = (hval << 4) | _expValue_hexVal(*p);
-                    var = _expValue_addConstant(&exprAlDente, neg, hval);
+                    var = _expValue_addConstant(&exprAlDente, 0, hval);
                 }
                 if (!var) {
                     _expValue_freeVarbind(exprAlDente);
@@ -997,7 +1170,6 @@ DIGIT:
                 }
                 vtail = var;
                 var   = NULL;
-                neg   = 0;
                 cp1   = (char *)(uintptr_t)hp;
                 break;
             }
@@ -1194,13 +1366,31 @@ DIGIT:
             /*
              * Could be a unary minus....
              */
-            if ((!vtail || vtail->type == ASN_PRIV_OPERATOR) &&
-                isdigit((unsigned char)cp1[1])) {
-                neg = 1;
+            if (!vtail || vtail->type == ASN_PRIV_OPERATOR ||
+                vtail->type == ASN_PRIV_UNARY) {
+                if (isdigit((unsigned char)cp1[1]) &&
+                    !(cp1[1] == '0' && (cp1[2] == 'x' || cp1[2] == 'X'))) {
+                    neg = 1;
+                    cp1++;
+                    goto DIGIT;
+                }
+                n = EXP_OPERATOR_NEGATE;
+                var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                                ASN_INTEGER,
+                                                (u_char *)&n, sizeof(n));
+                if (!var) {
+                    _expValue_freeVarbind(exprAlDente);
+                    *exprEnd = cp1;
+                    return NULL;
+                }
+                var->type = ASN_PRIV_UNARY;
+                var->data = EXP_ERR_POS(exprRaw, cp1);
+                vtail = var;
+                var = NULL;
                 cp1++;
-                goto DIGIT;
+                break;
             }
-            /* 
+            /*
              * ... or a (single-character) binary operator.
              */
             NETSNMP_FALLTHROUGH;
@@ -1209,8 +1399,8 @@ DIGIT:
         case '/':
         case '%':
         case '^':
-        case '~':
-            if ( !vtail ) {
+            if (!vtail || vtail->type == ASN_PRIV_OPERATOR ||
+                vtail->type == ASN_PRIV_UNARY) {
                 /*
                  * Can't start an expression with a binary operator
                  */
@@ -1238,19 +1428,73 @@ DIGIT:
             cp1++;
             break;
 
+        case '~':
+            if (vtail && vtail->type != ASN_PRIV_OPERATOR &&
+                vtail->type != ASN_PRIV_UNARY) {
+                DEBUGMSGTL(("disman:expr:eval", "Unary ~ after operand\n"));
+                _expValue_freeVarbind(exprAlDente);
+                var = _expValue_errorVar(var, EXPERRCODE_SYNTAX,
+                                         EXP_ERR_POS(exprRaw, cp1));
+                *exprEnd = cp1;
+                return var;
+            }
+            n = EXP_OPERATOR_BITNEGATE;
+            var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                            ASN_INTEGER,
+                                            (u_char *)&n, sizeof(n));
+            if (!var) {
+                _expValue_freeVarbind(exprAlDente);
+                *exprEnd = cp1;
+                return NULL;
+            }
+            var->type = ASN_PRIV_UNARY;
+            var->data = EXP_ERR_POS(exprRaw, cp1);
+            vtail = var;
+            var = NULL;
+            cp1++;
+            break;
+
             /*
-             * Multi-character binary operators
+             * Multi-character binary / unary ! operators
              */
+        case '!':
+            if (*(cp1 + 1) != '=') {
+                if (vtail && vtail->type != ASN_PRIV_OPERATOR &&
+                    vtail->type != ASN_PRIV_UNARY) {
+                    DEBUGMSGTL(("disman:expr:eval", "Unary ! after operand\n"));
+                    _expValue_freeVarbind(exprAlDente);
+                    var = _expValue_errorVar(var, EXPERRCODE_SYNTAX,
+                                             EXP_ERR_POS(exprRaw, cp1));
+                    *exprEnd = cp1;
+                    return var;
+                }
+                n = EXP_OPERATOR_NOT;
+                var = snmp_varlist_add_variable(&exprAlDente, NULL, 0,
+                                                ASN_INTEGER,
+                                                (u_char *)&n, sizeof(n));
+                if (!var) {
+                    _expValue_freeVarbind(exprAlDente);
+                    *exprEnd = cp1;
+                    return NULL;
+                }
+                var->type = ASN_PRIV_UNARY;
+                var->data = EXP_ERR_POS(exprRaw, cp1);
+                vtail = var;
+                var = NULL;
+                cp1++;
+                break;
+            }
+            NETSNMP_FALLTHROUGH;
         case '&':
         case '|':
-        case '!':
         case '>':
         case '<':
         case '=':
             {
                 char *op_pos = cp1;
 
-                if ( !vtail ) {
+                if (!vtail || vtail->type == ASN_PRIV_OPERATOR ||
+                    vtail->type == ASN_PRIV_UNARY) {
                     /*
                      * Can't start an expression with a binary operator
                      */
@@ -1264,7 +1508,7 @@ DIGIT:
                 if ( *(cp1+1) == '=' )
                     n = ops[ (*cp1++ & 0x7F) + 20];
                 else if ( *(cp1+1) == *cp1 )
-                    n = ops[ (*cp1++ & 0x7F) - 30];
+                    n = ops[ (*cp1++ & 0x7F) - 10];
                 else
                     n = ops[ *cp1 & 0x7F ];
                 if ( n == 0 ) {
@@ -1290,6 +1534,7 @@ DIGIT:
                 cp1++;
             }
             break;
+
             /* === Functions === */
         case 'a':    /* average/arraySection */
         case 'c':    /* counter32/counter64  */
@@ -1391,7 +1636,8 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
         vp1 = vp->next_variable;
         if ( vp->type == ASN_PRIV_OPERATOR ) {
             /* Must *always* follow a value */
-            if ( !stack || stack->type == ASN_PRIV_OPERATOR ) {
+            if ( !stack || stack->type == ASN_PRIV_OPERATOR ||
+                 stack->type == ASN_PRIV_UNARY ) {
                 void *pos = vp->data;
 
                 _expValue_freeVarbind( vp1 );
@@ -1400,20 +1646,25 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
                 return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, pos );
             }
             /*
-             * Evaluate any higher priority operators
-             *  already on the stack....
+             * Evaluate any higher or equal priority left-associative
+             *  operators already on the stack....
              */
             while ( stack->next_variable &&
                     stack->next_variable->type == ASN_PRIV_OPERATOR &&
-                  (*stack->next_variable->val.integer > *vp->val.integer)) {
+                    _expValue_opPrec(*stack->next_variable->val.integer) >=
+                    _expValue_opPrec(*vp->val.integer)) {
                  rval = stack;
                  op   = stack->next_variable;
                  lval = op->next_variable;
-                 if ( !lval || lval->type == ASN_PRIV_OPERATOR ) {
+                 if ( !lval || lval->type == ASN_PRIV_OPERATOR ||
+                      lval->type == ASN_PRIV_UNARY ) {
                      void *pos = op->data;
 
+                     _expValue_freeVarbind( vp1 );
+                     vp->next_variable = NULL;
                      _expValue_freeVarbind( vp );
-                     return _expValue_errorVar( rval, EXPERRCODE_SYNTAX, pos );
+                     _expValue_freeVarbind( stack );
+                     return _expValue_errorVar( NULL, EXPERRCODE_SYNTAX, pos );
                  }
                  stack = lval->next_variable;
                  rval->next_variable = NULL;
@@ -1422,6 +1673,8 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
 
                  rval = _expValue_evalOperator( lval, op, rval );
                  if ( !rval || rval->type == ASN_NULL ) {
+                     _expValue_freeVarbind( vp1 );
+                     vp->next_variable = NULL;
                      _expValue_freeVarbind( vp );
                      _expValue_freeVarbind( stack );
                      return rval;
@@ -1434,19 +1687,30 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
              */
             vp->next_variable = stack;
             stack = vp;
-        } else if ( vp->type == ASN_PRIV_FUNCTION ) {
-            /* Must be first, or follow an operator */
-            if ( stack && stack->type != ASN_PRIV_OPERATOR ) {
+        } else if ( vp->type == ASN_PRIV_UNARY ) {
+            /* Must be first, or follow an operator or another unary op */
+            if ( stack && stack->type != ASN_PRIV_OPERATOR &&
+                 stack->type != ASN_PRIV_UNARY ) {
+                void *pos = vp->data;
+
                 _expValue_freeVarbind( vp1 );
                 vp->next_variable = NULL;
                 _expValue_freeVarbind( stack );
-                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, NULL );
+                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, pos );
             }
-            /*
-             * Evaluate this function (consuming the
-             *   appropriate parameters from the token 
-             *   list), and push the result onto the stack.
-             */
+            vp->next_variable = stack;
+            stack = vp;
+        } else if ( vp->type == ASN_PRIV_FUNCTION ) {
+            /* Must be first, or follow an operator or unary op */
+            if ( stack && stack->type != ASN_PRIV_OPERATOR &&
+                 stack->type != ASN_PRIV_UNARY ) {
+                void *pos = vp->data;
+
+                _expValue_freeVarbind( vp1 );
+                vp->next_variable = NULL;
+                _expValue_freeVarbind( stack );
+                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, pos );
+            }
             vp = _expValue_evalFunction( vp );
             if ( !vp ) {
                 _expValue_freeVarbind( stack );
@@ -1462,12 +1726,27 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
             vp->next_variable = stack;
             stack = vp;
         } else {
-            /* Must be first, or follow an operator */
-            if ( stack && stack->type != ASN_PRIV_OPERATOR ) {
+            /* Must be first, or follow an operator or unary op */
+            if ( stack && stack->type != ASN_PRIV_OPERATOR &&
+                 stack->type != ASN_PRIV_UNARY ) {
+                void *pos = vp->data;
+
                 _expValue_freeVarbind( vp1 );
                 vp->next_variable = NULL;
                 _expValue_freeVarbind( stack );
-                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, NULL );
+                return _expValue_errorVar( vp, EXPERRCODE_SYNTAX, pos );
+            }
+            vp->next_variable = NULL;
+            while ( stack && stack->type == ASN_PRIV_UNARY ) {
+                op = stack;
+                stack = op->next_variable;
+                op->next_variable = NULL;
+                vp = _expValue_applyUnary( op, vp );
+                if ( !vp || vp->type == ASN_NULL ) {
+                    _expValue_freeVarbind( vp1 );
+                    _expValue_freeVarbind( stack );
+                    return vp;
+                }
             }
             /*
              * Push this value onto the stack
@@ -1486,8 +1765,10 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
         op   = stack->next_variable;
         lval = op->next_variable;
         if ( rval->type == ASN_PRIV_OPERATOR ||
+             rval->type == ASN_PRIV_UNARY ||
              op->type != ASN_PRIV_OPERATOR ||
-             !lval || lval->type == ASN_PRIV_OPERATOR ) {
+             !lval || lval->type == ASN_PRIV_OPERATOR ||
+             lval->type == ASN_PRIV_UNARY ) {
             void *pos = (rval->type == ASN_PRIV_OPERATOR) ? rval->data : op->data;
 
             /*
@@ -1509,9 +1790,13 @@ _expValue_evalExpr2( netsnmp_variable_list *exprAlD )
         rval->next_variable = stack;
         stack = rval;
     }
-    if ( stack && stack->type == ASN_PRIV_OPERATOR ) {
+    if ( stack && (stack->type == ASN_PRIV_OPERATOR ||
+                   stack->type == ASN_PRIV_UNARY) ) {
+        netsnmp_variable_list *rest = stack->next_variable;
         void *pos = stack->data;
 
+        stack->next_variable = NULL;
+        _expValue_freeVarbind( rest );
         return _expValue_errorVar( stack, EXPERRCODE_SYNTAX, pos );
     }
     return stack;
