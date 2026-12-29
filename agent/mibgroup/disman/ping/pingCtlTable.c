@@ -5094,6 +5094,8 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
 
     iov.iov_base = (char *) packet;
     npackets = item->pingCtlProbeCount;
+    if (npackets > 16)
+        npackets = 16;
     for (;;) {
         long long       timeout_ms = (long long) item->pingCtlTimeOut * 1000LL;
         long long       rem_oldest_ms = -1;
@@ -5433,8 +5435,8 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
         }
     }
 
-    if (item->pingCtlProbeCount > 0 && !exiting && !no_results &&
-        ((unsigned long) ntransmitted == item->pingCtlProbeCount ||
+    if (npackets > 0 && !exiting && !no_results &&
+        (ntransmitted >= npackets ||
          (early_abort && ntransmitted > 0))) {
         if (item->pingCtlFrequency == 0)
             modify_ResultsOper(item, 3);
