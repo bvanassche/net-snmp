@@ -370,6 +370,21 @@ expObject_update_ddisc_flag(struct expObject *entry)
         entry->flags &= ~EXP_OBJ_FLAG_DDISC;
 }
 
+/* Forgets the current and the previous sample of an object */
+void
+expObject_clearSamples(struct expObject *obj)
+{
+    snmp_free_varbind(obj->vars);
+    snmp_free_varbind(obj->old_vars);
+    snmp_free_varbind(obj->dvars);
+    snmp_free_varbind(obj->old_dvars);
+    snmp_free_varbind(obj->cvars);
+    snmp_free_varbind(obj->old_cvars);
+    obj->vars = obj->old_vars = NULL;
+    obj->dvars = obj->old_dvars = NULL;
+    obj->cvars = obj->old_cvars = NULL;
+}
+
 void
 expObject_getData( struct expExpression  *expr, struct expObject  *obj )
 {
@@ -415,7 +430,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                 if (obj->deleted || expExpression_aborted(expr, config_gen))
                     goto out;
                 if (ret != SNMP_ERR_NOERROR && ret != SNMP_ERR_NOSUCHNAME)
-                    goto out;
+                    goto query_failed;
                 if (!new_vars->type || new_vars->type == ASN_NULL ||
                     new_vars->type >= SNMP_NOSUCHOBJECT) {
                     snmp_free_varbind(new_vars);
@@ -444,7 +459,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                     snmp_free_varbind(new_vars);
                     new_vars = NULL;
                 } else if (ret != SNMP_ERR_NOERROR) {
-                    goto out;
+                    goto query_failed;
                 }
             }
         }
@@ -487,7 +502,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                 snmp_free_varbind(new_dvars);
                 new_dvars = NULL;
             } else if (ret != SNMP_ERR_NOERROR) {
-                goto out;
+                goto query_failed;
             }
         }
         if (obj->deleted || expExpression_aborted(expr, config_gen))
@@ -519,7 +534,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                         snmp_free_varbind(new_cvars);
                         new_cvars = NULL;
                     } else if (ret != SNMP_ERR_NOERROR) {
-                        goto out;
+                        goto query_failed;
                     }
                 }
             } else if (!(obj->flags & EXP_OBJ_FLAG_OWILD)) {
@@ -531,7 +546,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                         snmp_free_varbind(new_cvars);
                         new_cvars = NULL;
                     } else if (ret != SNMP_ERR_NOERROR) {
-                        goto out;
+                        goto query_failed;
                     }
                 }
                 if (new_cvars &&
@@ -551,7 +566,7 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
                     snmp_free_varbind(new_cvars);
                     new_cvars = NULL;
                 } else if (ret != SNMP_ERR_NOERROR) {
-                    goto out;
+                    goto query_failed;
                 }
             }
         }
@@ -610,6 +625,17 @@ out:
     snmp_free_varbind(new_dvars);
     snmp_free_varbind(new_cvars);
     expObject_release(obj);
+    return;
+
+query_failed:
+    /*
+     * Do not report the values from a previous sample as current values if
+     *   the current values could not be retrieved. Keep the previous values
+     *   if this sample must be discarded.
+     */
+    if (!obj->deleted && !expExpression_aborted(expr, config_gen))
+        expObject_clearSamples(obj);
+    goto out;
 }
 
 /*

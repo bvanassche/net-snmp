@@ -79,6 +79,7 @@ void                expObject_release( struct expObject * );
 
 netsnmp_tdata_row * expObject_getFirst( const char *, const char * );
 netsnmp_tdata_row * expObject_getNext(  netsnmp_tdata_row * );
+void              expObject_clearSamples(struct expObject *);
 void                expObject_getData( struct expExpression *,
                                        struct expObject * );
 void                expObject_update_ddisc_flag(struct expObject *);

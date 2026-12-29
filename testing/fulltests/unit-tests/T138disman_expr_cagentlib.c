@@ -2421,7 +2421,6 @@ test_main(void)
             struct expExpression *ea = expExpression_createEntry("o138", "atom", 0);
             struct expObject *oa = expObject_createEntry("o138", "atom", 1, 0);
             static const oid inst1_oid[] = { 1, 3, 6, 1, 99, 138, 1, 1 };
-            netsnmp_variable_list *orig_vars;
 
             if (ea && oa && cli) {
                 ea->session = cli;
@@ -2443,8 +2442,7 @@ test_main(void)
                 _t138_cwild_val = 1;
                 _t138_inst1 = 40;
                 expObject_getData(ea, oa);
-                orig_vars = oa->vars;
-                OK(orig_vars != NULL && oa->dvars != NULL && oa->cvars != NULL &&
+                OK(oa->vars != NULL && oa->dvars != NULL && oa->cvars != NULL &&
                    oa->cvars->val.integer && *oa->cvars->val.integer == 1,
                    "expObject_getData succeeds atomically and fetches CWILD scalar via GETNEXT");
 
@@ -2452,9 +2450,10 @@ test_main(void)
                 _t138_inst1 = 99;
                 expObject_getData(ea, oa);
                 _t138_fail_discont = 0;
-                OK(oa->vars == orig_vars && oa->old_vars == NULL &&
-                   oa->dvars != NULL && oa->old_dvars == NULL,
-                   "expObject_getData leaves vars/old_vars untouched when dvars query fails");
+                OK(oa->vars == NULL && oa->old_vars == NULL &&
+                   oa->dvars == NULL && oa->old_dvars == NULL &&
+                   oa->cvars == NULL,
+                   "expObject_getData drops all values if the dvars query fails");
 
                 _t138_fail_discont = 2;
                 _t138_cwild_val = -1;
@@ -2462,7 +2461,7 @@ test_main(void)
                 expObject_getData(ea, oa);
                 _t138_fail_discont = 0;
                 _t138_cwild_val = 1;
-                OK(oa->vars != orig_vars && oa->old_vars == orig_vars &&
+                OK(oa->vars != NULL && oa->old_vars == NULL &&
                    oa->vars->val.integer && *oa->vars->val.integer == 77 &&
                    oa->dvars == NULL && oa->cvars == NULL,
                    "expObject_getData ignores SNMP_ERR_NOSUCHNAME on dvars and cvars");
