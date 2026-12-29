@@ -356,13 +356,35 @@ _expValueTable_getEntry_impl(netsnmp_variable_list *indexes,
             }
             if (!concurrent && (!exp->alarm || exp->oneshot_reg) &&
                 !exp->deleted) {
+                u_int pre_config_gen = exp->config_gen;
+                int pre_aborted = expExpression_aborted(exp, pre_config_gen);
+
                 expExpression_startEval(exp);
                 expExpression_getData(0, exp);
                 exp->flags &= ~EXP_FLAG_EVALUATING;
+                if (exp->deleted || exp->config_gen != pre_config_gen ||
+                    (!pre_aborted &&
+                     expExpression_aborted(exp, pre_config_gen))) {
+                    exp->flags &= ~EXP_FLAG_REC_HIT;
+                    exp = _expValueTable_advanceExpr(exp, cur_owner, cur_name);
+                    at_start = 1;
+                    continue;
+                }
             }
             if (exp->deleted ||
-                (!concurrent && (exp->flags & EXP_FLAG_REC_HIT))) {
+                (exp->flags & EXP_FLAG_NO_OWNER) ||
+                (!concurrent && (exp->flags & EXP_FLAG_REC_HIT)) ||
+                exp->expExpression[0] == '\0' ||
+                (exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) !=
+                (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) ||
+                exp->expValueType != type) {
                 exp->flags &= ~EXP_FLAG_REC_HIT;
+                exp = _expValueTable_advanceExpr(exp, cur_owner, cur_name);
+                at_start = 1;
+                continue;
+            }
+            plen = exp->expPrefix_len;
+            if (plen == 0) {
                 exp = _expValueTable_advanceExpr(exp, cur_owner, cur_name);
                 at_start = 1;
                 continue;

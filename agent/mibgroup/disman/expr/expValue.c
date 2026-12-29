@@ -3304,9 +3304,14 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
      */
     if (gather) {
         uint64_t pre_gen = exp->sample_gen;
+        u_int pre_config_gen = exp->config_gen;
+        int pre_aborted = expExpression_aborted(exp, pre_config_gen);
 
         expExpression_getData(0, exp);
-        if (exp->deleted || (exp->flags & EXP_FLAG_REC_HIT)) {
+        if (exp->deleted || exp->config_gen != pre_config_gen ||
+            (exp->flags & EXP_FLAG_NO_OWNER) ||
+            (!pre_aborted && expExpression_aborted(exp, pre_config_gen)) ||
+            (exp->flags & EXP_FLAG_REC_HIT)) {
             exp->flags &= ~(EXP_FLAG_EVALUATING | EXP_FLAG_REC_HIT);
             expExpression_release(exp);
             return NULL;
