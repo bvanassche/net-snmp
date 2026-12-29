@@ -264,6 +264,12 @@ init_trResultsTable_ipv6(char *host,
     to->sin6_port = htons(33434);
 
     if (host && *host && inet_pton(AF_INET6, host, &to->sin6_addr) > 0) {
+        if (IN6_IS_ADDR_V4MAPPED(&to->sin6_addr)) {
+            StorageTmp->traceRouteResultsIpTgtAddrType = 0;
+            StorageTmp->traceRouteResultsIpTgtAddr = strdup("");
+            StorageTmp->traceRouteResultsIpTgtAddrLen = 0;
+            return;
+        }
         StorageTmp->traceRouteResultsIpTgtAddr = strdup(host);
         if (StorageTmp->traceRouteResultsIpTgtAddr == NULL) {
             StorageTmp->traceRouteResultsIpTgtAddrType = 0;
@@ -284,14 +290,16 @@ init_trResultsTable_ipv6(char *host,
                    sizeof(to->sin6_addr));
             freeaddrinfo(ai);
             ai = NULL;
-            hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, sizeof(pa));
-            if (hostname != NULL) {
-                StorageTmp->traceRouteResultsIpTgtAddr = strdup(hostname);
-                if (StorageTmp->traceRouteResultsIpTgtAddr != NULL) {
-                    StorageTmp->traceRouteResultsIpTgtAddrType = 2;
-                    StorageTmp->traceRouteResultsIpTgtAddrLen =
-                        strlen(hostname);
-                    return;
+            if (!IN6_IS_ADDR_V4MAPPED(&to->sin6_addr)) {
+                hostname = inet_ntop(AF_INET6, &to->sin6_addr, pa, sizeof(pa));
+                if (hostname != NULL) {
+                    StorageTmp->traceRouteResultsIpTgtAddr = strdup(hostname);
+                    if (StorageTmp->traceRouteResultsIpTgtAddr != NULL) {
+                        StorageTmp->traceRouteResultsIpTgtAddrType = 2;
+                        StorageTmp->traceRouteResultsIpTgtAddrLen =
+                            strlen(hostname);
+                        return;
+                    }
                 }
             }
         }
@@ -384,7 +392,10 @@ init_trResultsTable(struct traceRouteCtlTable_data *item)
         ai = (host[0] != '\0') ? host_serv_tr(host, NULL, family, 0) : NULL;
         if (ai && (ai->ai_family == AF_INET
 #ifdef NETSNMP_ENABLE_IPV6
-                   || ai->ai_family == AF_INET6
+                   || (ai->ai_family == AF_INET6 && ai->ai_addr &&
+                       ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6) &&
+                       !IN6_IS_ADDR_V4MAPPED(
+                           &((const struct sockaddr_in6 *) ai->ai_addr)->sin6_addr))
 #endif
             )) {
             const char     *s = sock_ntop_host_tr(ai->ai_addr, ai->ai_addrlen);
@@ -4429,6 +4440,7 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
     to->sin6_port = htons(port);
 
     if (inet_pton(AF_INET6, hostname, &to->sin6_addr) <= 0) {
+#ifdef HAVE_GETADDRINFO
         struct addrinfo *ai =
             (hostname && *hostname) ?
             host_serv_tr(hostname, NULL, AF_INET6, 0) : NULL;
@@ -4459,6 +4471,15 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
             snmp_log(LOG_ERR, "traceroute: unknown host %s\n", hostname);
             goto out;
         }
+#else
+        snmp_log(LOG_ERR, "traceroute: unknown host %s\n", hostname);
+        goto out;
+#endif
+    }
+    if (IN6_IS_ADDR_V4MAPPED(&to->sin6_addr)) {
+        snmp_log(LOG_ERR, "traceroute: IPv4-mapped target %s not supported\n",
+                 hostname);
+        goto out;
     }
     firsthop = *to;
 
@@ -4574,8 +4595,38 @@ run_traceRoute_ipv6(struct traceRouteCtlTable_data *item)
         saddr.sin6_len = sizeof(saddr);
 #endif
         saddr.sin6_family = AF_INET6;
-        if (inet_pton(AF_INET6, source, &saddr.sin6_addr) <= 0 ||
-            IN6_IS_ADDR_UNSPECIFIED(&saddr.sin6_addr)) {
+#ifdef HAVE_GETADDRINFO
+        {
+            struct addrinfo hints, *sai = NULL;
+
+            memset(&hints, 0, sizeof(hints));
+            hints.ai_family = AF_INET6;
+            hints.ai_flags = AI_NUMERICHOST;
+            if (getaddrinfo(source, NULL, &hints, &sai) != 0 || !sai ||
+                sai->ai_family != AF_INET6 || !sai->ai_addr ||
+                sai->ai_addrlen < (socklen_t) sizeof(struct sockaddr_in6)) {
+                if (sai)
+                    freeaddrinfo(sai);
+                snmp_log(LOG_ERR, "traceroute: unknown addr %s\n", source);
+                goto out;
+            }
+            memcpy(&saddr.sin6_addr,
+                   &((const struct sockaddr_in6 *) sai->ai_addr)->sin6_addr,
+                   sizeof(saddr.sin6_addr));
+#ifdef HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID
+            saddr.sin6_scope_id =
+                ((const struct sockaddr_in6 *) sai->ai_addr)->sin6_scope_id;
+#endif
+            freeaddrinfo(sai);
+        }
+#else
+        if (inet_pton(AF_INET6, source, &saddr.sin6_addr) <= 0) {
+            snmp_log(LOG_ERR, "traceroute: unknown addr %s\n", source);
+            goto out;
+        }
+#endif
+        if (IN6_IS_ADDR_UNSPECIFIED(&saddr.sin6_addr) ||
+            IN6_IS_ADDR_V4MAPPED(&saddr.sin6_addr)) {
             snmp_log(LOG_ERR, "traceroute: unknown addr %s\n", source);
             goto out;
         }
