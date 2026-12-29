@@ -2089,6 +2089,9 @@ test_main(void)
             OK(res != NULL && ctl->timer_id == 0 &&
                res->pingResultsOperStatus == 3,
                "run_ping sets completed(3) and clears one-shot timer_id");
+            pingProbeHistoryTable_del(ctl);
+            init_resultsTable(ctl);
+            res = ctl->pingResults;
 
             /* proc_v4 bounds, timeout minrtt preservation, and trap state */
             memset(raw, 0, sizeof(raw));
@@ -2212,7 +2215,7 @@ test_main(void)
                 OK(res->pingResultsMinRtt == 0 &&
                    res->pingResultsMaxRtt == 0 &&
                    res->pingResultsAverageRtt == 0 &&
-                   res->pingResultsSendProbes == 0 &&
+                   res->pingResultsSendProbes == ctl->pingCtlProbeCount &&
                    res->pingResultsProbeResponses == 0 &&
                    res->pingResultsRttSumOfSquares == 0 &&
                    res->pingResultsOperStatus == 1,
@@ -2828,7 +2831,7 @@ test_main(void)
                            pingProbeHistoryTable_count(ctl6) == before_hist + 1,
                            "IPv6 main_loop normal mode records timeout and sets completed(3) before final trap");
 
-/* A send error must not end the test */
+                        /* A send error must not end the test */
                         ctl6->pingCtlProbeCount = 3;
                         ctl6->probe_failed = 0;
                         ctl6->test_failed = 0;
@@ -2976,6 +2979,61 @@ test_main(void)
                     t140_closesocket(fd_sock);
                 if (sink_sock >= 0)
                     t140_closesocket(sink_sock);
+
+                /* An unusable socket must make all probes fail fast */
+                {
+                    struct timeval t0, t1;
+                    long long ms;
+
+                    init_resultsTable(ctl6);
+                    res6 = ctl6->pingResults;
+                    ctl6->pingCtlProbeCount = 3;
+                    ctl6->pingCtlTimeOut = 10;
+                    ctl6->pingCtlFrequency = 0;
+                    ctl6->pingCtlTrapTestFailureFilter = 1;
+                    ctl6->probe_failed = 0;
+                    ctl6->test_failed = 0;
+                    ctl6->fail_series = 0;
+                    free(ctl6->pingCtlTrapGeneration);
+                    ctl6->pingCtlTrapGeneration = malloc(2);
+                    if (ctl6->pingCtlTrapGeneration) {
+                        ctl6->pingCtlTrapGeneration[0] =
+                            (char)(PINGTRAPGENERATION_TESTCOMPLETED |
+                                   PINGTRAPGENERATION_TESTFAILED);
+                        ctl6->pingCtlTrapGeneration[1] = '\0';
+                        ctl6->pingCtlTrapGenerationLen = 1;
+                    }
+                    memset(&sink_addr, 0, sizeof(sink_addr));
+                    sink_addr.sin6_family = AF_INET6;
+                    sink_addr.sin6_addr = in6addr_loopback;
+                    sink_addr.sin6_port = htons(1025);
+                    dl = 0;
+                    _t140_trap_comp_seen = 0;
+                    _t140_trap_fail_seen = 0;
+                    _t140_trap_comp_oper = 0;
+                    snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                           SNMPD_CALLBACK_SEND_TRAP2,
+                                           _t140_oper_trap_cb, NULL);
+                    netsnmp_get_monotonic_clock(&t0);
+                    tv_start = t0;
+                    main_loop(ctl6, -1, 1, ml_pkt, sizeof(ml_pkt),
+                              0, NULL, &sink_addr, F_QUIET, 0,
+                              (char *)"loopback", 10, 16, 0, 0, outpack,
+                              &ident, &tv_start, &sw, &dl);
+                    snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                             SNMPD_CALLBACK_SEND_TRAP2,
+                                             _t140_oper_trap_cb, NULL, 0);
+                    netsnmp_get_monotonic_clock(&t1);
+                    ms = ((long long)t1.tv_sec - (long long)t0.tv_sec) * 1000LL +
+                        ((long long)t1.tv_usec - (long long)t0.tv_usec) / 1000LL;
+                    OK(res6 != NULL && res6->pingResultsSendProbes == 3 &&
+                       res6->pingResultsProbeResponses == 0 && ms < 2000 &&
+                       res6->pingResultsOperStatus == 3 &&
+                       _t140_trap_comp_seen == 1 &&
+                       _t140_trap_comp_oper == 3 &&
+                       _t140_trap_fail_seen == 1,
+                       "IPv6 main_loop fails fast with an unusable socket and emits traps");
+                }
             }
         }
 
@@ -3115,6 +3173,62 @@ test_main(void)
            u_res != NULL && strcmp(u_res, "/tmp") == 0,
            "sock_ntop_host bounds AF_UNIX path reads by salen");
 #endif
+    }
+
+    /* A test that ends before the first probe must be reported as failed. */
+    {
+        struct pingCtlTable_data *ctl;
+        struct pingResultsTable_data *res;
+        struct pingProbeHistoryTable_data *his;
+
+        init_pingCtlTable();
+        init_pingResultsTable();
+        init_pingProbeHistoryTable();
+        ctl = _t140_make_ctl("o140", "nosend");
+        if (ctl) {
+            free(ctl->pingCtlTargetAddress);
+            ctl->pingCtlTargetAddress = strdup("::1");  /* not an IPv4 address */
+            ctl->pingCtlTargetAddressLen = 3;
+            ctl->pingCtlTargetAddressType = 1;
+            ctl->pingCtlProbeCount = 3;
+            ctl->pingCtlMaxRows = 10;
+            ctl->pingCtlFrequency = 0;
+            ctl->pingCtlTrapTestFailureFilter = 3;
+            free(ctl->pingCtlTrapGeneration);
+            ctl->pingCtlTrapGeneration = calloc(1, 2);
+            if (ctl->pingCtlTrapGeneration) {
+                ctl->pingCtlTrapGeneration[0] =
+                    (char)(PINGTRAPGENERATION_TESTCOMPLETED |
+                           PINGTRAPGENERATION_TESTFAILED);
+                ctl->pingCtlTrapGenerationLen = 1;
+            }
+            init_resultsTable(ctl);
+            res = ctl->pingResults;
+            _t140_trap_comp_seen = 0;
+            _t140_trap_fail_seen = 0;
+            snmp_register_callback(SNMP_CALLBACK_APPLICATION,
+                                   SNMPD_CALLBACK_SEND_TRAP2,
+                                   _t140_oper_trap_cb, NULL);
+            run_ping(0, ctl);
+            snmp_unregister_callback(SNMP_CALLBACK_APPLICATION,
+                                     SNMPD_CALLBACK_SEND_TRAP2,
+                                     _t140_oper_trap_cb, NULL, 0);
+            his = pingProbeHistoryTableStorage ?
+                pingProbeHistoryTableStorage->data : NULL;
+            OK(res && res->pingResultsSendProbes == 3 &&
+               res->pingResultsProbeResponses == 0 &&
+               res->pingResultsOperStatus == 3 &&
+               pingProbeHistoryTable_count(ctl) == 3 &&
+               his && his->pingProbeHistoryStatus == 5,
+               "all probes fail if the target address cannot be resolved");
+            OK(_t140_trap_comp_seen == 1 && _t140_trap_fail_seen == 1,
+               "pingTestFailed is sent if the target address cannot be resolved");
+        } else {
+            OK(0, "setup unresolvable target test");
+        }
+        shutdown_pingProbeHistoryTable();
+        shutdown_pingResultsTable();
+        shutdown_pingCtlTable();
     }
 
     /* Re-reading the configuration files must not duplicate rows. */

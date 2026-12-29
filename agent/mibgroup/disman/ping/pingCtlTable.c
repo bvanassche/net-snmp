@@ -753,7 +753,6 @@ ping_decode_datetime(const u_char *dt, size_t len)
     }
 }
 
-
 #ifndef NETSNMP_NO_WRITE_SUPPORT
 struct ping_child_st_save {
     void                       *row;
@@ -2739,7 +2738,7 @@ send_v4(int datalen, pid_t pid, int nsent, int sockfd, char *sendbuf,
 #ifdef NETSNMP_ENABLE_IPV6
 static void
 _ping_run_v6(struct pingCtlTable_data *item,
-             const struct sockaddr_in6 *resolved)
+             const struct sockaddr_in6 *resolved, long *fail_status)
 {
     int             hold = 0, packlen = 0;
     uint8_t        *packet = NULL;
@@ -2803,6 +2802,8 @@ _ping_run_v6(struct pingCtlTable_data *item,
 
     target = item->pingCtlTargetAddress;
     if (!target || target[0] == '\0') {
+        if (fail_status)
+            *fail_status = 5;
         snmp_log(LOG_ERR, "pingCtlTable: empty IPv6 target address\n");
         goto out_v6;
     }
@@ -2826,6 +2827,8 @@ _ping_run_v6(struct pingCtlTable_data *item,
         if (ai6 == NULL || !ai6->ai_addr ||
             ai6->ai_addrlen < (socklen_t) sizeof(struct sockaddr_in6)) {
             snmp_log(LOG_ERR, "pingCtlTable: unknown IPv6 host %s\n", target);
+            if (fail_status)
+                *fail_status = 5;       /* unknownDestinationAddress(5) */
             if (ai6)
                 freeaddrinfo(ai6);
             goto out_v6;
@@ -2898,6 +2901,11 @@ _ping_run_v6(struct pingCtlTable_data *item,
         if (connect
             (probe_fd, (struct sockaddr *) &firsthop,
              sizeof(firsthop)) == -1) {
+            int save_errno = errno;
+
+            if (fail_status)
+                *fail_status = _ping_send_fail_status(save_errno);
+            errno = save_errno;
             snmp_log_perror("pingCtlTable: IPv6 probe connect");
             close(probe_fd);
             goto out_v6;
@@ -3119,12 +3127,35 @@ _ping_finish_test(struct pingCtlTable_data *item, unsigned char trap_bits)
     }
 }
 
+/*
+ * Makes all probes of a test fail, e.g. because the target address could not
+ * be resolved or because there is no route to the target.
+ */
+static void
+_ping_fail_test(struct pingCtlTable_data *item, long status)
+{
+    unsigned char   trap_bits = 0;
+    unsigned long   i;
+
+    if (item->pingCtlTrapGeneration && item->pingCtlTrapGenerationLen > 0)
+        trap_bits = (unsigned char) item->pingCtlTrapGeneration[0];
+    for (i = 0; i < item->pingCtlProbeCount; i++)
+        if (_ping_record_failed_probe(item, trap_bits, 0, status, 0,
+                                      time(NULL)) < 0)
+            return;
+    _ping_finish_test(item, trap_bits);
+    item->fail_series = 0;
+    item->probe_failed = 0;
+    item->test_failed = 0;
+}
+
 void
 run_ping(unsigned int clientreg, void *clientarg)
 /* run_ping(struct pingCtlTable_data *item) */
 {
     struct pingCtlTable_data *item = clientarg;
     struct pingResultsTable_data *StorageNew = NULL;
+    long            fail_status = 3;    /* internalError(3) */
 
     (void) clientreg;
 
@@ -3211,13 +3242,15 @@ run_ping(unsigned int clientreg, void *clientarg)
 #ifdef NETSNMP_ENABLE_IPV6
         } else if (ai && ai->ai_family == AF_INET6 && ai->ai_addr &&
                    ai->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6)) {
-            _ping_run_v6(item, (const struct sockaddr_in6 *) ai->ai_addr);
+            _ping_run_v6(item, (const struct sockaddr_in6 *) ai->ai_addr,
+                         &fail_status);
 #endif
         } else if (ai) {
             snmp_log(LOG_ERR, "unknown address family %d\n", ai->ai_family);
         } else {
             snmp_log(LOG_ERR, "PING: name resolution for %s failed.\n",
                      host ? host : "");
+            fail_status = 5;            /* unknownDestinationAddress(5) */
         }
 
         SNMP_FREE(minrtt);
@@ -3228,9 +3261,14 @@ run_ping(unsigned int clientreg, void *clientarg)
     }
 #ifdef NETSNMP_ENABLE_IPV6
     else if (item->pingCtlTargetAddressType == 2) {
-        _ping_run_v6(item, NULL);
+        _ping_run_v6(item, NULL, &fail_status);
     }
 #endif
+    /* Report a test that ended before the first probe as a failure. */
+    StorageNew = _ping_get_results(item);
+    if (!exiting && item->pingCtlProbeCount > 0 && StorageNew &&
+        StorageNew->pingResultsSendProbes == 0)
+        _ping_fail_test(item, fail_status);
     if (item->pingCtlFrequency == 0)
         modify_ResultsOper(item, 3);
     item->in_progress = 0;
@@ -5566,8 +5604,12 @@ main_loop(struct pingCtlTable_data *item, int icmp_sock, int preload,
     }
 
     if (npackets > 0 && !exiting && !no_results) {
+        struct pingResultsTable_data *res;
+
         if (ntransmitted >= npackets ||
-            (early_abort && ntransmitted > 0))
+            (early_abort && ntransmitted > 0 &&
+             (res = _ping_get_results(item)) != NULL &&
+             res->pingResultsSendProbes > 0))
             _ping_finish_test(item, trap_bits);
     }
     item->fail_series = 0;
