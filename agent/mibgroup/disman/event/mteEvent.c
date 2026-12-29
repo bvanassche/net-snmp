@@ -637,6 +637,7 @@ _mteEvent_fire_set( struct mteEvent   *entry,      /* The event to fire */
     size_t set_len;
 
     netsnmp_session *s;
+    int    ret = -1;
 
     if (entry->flags & MTE_EVENT_FLAG_NO_OWNER)
         return -1;
@@ -671,11 +672,13 @@ _mteEvent_fire_set( struct mteEvent   *entry,      /* The event to fire */
      * XXX: Need to handle (remote) targets and non-default contexts
      */
     memset( &var, 0, sizeof(var));
-    snmp_set_var_objid( &var, set_oid, set_len );
-    snmp_set_var_typed_integer( &var, ASN_INTEGER, entry->mteSetValue );
-    if (_mteEvent_select_session(entry, trigger, &s) < 0)
-        return -1;
-    return netsnmp_query_set( &var, s );
+    if (snmp_set_var_objid(&var, set_oid, set_len) == 0 &&
+        snmp_set_var_typed_integer(&var, ASN_INTEGER,
+                                   entry->mteSetValue) == 0 &&
+        _mteEvent_select_session(entry, trigger, &s) == 0)
+        ret = netsnmp_query_set(&var, s);
+    snmp_reset_var_buffers(&var);
+    return ret;
 
     /* XXX - Need to check result */
 }
