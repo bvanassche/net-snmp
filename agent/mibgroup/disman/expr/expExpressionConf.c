@@ -156,32 +156,7 @@ shutdown_expExpressionConf(void)
 static char *
 _expEConf_read_uint(char *line, unsigned int *valp, int *errp)
 {
-    char         *tok, *endp = NULL;
-    unsigned long parsed;
-
-    *valp = 0;
-    if (!line) {
-        if (errp)
-            *errp = 1;
-        return NULL;
-    }
-    tok = skip_white(line);
-    if (!tok || !*tok || *tok == '-') {
-        if (errp)
-            *errp = 1;
-        return NULL;
-    }
-    errno = 0;
-    parsed = strtoul(tok, &endp, 0);
-    if (errno != 0 || endp == tok ||
-        (*endp != '\0' && !isspace((unsigned char)*endp)) ||
-        parsed > UINT_MAX) {
-        if (errp)
-            *errp = 1;
-        return NULL;
-    }
-    *valp = (unsigned int)parsed;
-    return skip_white(endp);
+    return expObject_read_uint(line, valp, errp);
 }
 
 static char *
@@ -647,7 +622,7 @@ parse_expETable(const char *token, char *line)
      */
     line = _parse_expECols_checked(line, entry, &err);
     if (err) {
-        config_perror("invalid or oversized hex string in _expETable");
+        config_perror("invalid _expETable entry");
         expExpression_removeEntry(row);
         return;
     }

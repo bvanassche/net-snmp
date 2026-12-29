@@ -3088,35 +3088,13 @@ run_t126(void)
            "parse_expOTable rejects index-only line");
         parse_expOTable("_expOTable", otrunc);
         crow = netsnmp_tdata_row_first(expObject_table_data);
-        if (crow && crow->data) {
-            struct expObject *eo = (struct expObject *)crow->data;
-
-            OK(eo->expObjectID_len != MAX_OID_LEN &&
-               eo->expObjDeltaD_len != MAX_OID_LEN &&
-               eo->expObjCond_len != MAX_OID_LEN,
-               "parse_expOTable avoids MAX_OID_LEN on truncated line");
-        } else {
-            OK(0, "parse_expOTable created truncated entry");
-        }
-        while (expObject_table_data &&
-               netsnmp_tdata_row_first(expObject_table_data) != NULL)
-            expObject_removeEntry(netsnmp_tdata_row_first(expObject_table_data));
+        OK(crow == NULL,
+           "parse_expOTable rejects truncated line");
 
         parse_expOTable("_expOTable", ostale);
         crow = netsnmp_tdata_row_first(expObject_table_data);
-        if (crow && crow->data) {
-            struct expObject *eo = (struct expObject *)crow->data;
-
-            OK(eo->expObjectSampleType == EXPSAMPLETYPE_CHANGED &&
-               eo->expObjDiscontinuityType == EXPDISCID_TIMETICKS &&
-               (eo->flags & (EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_DDISC)) == 0,
-               "parse_expOTable ignores stale tmp on truncated line");
-        } else {
-            OK(0, "parse_expOTable created objtr entry");
-        }
-        while (expObject_table_data &&
-               netsnmp_tdata_row_first(expObject_table_data) != NULL)
-            expObject_removeEntry(netsnmp_tdata_row_first(expObject_table_data));
+        OK(crow == NULL,
+           "parse_expOTable rejects line missing trailing columns");
         {
             char            long_name[EXP_STR1_LEN + 2];
 

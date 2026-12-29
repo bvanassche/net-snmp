@@ -84,4 +84,5 @@ void                expObject_getData( struct expExpression *,
                                        struct expObject * );
 void                expObject_update_ddisc_flag(struct expObject *);
 int                 expObject_read_str(char **linep, char *buf, size_t buf_size);
+char               *expObject_read_uint(char *line, unsigned int *valp, int *errp);
 #endif                          /* EXPOBJECT_H */

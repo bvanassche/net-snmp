@@ -5,6 +5,7 @@
 
 #include <net-snmp/net-snmp-config.h>
 #include <ctype.h>
+#include <errno.h>
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
@@ -676,4 +677,35 @@ expObject_read_str(char **linep, char *buf, size_t buf_size)
     }
     free(str);
     return ret;
+}
+
+char *
+expObject_read_uint(char *line, unsigned int *valp, int *errp)
+{
+    char         *tok, *endp = NULL;
+    unsigned long parsed;
+
+    *valp = 0;
+    if (!line) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    tok = skip_white(line);
+    if (!tok || !isdigit((unsigned char)*tok)) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    errno = 0;
+    parsed = strtoul(tok, &endp, 10);
+    if (errno != 0 || endp == tok ||
+        (*endp != '\0' && !isspace((unsigned char)*endp)) ||
+        parsed > UINT_MAX) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    *valp = (unsigned int)parsed;
+    return skip_white(endp);
 }

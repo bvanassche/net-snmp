@@ -63,15 +63,24 @@ shutdown_expObjectConf(void)
 static char *
 _expOConf_read_oid(char *line, oid *buf, size_t *len, int *errp)
 {
-    const char *tok;
-    void       *vp = buf;
+    char *tok;
+    void *vp = buf;
 
-    if (!line)
+    if (!line) {
+        if (errp)
+            *errp = 1;
         return NULL;
-    tok = skip_white_const(line);
+    }
+    tok = skip_white(line);
+    if (!tok || !*tok) {
+        if (errp)
+            *errp = 1;
+        return NULL;
+    }
+    memset(buf, 0, MAX_OID_LEN * sizeof(oid));
     *len = MAX_OID_LEN;
-    line = read_config_read_data(ASN_OBJECT_ID, line, &vp, len);
-    if (tok && *tok && *len == 0 &&
+    line = read_config_read_data(ASN_OBJECT_ID, tok, &vp, len);
+    if (*len == 0 &&
         !(strncmp(tok, "NULL", 4) == 0 &&
           (tok[4] == '\0' || isspace((unsigned char)tok[4])))) {
         if (errp)
@@ -85,46 +94,48 @@ static char *
 _parse_expOCols_checked(char *line, struct expObject *entry, int *errp)
 {
     unsigned int tmp = 0;
+    int          local_err = 0;
 
-    if (errp)
-        *errp = 0;
-    if (line)
-        line = _expOConf_read_oid(line, entry->expObjectID,
-                                  &entry->expObjectID_len, errp);
+    if (!errp)
+        errp = &local_err;
+    *errp = 0;
+    line = _expOConf_read_oid(line, entry->expObjectID,
+                              &entry->expObjectID_len, errp);
+    if (*errp)
+        return NULL;
 
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        if (tmp >= EXPSAMPLETYPE_ABSOLUTE && tmp <= EXPSAMPLETYPE_CHANGED)
-            entry->expObjectSampleType = tmp;
-        else
-            entry->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
-    }
+    line = expObject_read_uint(line, &tmp, errp);
+    if (*errp)
+        return NULL;
+    if (tmp >= EXPSAMPLETYPE_ABSOLUTE && tmp <= EXPSAMPLETYPE_CHANGED)
+        entry->expObjectSampleType = tmp;
+    else
+        entry->expObjectSampleType = EXPSAMPLETYPE_ABSOLUTE;
 
-    if (line)
-        line = _expOConf_read_oid(line, entry->expObjDeltaD,
-                                  &entry->expObjDeltaD_len, errp);
+    line = _expOConf_read_oid(line, entry->expObjDeltaD,
+                              &entry->expObjDeltaD_len, errp);
+    if (*errp)
+        return NULL;
 
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        if (tmp >= EXPDISCID_TIMETICKS && tmp <= EXPDISCID_DATETIME)
-            entry->expObjDiscontinuityType = tmp;
-        else
-            entry->expObjDiscontinuityType = EXPDISCID_TIMETICKS;
-    }
+    line = expObject_read_uint(line, &tmp, errp);
+    if (*errp)
+        return NULL;
+    if (tmp >= EXPDISCID_TIMETICKS && tmp <= EXPDISCID_DATETIME)
+        entry->expObjDiscontinuityType = tmp;
+    else
+        entry->expObjDiscontinuityType = EXPDISCID_TIMETICKS;
 
-    if (line)
-        line = _expOConf_read_oid(line, entry->expObjCond,
-                                  &entry->expObjCond_len, errp);
+    line = _expOConf_read_oid(line, entry->expObjCond,
+                              &entry->expObjCond_len, errp);
+    if (*errp)
+        return NULL;
 
-    if (line) {
-        tmp = 0;
-        line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp & (EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_DWILD |
-                                EXP_OBJ_FLAG_CWILD | EXP_OBJ_FLAG_PREFIX |
-                                EXP_OBJ_FLAG_ACTIVE));
-    }
+    line = expObject_read_uint(line, &tmp, errp);
+    if (*errp)
+        return NULL;
+    entry->flags |= (tmp & (EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_DWILD |
+                            EXP_OBJ_FLAG_CWILD | EXP_OBJ_FLAG_PREFIX |
+                            EXP_OBJ_FLAG_ACTIVE));
     expObject_update_ddisc_flag(entry);
 
     return line;
@@ -140,12 +151,12 @@ _parse_expOCols( char *line, struct expObject *entry )
 void
 parse_expOTable(const char *token, char *line)
 {
-    char   owner[EXP_STR1_LEN+1];
-    char   oname[EXP_STR1_LEN+1];
-    u_long idx = 0;
+    char         owner[EXP_STR1_LEN+1];
+    char         oname[EXP_STR1_LEN+1];
+    unsigned int idx = 0;
     netsnmp_tdata_row *row;
     struct expObject *entry;
-    int    err = 0;
+    int          err = 0;
 
     DEBUGMSGTL(("disman:expr:conf", "Parsing mteObjectTable config...  "));
 
@@ -162,26 +173,22 @@ parse_expOTable(const char *token, char *line)
         expObject_read_str(&line, oname, sizeof(oname)) <= 0 ||
         !line || oname[0] == '\0')
         return;
-    line  = read_config_read_data_ulong(ASN_UNSIGNED, line, &idx);
-    if (!line || idx < 1
-#if ULONG_MAX > 0xffffffffUL
-        || idx > 0xffffffffUL
-#endif
-        )
+    line = expObject_read_uint(line, &idx, &err);
+    if (err || !line || idx < 1)
         return;
     row = expObject_createRow(owner, oname, idx, 0);
     if (!row || !row->data)
         return;
     entry = (struct expObject *)row->data;
 
-    DEBUGMSG(("disman:expr:conf", "(%s, %s, %lu) ", owner, oname, idx));
+    DEBUGMSG(("disman:expr:conf", "(%s, %s, %u) ", owner, oname, idx));
     
     /*
      * Read in the accessible column values.
      */
     line = _parse_expOCols_checked(line, entry, &err);
-    if (err) {
-        config_perror("invalid OID in _expOTable");
+    if (err || (line && (line = skip_white(line)) != NULL && *line != '\0')) {
+        config_perror("invalid _expOTable entry");
         expObject_removeEntry(row);
         return;
     }
