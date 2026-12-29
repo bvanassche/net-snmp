@@ -4813,6 +4813,92 @@ _traceroute_checksum_fold(u_int32_t sum)
     return (u_short) ~sum;
 }
 
+#ifdef __linux__
+/*
+ * Linux does not fragment packets that include an IP header.
+ */
+static int
+_traceroute_send_fragments(int sndsock, const struct ip *outip, int ip_len,
+                           int packlen, const struct sockaddr_in *whereto)
+{
+    int             data_len = packlen - ip_len;
+    int             mtu = 0, max_len, off, frag_len, fd, ret = -1;
+    int             dontroute = 0, save_errno = 0;
+    socklen_t       len = sizeof(mtu), optlen = sizeof(dontroute);
+    struct sockaddr_in src, dst;
+    u_char         *buf;
+    struct ip      *ip;
+
+    if (ip_len != (int) sizeof(*outip) || (outip->ip_hl << 2) != ip_len ||
+        data_len <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return -1;
+    if (getsockopt(sndsock, SOL_SOCKET, SO_DONTROUTE,
+                   &dontroute, &optlen) == 0 && dontroute) {
+        int one = 1;
+
+        NETSNMP_IGNORE_RESULT(setsockopt(fd, SOL_SOCKET, SO_DONTROUTE,
+                                         &one, sizeof(one)));
+    }
+    memset(&src, 0, sizeof(src));
+    setsin(&src, outip->ip_src.s_addr);
+    dst = *whereto;
+    if (dst.sin_port == 0)
+        dst.sin_port = htons(33434);
+    if ((outip->ip_src.s_addr != htonl(INADDR_ANY) &&
+         bind(fd, (struct sockaddr *) &src, sizeof(src)) < 0) ||
+        connect(fd, (const struct sockaddr *) &dst, sizeof(dst)) < 0 ||
+        getsockopt(fd, IPPROTO_IP, IP_MTU, &mtu, &len) < 0)
+        mtu = 0;
+    close(fd);
+    /* The length of all fragments but the last must be a multiple of 8. */
+    if (mtu > MAXPACKET)
+        mtu = MAXPACKET;
+    max_len = (mtu - ip_len) & ~7;
+    if (max_len < 8) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    buf = malloc(ip_len + max_len);
+    if (!buf)
+        return -1;
+    ip = (struct ip *) buf;
+    memcpy(buf, outip, ip_len);
+    if (ip->ip_id == 0)
+        ip->ip_id = htons(1);
+    for (off = 0; off < data_len; off += frag_len) {
+        ssize_t n;
+
+        frag_len = data_len - off;
+        if (frag_len > max_len)
+            frag_len = max_len;
+        memcpy(buf + ip_len, (const u_char *) outip + ip_len + off, frag_len);
+        ip->ip_len = htons((u_short) (ip_len + frag_len));
+        ip->ip_off = htons((u_short) ((off >> 3) |
+                                      (off + frag_len < data_len ? IP_MF : 0)));
+        /* The kernel calculates the header checksum. */
+        n = sendto(sndsock, buf, ip_len + frag_len, 0,
+                   (const struct sockaddr *) whereto, sizeof(*whereto));
+        if (n < 0 || n != ip_len + frag_len) {
+            save_errno = n < 0 ? errno : EMSGSIZE;
+            goto out;
+        }
+    }
+    ret = packlen;
+
+out:
+    free(buf);
+    if (ret < 0)
+        errno = save_errno;
+    return ret;
+}
+#endif /* __linux__ */
+
 int
 send_probe(struct sockaddr_in *whereto, int seq, int ttl,
            struct timeval *tp, struct ip *outip,
@@ -4892,6 +4978,11 @@ send_probe(struct sockaddr_in *whereto, int seq, int ttl,
 #else
     cc = sendto(sndsock, (char *) outip,
                 packlen, 0, (struct sockaddr *) whereto, sizeof(*whereto));
+#ifdef __linux__
+    if (cc < 0 && errno == EMSGSIZE && !(ntohs(outip->ip_off) & IP_DF))
+        cc = _traceroute_send_fragments(sndsock, outip, ip_len, packlen,
+                                        whereto);
+#endif
 #endif
     if (cc < 0 || cc != packlen) {
         int             save_errno = cc < 0 ? errno : EMSGSIZE;
