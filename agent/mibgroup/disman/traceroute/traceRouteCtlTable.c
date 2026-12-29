@@ -5374,6 +5374,7 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
 {
     struct pkt_format pkt_tmp;
     int             i = 0;
+    int             tries = 0;
 
     (void) tz;
     if (!sendbuff || !whereto || sndsock < 0 ||
@@ -5402,7 +5403,7 @@ send_probe_v6(int seq, int ttl, char *sendbuff, pid_t ident,
         i = sendto(sndsock, sendbuff, datalen, 0,
                    (struct sockaddr *) whereto,
                    sizeof(struct sockaddr_in6));
-    } while (i < 0 && errno == ECONNREFUSED);
+    } while (i < 0 && errno == ECONNREFUSED && ++tries < 5);
 
     if (i < 0 || i != datalen) {
         int             save_errno = i < 0 ? errno : EMSGSIZE;
