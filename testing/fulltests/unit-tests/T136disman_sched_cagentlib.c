@@ -1456,14 +1456,15 @@ init_schedTable();
         }
 
 #ifdef NETSNMP_TRANSPORT_CALLBACK_DOMAIN
-        /* Updating non-timing columns recalculates alarm when ownership changes */
+        /* Non-owners and NO_OWNER rows reject writes with SNMP_ERR_NOACCESS;
+         * RS_CREATEANDGO binds the creator session and enforces ownership. */
         {
             netsnmp_tdata_row *own_row;
             struct schedTable_entry *oe;
             netsnmp_agent_session asp;
             netsnmp_pdu pdu;
             long val_set = 42;
-            const char *desc_set = "updated";
+            long rs_cgo = RS_CREATEANDGO;
 
             own_row = schedTable_createEntry("o136", "own_recalc");
             oe = (own_row && own_row->data) ?
@@ -1510,26 +1511,12 @@ init_schedTable();
                 snmp_set_var_typed_integer(&vb, ASN_INTEGER, val_set);
                 req->requestvb = &vb;
                 reqinfo->asp = &asp;
-                reqinfo->mode = MODE_SET_COMMIT;
+                reqinfo->mode = MODE_SET_RESERVE1;
                 schedTable_handler(handler, reginfo, reqinfo, req);
-                OK((!(oe->flags & SCHEDULE_FLAG_NO_OWNER) &&
-                    oe->session != NULL && oe->schedCallbackID != 0) ||
-                   (oe->flags & SCHEDULE_FLAG_NO_OWNER),
-                   "non-timing column COMMIT arms alarm when NO_OWNER clears");
+                OK(req->status == SNMP_ERR_NOACCESS &&
+                   (oe->flags & SCHEDULE_FLAG_NO_OWNER) != 0,
+                   "NO_OWNER row rejects MODE_SET_RESERVE1 with noAccess");
 
-                if (oe->schedCallbackID != 0) {
-                    snmp_reset_var_buffers(&vb);
-                    tinfo->colnum = COLUMN_SCHEDDESCR;
-                    snmp_set_var_typed_value(&vb, ASN_OCTET_STR, desc_set,
-                                             strlen(desc_set));
-                    reqinfo->asp = NULL;
-                    schedTable_handler(handler, reginfo, reqinfo, req);
-                    OK((oe->flags & SCHEDULE_FLAG_NO_OWNER) != 0 &&
-                       oe->schedCallbackID == 0,
-                       "non-timing column COMMIT disarms alarm when NO_OWNER sets");
-                } else {
-                    OK(1, "skip disarm check when callback session unavailable");
-                }
                 snmp_reset_var_buffers(&vb);
                 snmp_free_varbind(tinfo->indexes);
                 free(tinfo);
@@ -1537,9 +1524,80 @@ init_schedTable();
                 free(req);
                 free(reqinfo);
                 schedTable_removeEntry(own_row);
+
+                /* Create a fresh row via RS_CREATEANDGO and check owner match */
+                reqinfo = SNMP_MALLOC_TYPEDEF(netsnmp_agent_request_info);
+                req = SNMP_MALLOC_TYPEDEF(netsnmp_request_info);
+                tinfo = SNMP_MALLOC_TYPEDEF(netsnmp_table_request_info);
+                tinfo->colnum = COLUMN_SCHEDROWSTATUS;
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "o136", 4);
+                snmp_varlist_add_variable(&tinfo->indexes, NULL, 0,
+                                          ASN_OCTET_STR, "own_recalc", 10);
+                netsnmp_request_add_list_data(
+                    req, netsnmp_create_data_list(TABLE_HANDLER_NAME, tinfo,
+                                                  NULL));
+                memset(&vb, 0, sizeof(vb));
+                snmp_set_var_typed_integer(&vb, ASN_INTEGER, rs_cgo);
+                req->requestvb = &vb;
+                reqinfo->asp = &asp;
+                reqinfo->mode = MODE_SET_RESERVE2;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                reqinfo->mode = MODE_SET_ACTION;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+                reqinfo->mode = MODE_SET_COMMIT;
+                schedTable_handler(handler, reginfo, reqinfo, req);
+
+                own_row = netsnmp_tdata_row_get_byidx(schedule_table,
+                                                      tinfo->indexes);
+                oe = (own_row && own_row->data) ?
+                     (struct schedTable_entry *)own_row->data : NULL;
+                if (oe && oe->session != NULL) {
+                    snmp_reset_var_buffers(&vb);
+                    snmp_set_var_typed_integer(&vb, ASN_INTEGER, val_set);
+                    tinfo->colnum = COLUMN_SCHEDVALUE;
+                    req->status = 0;
+                    req->processed = 0;
+#ifndef NETSNMP_DISABLE_SNMPV3
+                    pdu.securityName = (char *)"other";
+                    pdu.securityNameLen = 5;
+#else
+                    pdu.community = (u_char *)"private";
+                    pdu.community_len = 7;
+#endif
+                    reqinfo->mode = MODE_SET_RESERVE1;
+                    schedTable_handler(handler, reginfo, reqinfo, req);
+                    OK(req->status == SNMP_ERR_NOACCESS,
+                       "mismatched caller rejected with noAccess on owned row");
+
+                    req->status = 0;
+                    req->processed = 0;
+#ifndef NETSNMP_DISABLE_SNMPV3
+                    pdu.securityName = (char *)"o136";
+                    pdu.securityNameLen = 4;
+#else
+                    pdu.community = (u_char *)"public";
+                    pdu.community_len = 6;
+#endif
+                    schedTable_handler(handler, reginfo, reqinfo, req);
+                    OK(req->status == SNMP_ERR_NOERROR,
+                       "creator allowed in MODE_SET_RESERVE1 on owned row");
+                } else {
+                    OK(1, "skip mismatched-caller check when callback session unavailable");
+                    OK(1, "skip creator check when callback session unavailable");
+                }
+                snmp_reset_var_buffers(&vb);
+                snmp_free_varbind(tinfo->indexes);
+                free(tinfo);
+                netsnmp_free_request_data_sets(req);
+                free(req);
+                free(reqinfo);
+                if (own_row)
+                    schedTable_removeEntry(own_row);
             } else {
-                OK(0, "setup owner-recalc test row");
-                OK(0, "setup owner-disarm test row");
+                OK(0, "setup owner-noaccess test row");
+                OK(0, "setup mismatched-caller test row");
+                OK(0, "setup creator-allowed test row");
             }
         }
 #endif
@@ -1691,7 +1749,7 @@ init_schedTable();
                 reqinfo->asp = &asp;
                 reqinfo->mode = MODE_SET_COMMIT;
 
-                ti1->colnum = COLUMN_SCHEDDESCR;
+                ti1->colnum = COLUMN_SCHEDROWSTATUS;
                 snmp_varlist_add_variable(&ti1->indexes, NULL, 0,
                                           ASN_OCTET_STR, "o136", 4);
                 snmp_varlist_add_variable(&ti1->indexes, NULL, 0,
@@ -1701,10 +1759,15 @@ init_schedTable();
                                                    NULL));
                 netsnmp_insert_tdata_row(req1, co_row);
                 memset(&vb1, 0, sizeof(vb1));
-                snmp_set_var_typed_value(&vb1, ASN_OCTET_STR, "d1", 2);
+                {
+                    long rs_cgo = RS_CREATEANDGO;
+
+                    snmp_set_var_typed_value(&vb1, ASN_INTEGER, &rs_cgo,
+                                             sizeof(rs_cgo));
+                }
                 req1->requestvb = &vb1;
 
-                ti2->colnum = COLUMN_SCHEDCONTEXTNAME;
+                ti2->colnum = COLUMN_SCHEDDESCR;
                 snmp_varlist_add_variable(&ti2->indexes, NULL, 0,
                                           ASN_OCTET_STR, "o136", 4);
                 snmp_varlist_add_variable(&ti2->indexes, NULL, 0,
@@ -1714,7 +1777,7 @@ init_schedTable();
                                                    NULL));
                 netsnmp_insert_tdata_row(req2, co_row);
                 memset(&vb2, 0, sizeof(vb2));
-                snmp_set_var_typed_value(&vb2, ASN_OCTET_STR, "c1", 2);
+                snmp_set_var_typed_value(&vb2, ASN_OCTET_STR, "d1", 2);
                 req2->requestvb = &vb2;
                 req1->next = req2;
 
@@ -1722,9 +1785,8 @@ init_schedTable();
                 OK(co_entry->session != NULL &&
                    (co_entry->flags & SCHEDULE_FLAG_OWN_SESSION) != 0 &&
                    co_entry->session->local_port == before_port + 1 &&
-                   strcmp(co_entry->schedDescr, "d1") == 0 &&
-                   strcmp(co_entry->schedContextName, "c1") == 0,
-                   "schedTable_handler COMMIT updates owner session once per entry per PDU");
+                   strcmp(co_entry->schedDescr, "d1") == 0,
+                   "schedTable_handler COMMIT binds creator session once on row creation");
 
                 snmp_reset_var_buffers(&vb1);
                 snmp_reset_var_buffers(&vb2);

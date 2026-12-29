@@ -113,33 +113,6 @@ shutdown_schedTable(void)
 }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
-static int
-_schedTable_session_updated_earlier(netsnmp_request_info *requests,
-                                    netsnmp_request_info *current,
-                                    const struct schedTable_entry *entry)
-{
-    netsnmp_request_info *req_prev;
-
-    for (req_prev = requests; req_prev != current; req_prev = req_prev->next) {
-        netsnmp_table_request_info *prev_tinfo;
-        netsnmp_tdata_row *prev_row;
-
-        if (req_prev->processed)
-            continue;
-        prev_tinfo = netsnmp_extract_table_info(req_prev);
-        if (!prev_tinfo || !prev_tinfo->indexes)
-            continue;
-        prev_row = netsnmp_tdata_row_get_byidx(schedule_table,
-                                               prev_tinfo->indexes);
-        if (netsnmp_tdata_row_entry(prev_row) == entry &&
-            (prev_tinfo->colnum != COLUMN_SCHEDROWSTATUS ||
-             (req_prev->requestvb->type == ASN_INTEGER &&
-              *req_prev->requestvb->val.integer != RS_DESTROY)))
-            return 1;
-    }
-    return 0;
-}
-
 /** Cleans up unvalidated rows created during RESERVE2 on FREE or UNDO. */
 static void
 _schedTable_cleanup_new_row(netsnmp_request_info *requests)
@@ -360,6 +333,16 @@ schedTable_handler(netsnmp_mib_handler *handler,
             if (entry && entry->schedStorageType == ST_READONLY) {
                 netsnmp_set_request_error(reqinfo, request,
                                           SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
+            if (entry &&
+                !netsnmp_iquery_caller_authorized(reqinfo->asp ?
+                                                  reqinfo->asp->pdu : NULL,
+                                                  entry->session,
+                                                  entry->flags,
+                                                  0,
+                                                  SCHEDULE_FLAG_NO_OWNER)) {
+                netsnmp_set_request_error(reqinfo, request, SNMP_ERR_NOACCESS);
                 return SNMP_ERR_NOERROR;
             }
 
@@ -601,7 +584,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
             }
         }
         netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
-                                          COLUMN_SCHEDROWSTATUS, 0);
+                                          COLUMN_SCHEDROWSTATUS, 1);
         break;
 
     case MODE_SET_UNDO:
@@ -628,10 +611,9 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 continue;
 
             if (entry->schedStorageType != ST_READONLY &&
-                (tinfo->colnum != COLUMN_SCHEDROWSTATUS ||
-                 *request->requestvb->val.integer != RS_DESTROY) &&
-                !_schedTable_session_updated_earlier(requests, request,
-                                                     entry)) {
+                tinfo->colnum == COLUMN_SCHEDROWSTATUS &&
+                (*request->requestvb->val.integer == RS_CREATEANDGO ||
+                 *request->requestvb->val.integer == RS_CREATEANDWAIT)) {
                 int was_no_owner = (entry->flags & SCHEDULE_FLAG_NO_OWNER) != 0;
                 int had_session = (entry->session != NULL);
 
