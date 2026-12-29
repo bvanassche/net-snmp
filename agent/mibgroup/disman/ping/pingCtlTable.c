@@ -2567,6 +2567,8 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
                 if (poll_rc < 0) {
                     if (errno == EINTR && !exiting)
                         continue;
+                    send_err = errno ? errno : EIO;
+                    sent_ok = 0;
                     break;
                 }
                 if (poll_rc == 0)
@@ -2582,6 +2584,8 @@ readloop(struct pingCtlTable_data *item, struct addrinfo *ai, int datalen,
 #endif
                         )
                         continue;
+                    send_err = errno ? errno : EIO;
+                    sent_ok = 0;
                     break;
                 }
                 if (check_src) {
