@@ -10,11 +10,13 @@
 #include <net-snmp/net-snmp-features.h>
 #include <net-snmp/net-snmp-includes.h>
 #include <net-snmp/agent/net-snmp-agent-includes.h>
+#include "utilities/iquery.h"
 #include "disman/expr/expObject.h"
 #include "disman/expr/expObjectTable.h"
 
 netsnmp_feature_require(table_tdata);
 #ifndef NETSNMP_NO_WRITE_SUPPORT
+netsnmp_feature_require(iquery_pdu_session);
 netsnmp_feature_require(check_vb_oid);
 netsnmp_feature_require(check_vb_truthvalue);
 netsnmp_feature_require(table_tdata_insert_row);
@@ -189,6 +191,16 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expObject *)
                 netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && expObject_table_data) {
+                row = netsnmp_tdata_row_get_byidx(expObject_table_data,
+                                                  tinfo->indexes);
+                entry = (struct expObject *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & EXP_OBJ_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTID:
@@ -267,6 +279,12 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                     memcpy(expName,
                            tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
+                    if (strcmp(expOwner, "snmpd.conf") == 0 ||
+                        strcmp(expOwner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
                     vp = tinfo->indexes->next_variable->next_variable;
                     objIndex = *vp->val.integer;
 
@@ -331,6 +349,8 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
 
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_EXPOBJECTENTRYSTATUS, 0);
         break;
 
     case MODE_SET_UNDO:
@@ -360,6 +380,19 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expObject *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
+                *request->requestvb->val.integer != RS_DESTROY) {
+                exp = expExpression_getEntry(entry->expOwner, entry->expName);
+                if (exp) {
+                    netsnmp_iquery_update_pdu_session(request,
+                                                      &exp->session,
+                                                      reqinfo->asp->pdu,
+                                                      &exp->flags,
+                                                      EXP_FLAG_OWN_SESSION,
+                                                      EXP_FLAG_NO_OWNER);
+                }
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTID:
@@ -482,6 +515,19 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expObject *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            if (tinfo->colnum != COLUMN_EXPOBJECTENTRYSTATUS ||
+                *request->requestvb->val.integer != RS_DESTROY) {
+                exp = expExpression_getEntry(entry->expOwner, entry->expName);
+                if (exp) {
+                    netsnmp_iquery_update_pdu_session(request,
+                                                      &exp->session,
+                                                      reqinfo->asp->pdu,
+                                                      &exp->flags,
+                                                      EXP_FLAG_OWN_SESSION,
+                                                      EXP_FLAG_NO_OWNER);
+                }
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPOBJECTDISCONTINUITYIDWILDCARD:

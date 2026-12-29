@@ -9,6 +9,7 @@
 #include "agent_global_vars.h"
 #include "disman/expr/expExpression.h"
 #include "disman/expr/expObject.h"
+#include "utilities/iquery.h"
 
 netsnmp_tdata *expr_table_data;
 
@@ -144,11 +145,7 @@ _expExpression_freeEntry(struct expExpression *entry)
         return;
 
     expExpression_disable(entry);
-    if (entry->session &&
-        entry->session != netsnmp_query_get_default_session_unchecked()) {
-        snmp_close(entry->session);
-        entry->session = NULL;
-    }
+    netsnmp_iquery_close_session(&entry->session);
     if (entry->pvars) {
         snmp_free_varbind(entry->pvars);
         entry->pvars = NULL;
@@ -261,6 +258,8 @@ expExpression_getData( unsigned int reg, void *clientarg )
         entry->oneshot_reg = 0;
 
     if (entry->deleted ||
+        (entry->flags & EXP_FLAG_NO_OWNER) ||
+        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session) ||
         ( entry->expExpression[0] == '\0' ) ||
         !(entry->flags & EXP_FLAG_ACTIVE)   ||
         !(entry->flags & EXP_FLAG_VALID))
@@ -398,7 +397,8 @@ out:
 static void
 _expExpression_enable(struct expExpression *entry, int defer)
 {
-    if (!entry || entry->deleted)
+    if (!entry || entry->deleted || (entry->flags & EXP_FLAG_NO_OWNER) ||
+        (!(entry->flags & EXP_FLAG_FIXED) && !entry->session))
         return;
 
     DEBUGMSGTL(("disman:expr:run", "Enabling %s\n", entry->expName));

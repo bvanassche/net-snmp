@@ -9,8 +9,10 @@
 #define EXP_FLAG_ACTIVE  0x01    /* for expExpressionEntryStatus */
 #define EXP_FLAG_FIXED   0x02    /* for snmpd.conf persistence   */
 #define EXP_FLAG_VALID   0x04    /* for row creation/undo        */
-#define EXP_FLAG_SYSUT   0x08    /* sysUpTime.0 discontinuity    */
-#define EXP_FLAG_DEFER   0x10    /* defer enable past read_conf  */
+#define EXP_FLAG_SYSUT       0x08 /* sysUpTime.0 discontinuity   */
+#define EXP_FLAG_DEFER       0x10 /* defer enable past read_conf */
+#define EXP_FLAG_NO_OWNER    0x20 /* missing owner session       */
+#define EXP_FLAG_OWN_SESSION 0x40 /* owns session pointer        */
 
     /*
      * Standard lengths for various Expression-MIB OCTET STRING objects:

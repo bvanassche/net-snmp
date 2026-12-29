@@ -282,7 +282,8 @@ expObject_getData( struct expExpression  *expr, struct expObject  *obj )
 {
     netsnmp_variable_list *var;
 
-    if (!expr || !obj || expr->deleted || obj->deleted)
+    if (!expr || !obj || expr->deleted || obj->deleted ||
+        (!(expr->flags & EXP_FLAG_FIXED) && !expr->session))
         return;
 
     obj->in_use++;

@@ -150,6 +150,18 @@ _t131_reconfig_scalar_cb(netsnmp_mib_handler *handler,
                                 SNMPD_CALLBACK_PRE_UPDATE_CONFIG, NULL);
         else if (mode == 3)
             _t131_remove_dyn_event_rows();
+#ifdef USING_DISMAN_EXPR_EXPOBJECT_MODULE
+        else if (mode == 4 && expObject_table_data) {
+            netsnmp_tdata_row *r, *next;
+
+            for (r = netsnmp_tdata_row_first(expObject_table_data); r; r = next) {
+                struct expObject *o = (struct expObject *)r->data;
+                next = netsnmp_tdata_row_next(expObject_table_data, r);
+                if (o && !(o->flags & EXP_OBJ_FLAG_FIXED))
+                    expObject_removeEntry(r);
+            }
+        }
+#endif
     }
     return SNMP_ERR_NOERROR;
 }
@@ -558,6 +570,46 @@ test_main(void)
                 snmp_close(cli_ss);
         }
 
+        /*
+         * 1b-2. Dynamic (non-FIXED) expExpression/expObject with NULL session
+         *       must never fall back to the default query session.
+         */
+        cli_ss = _t131_open_cb_client(ag_srv);
+        erow = expExpression_createRow("o131", "no_sess", 0);
+        orow1 = expObject_createRow("o131", "no_sess", 1, 0);
+        if (erow && erow->data && orow1 && orow1->data && cli_ss) {
+            expr = (struct expExpression *)erow->data;
+            strlcpy(expr->expExpression, "$1", sizeof(expr->expExpression));
+            memcpy(expr->expPrefix, prefix_oid, sizeof(prefix_oid));
+            expr->expPrefix_len = OID_LENGTH(prefix_oid);
+            expr->session = NULL;
+            expr->flags |= EXP_FLAG_ACTIVE | EXP_FLAG_VALID;
+
+            obj = (struct expObject *)orow1->data;
+            memcpy(obj->expObjectID, obj_oid, sizeof(obj_oid));
+            obj->expObjectID_len = OID_LENGTH(obj_oid);
+            obj->flags |= EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
+
+            memset(&ctx, 0, sizeof(ctx));
+            _t131_srv_calls = 0;
+            netsnmp_query_set_default_session(cli_ss);
+            expExpression_getData(0, expr);
+            expObject_getData(expr, obj);
+            netsnmp_query_set_default_session(NULL);
+            OK(_t131_srv_calls == 0,
+               "dynamic expExpression/expObject with NULL session skip default query session");
+            expObject_removeEntry(orow1);
+            expExpression_removeEntry(erow);
+            snmp_close(cli_ss);
+        } else {
+            if (orow1)
+                expObject_removeEntry(orow1);
+            if (erow)
+                expExpression_removeEntry(erow);
+            if (cli_ss)
+                snmp_close(cli_ss);
+        }
+
 #ifdef USING_DISMAN_EXPR_EXPVALUE_MODULE
         /* Also verify nested expObject delete without deleting expr */
         cli_ss = _t131_open_cb_client(ag_srv);
@@ -704,9 +756,11 @@ test_main(void)
             long val_active = RS_ACTIVE;
 
             init_expExpressionTable();
+            init_expObject_table_data();
             cli_ss = _t131_open_cb_client(ag_srv);
             erow = expExpression_createRow("o131", "commit_del", 0);
-            if (erow && erow->data && cli_ss) {
+            orow1 = expObject_createRow("o131", "commit_del", 1, 0);
+            if (erow && erow->data && orow1 && orow1->data && cli_ss) {
                 expr = (struct expExpression *)erow->data;
                 strlcpy(expr->expExpression, "$1",
                         sizeof(expr->expExpression));
@@ -715,6 +769,12 @@ test_main(void)
                 expr->expDeltaInterval = 60;
                 expr->session = cli_ss;
                 expr->flags |= EXP_FLAG_VALID;
+
+                obj = (struct expObject *)orow1->data;
+                memcpy(obj->expObjectID, prefix_oid, sizeof(prefix_oid));
+                obj->expObjectID_len = OID_LENGTH(prefix_oid);
+                obj->flags |= EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX |
+                              EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
 
                 memset(&ctx, 0, sizeof(ctx));
                 ctx.expr_row = erow;
@@ -756,7 +816,10 @@ test_main(void)
                 }
                 if (ctx.expr_row)
                     expExpression_removeEntry(ctx.expr_row);
+                expObject_removeEntry(orow1);
             } else {
+                if (orow1)
+                    expObject_removeEntry(orow1);
                 if (erow)
                     expExpression_removeEntry(erow);
                 if (cli_ss)
@@ -783,11 +846,14 @@ test_main(void)
             long val_active = RS_ACTIVE;
 
             init_expExpressionTable();
+            init_expObject_table_data();
             cli_ss = _t131_open_cb_client(ag_srv);
             erow = expExpression_createRow("o131", "set_defer", 0);
-            OK(erow != NULL && erow->data != NULL && cli_ss != NULL,
+            orow1 = expObject_createRow("o131", "set_defer", 1, 0);
+            OK(erow != NULL && erow->data != NULL && orow1 != NULL &&
+               orow1->data != NULL && cli_ss != NULL,
                "created row for expExpressionTable deferred SET test");
-            if (erow && erow->data && cli_ss) {
+            if (erow && erow->data && orow1 && orow1->data && cli_ss) {
                 expr = (struct expExpression *)erow->data;
                 strlcpy(expr->expExpression, "$1",
                         sizeof(expr->expExpression));
@@ -796,6 +862,12 @@ test_main(void)
                 expr->expDeltaInterval = 60;
                 expr->session = cli_ss;
                 expr->flags |= EXP_FLAG_VALID;
+
+                obj = (struct expObject *)orow1->data;
+                memcpy(obj->expObjectID, prefix_oid, sizeof(prefix_oid));
+                obj->expObjectID_len = OID_LENGTH(prefix_oid);
+                obj->flags |= EXP_OBJ_FLAG_OWILD | EXP_OBJ_FLAG_PREFIX |
+                              EXP_OBJ_FLAG_ACTIVE | EXP_OBJ_FLAG_VALID;
 
                 memset(&ctx, 0, sizeof(ctx));
                 _t131_srv_calls = 0;
@@ -886,7 +958,10 @@ test_main(void)
                     OK(0, "setup expExpressionTable deferred SET test");
                     expExpression_removeEntry(erow);
                 }
+                expObject_removeEntry(orow1);
             } else {
+                if (orow1)
+                    expObject_removeEntry(orow1);
                 if (erow)
                     expExpression_removeEntry(erow);
                 if (cli_ss)
@@ -1111,19 +1186,151 @@ test_main(void)
             netsnmp_tdata_row *orow_d;
             netsnmp_pdu *opdu;
             netsnmp_agent_session *oasp;
-            long val_reconf = 1, val_stype = 2, val_dwild = TV_TRUE;
+            long val_reconf = 4, val_stype = 2, val_dwild = TV_TRUE;
             long val_destroy = RS_DESTROY;
 
             init_expObjectTable();
             init_expExpressionConf();
+#ifdef USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE
+            init_expExpressionTable();
+#endif
             sreg = netsnmp_create_handler_registration(
                 "t131_reconfig_expobj", _t131_reconfig_scalar_cb,
                 reconfig_oid, OID_LENGTH(reconfig_oid), HANDLER_CAN_RWRITE);
             OK(sreg != NULL && netsnmp_register_handler(sreg) == SNMP_ERR_NOERROR,
                "registered trigger scalar for expObjectTable COMMIT test");
 
-            orow1 = expObject_createRow("o131", "obj_relo", 1, 1);
-            orow_d = expObject_createRow("o131", "obj_relo2", 1, 1);
+            /* FIXED rows reject SETs with NOTWRITABLE; _snmpd rejects create with NOACCESS */
+            {
+                netsnmp_tdata_row *fx_e =
+                    expExpression_createRow("snmpd.conf", "fx_e", 1);
+                netsnmp_tdata_row *fx_o =
+                    expObject_createRow("snmpd.conf", "fx_o", 1, 1);
+                netsnmp_tdata_row *keep_o =
+                    expObject_createRow("o131", "keep_dyn", 1, 0);
+                static const oid fx_obj_oid[] = {
+                    1, 3, 6, 1, 2, 1, 90, 1, 2, 3, 1, 4,
+                    10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
+                    4, 'f', 'x', '_', 'o', 1
+                };
+#ifdef USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE
+                static const oid fx_exp_oid[] = {
+                    1, 3, 6, 1, 2, 1, 90, 1, 2, 1, 1, 5,
+                    10, 's', 'n', 'm', 'p', 'd', '.', 'c', 'o', 'n', 'f',
+                    4, 'f', 'x', '_', 'e'
+                };
+                static const oid rsv_exp_oid[] = {
+                    1, 3, 6, 1, 2, 1, 90, 1, 2, 1, 1, 9,
+                    6, '_', 's', 'n', 'm', 'p', 'd',
+                    3, 'r', 's', 'v'
+                };
+                long v_cwait = RS_CREATEANDWAIT;
+#endif
+
+                if (fx_e && fx_e->data && fx_o && fx_o->data && keep_o) {
+                    ((struct expExpression *)fx_e->data)->flags |= EXP_FLAG_VALID;
+                    ((struct expObject *)fx_o->data)->flags |= EXP_OBJ_FLAG_VALID;
+
+#ifdef USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE
+                    opdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (opdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                        opdu->version = SNMP_VERSION_3;
+#else
+                        opdu->version = SNMP_VERSION_2c;
+#endif
+                        opdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                        snmp_pdu_add_variable(opdu, fx_exp_oid,
+                                              OID_LENGTH(fx_exp_oid),
+                                              ASN_OCTET_STR, "bad", 3);
+                        oasp = init_agent_snmp_session(NULL, opdu);
+                        snmp_free_pdu(opdu);
+                    } else {
+                        oasp = NULL;
+                    }
+                    if (oasp) {
+                        int frc = handle_pdu(oasp);
+                        OK(frc == SNMP_ERR_NOTWRITABLE &&
+                           oasp->status == SNMP_ERR_NOTWRITABLE,
+                           "expExpressionTable RESERVE1 rejects FIXED row with NOTWRITABLE");
+                        if (netsnmp_processing_set == oasp)
+                            netsnmp_processing_set = NULL;
+                        free_agent_snmp_session(oasp);
+                    }
+#endif
+
+                    opdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (opdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                        opdu->version = SNMP_VERSION_3;
+#else
+                        opdu->version = SNMP_VERSION_2c;
+#endif
+                        opdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                        snmp_pdu_add_variable(opdu, fx_obj_oid,
+                                              OID_LENGTH(fx_obj_oid),
+                                              ASN_INTEGER, &val_stype,
+                                              sizeof(val_stype));
+                        oasp = init_agent_snmp_session(NULL, opdu);
+                        snmp_free_pdu(opdu);
+                    } else {
+                        oasp = NULL;
+                    }
+                    if (oasp) {
+                        int frc = handle_pdu(oasp);
+                        OK(frc == SNMP_ERR_NOTWRITABLE &&
+                           oasp->status == SNMP_ERR_NOTWRITABLE,
+                           "expObjectTable RESERVE1 rejects FIXED row with NOTWRITABLE");
+                        if (netsnmp_processing_set == oasp)
+                            netsnmp_processing_set = NULL;
+                        free_agent_snmp_session(oasp);
+                    }
+
+#ifdef USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE
+                    opdu = snmp_pdu_create(SNMP_MSG_SET);
+                    if (opdu) {
+#ifdef NETSNMP_DISABLE_SNMPV2C
+                        opdu->version = SNMP_VERSION_3;
+#else
+                        opdu->version = SNMP_VERSION_2c;
+#endif
+                        opdu->flags |= UCD_MSG_FLAG_ALWAYS_IN_VIEW;
+                        snmp_pdu_add_variable(opdu, rsv_exp_oid,
+                                              OID_LENGTH(rsv_exp_oid),
+                                              ASN_INTEGER, &v_cwait,
+                                              sizeof(v_cwait));
+                        oasp = init_agent_snmp_session(NULL, opdu);
+                        snmp_free_pdu(opdu);
+                    } else {
+                        oasp = NULL;
+                    }
+                    if (oasp) {
+                        int frc = handle_pdu(oasp);
+                        OK(frc == SNMP_ERR_NOACCESS &&
+                           oasp->status == SNMP_ERR_NOACCESS,
+                           "expExpressionTable RESERVE2 rejects _snmpd owner with NOACCESS");
+                        if (netsnmp_processing_set == oasp)
+                            netsnmp_processing_set = NULL;
+                        free_agent_snmp_session(oasp);
+                    }
+#endif
+                    free_config();
+                    OK(netsnmp_tdata_row_first(expObject_table_data) == keep_o &&
+                       netsnmp_tdata_row_next(expObject_table_data, keep_o) == NULL,
+                       "free_config removes FIXED expr/obj rows while keeping dynamic rows");
+                    expObject_removeEntry(keep_o);
+                } else {
+                    if (keep_o)
+                        expObject_removeEntry(keep_o);
+                    if (fx_o)
+                        expObject_removeEntry(fx_o);
+                    if (fx_e)
+                        expExpression_removeEntry(fx_e);
+                }
+            }
+
+            orow1 = expObject_createRow("o131", "obj_relo", 1, 0);
+            orow_d = expObject_createRow("o131", "obj_relo2", 1, 0);
             if (orow1 && orow1->data && orow_d && orow_d->data) {
                 ((struct expObject *)orow1->data)->flags |=
                     EXP_OBJ_FLAG_VALID | EXP_OBJ_FLAG_ACTIVE;
@@ -1178,6 +1385,9 @@ test_main(void)
             if (sreg)
                 netsnmp_unregister_handler(sreg);
             shutdown_expExpressionConf();
+#ifdef USING_DISMAN_EXPR_EXPEXPRESSIONTABLE_MODULE
+            shutdown_expExpressionTable();
+#endif
             shutdown_expObjectTable();
         }
 #endif

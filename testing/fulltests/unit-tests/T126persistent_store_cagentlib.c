@@ -1873,6 +1873,7 @@ run_t126(void)
                    re->expDeltaInterval == 42 &&
                    re->expPrefix_len == MAX_OID_LEN &&
                    re->expPrefix[MAX_OID_LEN - 1] == MAX_SUBID &&
+                   (re->flags & EXP_FLAG_NO_OWNER) == EXP_FLAG_NO_OWNER &&
                    (re->flags & EXP_FLAG_ACTIVE) == EXP_FLAG_ACTIVE,
                    "parse_expETable reloads >4096-byte row intact");
                 free(payload);
@@ -2192,10 +2193,12 @@ run_t126(void)
             netsnmp_tdata_remove_and_delete_row(expObject_table_data, orow);
         free(o);
     }
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
     if (expObject_table_data) {
         netsnmp_tdata_delete_table(expObject_table_data);
         expObject_table_data = NULL;
     }
+#endif
 #endif
 #if defined(USING_DISMAN_EXPR_EXPEXPRESSION_MODULE) && defined(USING_DISMAN_EXPR_EXPEXPRESSIONCONF_MODULE)
     while (expr_table_data &&
@@ -2205,10 +2208,12 @@ run_t126(void)
             netsnmp_tdata_remove_and_delete_row(expr_table_data, exprow);
         free(ex);
     }
+#ifndef NETSNMP_FEATURE_REMOVE_TABLE_TDATA_DELETE_TABLE
     if (expr_table_data) {
         netsnmp_tdata_delete_table(expr_table_data);
         expr_table_data = NULL;
     }
+#endif
 #endif
 
 #if defined(USING_DISMAN_SCHEDULE_SCHEDCORE_MODULE) && defined(USING_DISMAN_SCHEDULE_SCHEDCONF_MODULE)

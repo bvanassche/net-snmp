@@ -182,6 +182,16 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)
                 netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info(request);
+            if (!entry && tinfo && tinfo->indexes && expr_table_data) {
+                row = netsnmp_tdata_row_get_byidx(expr_table_data,
+                                                  tinfo->indexes);
+                entry = (struct expExpression *)netsnmp_tdata_row_entry(row);
+            }
+            if (entry && (entry->flags & EXP_FLAG_FIXED)) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPEXPRESSION:
@@ -261,6 +271,12 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                     memcpy(expName,
                            tinfo->indexes->next_variable->val.string,
                            tinfo->indexes->next_variable->val_len);
+                    if (strcmp(expOwner, "snmpd.conf") == 0 ||
+                        strcmp(expOwner, "_snmpd") == 0) {
+                        netsnmp_set_request_error(reqinfo, request,
+                                                  SNMP_ERR_NOACCESS);
+                        return SNMP_ERR_NOERROR;
+                    }
 
                     row = expExpression_createRow(expOwner, expName, 0);
                     if (!row) {
@@ -323,6 +339,8 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
 
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_EXPEXPRESSIONENTRYSTATUS, 0);
         break;
 
     case MODE_SET_UNDO:
@@ -351,6 +369,16 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
             entry = (struct expExpression *)netsnmp_tdata_row_entry(row);
             if (!entry)
                 continue;
+
+            if (tinfo->colnum != COLUMN_EXPEXPRESSIONENTRYSTATUS ||
+                *request->requestvb->val.integer != RS_DESTROY) {
+                netsnmp_iquery_update_pdu_session(request,
+                                                  &entry->session,
+                                                  reqinfo->asp->pdu,
+                                                  &entry->flags,
+                                                  EXP_FLAG_OWN_SESSION,
+                                                  EXP_FLAG_NO_OWNER);
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_EXPEXPRESSION:
@@ -384,19 +412,16 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDGO:
                     entry->flags |= EXP_FLAG_ACTIVE;
                     entry->flags |= EXP_FLAG_VALID;
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     expExpression_enable( entry );
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= EXP_FLAG_VALID;
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     break;
 
                 case RS_DESTROY:
                     netsnmp_remove_tdata_row(request, row);
                     expExpression_removeEntry(row);
+                    entry = NULL;
                 }
             }
         }

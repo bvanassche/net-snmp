@@ -411,10 +411,17 @@ parse_expETable(const char *token, char *line)
      * Read in the accessible column values.
      */
     line = _parse_expECols( line, entry );
-    /*
-     * XXX - Will need to read in the 'iquery' access information
-     */
+    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                 EXP_FLAG_OWN_SESSION, EXP_FLAG_NO_OWNER);
     entry->flags |= EXP_FLAG_VALID;
+    if (!(entry->flags & EXP_FLAG_NO_OWNER) &&
+        (entry->flags & EXP_FLAG_ACTIVE) &&
+        entry->expDeltaInterval) {
+        if (_expExpression_reading_config)
+            entry->flags |= EXP_FLAG_DEFER;
+        else
+            expExpression_enable(entry);
+    }
 
     DEBUGMSG(("disman:expr:conf", "\n"));
 }
@@ -462,7 +469,10 @@ _format_expETable(void *ctx, char *buf, size_t len)
 
     cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
                                          cptr ? end - cptr : 0,
-                                         (u_long)entry->flags);
+                                         (u_long)(entry->flags &
+                                                  EXP_FLAG_ACTIVE));
+    if (cptr && entry->session)
+        cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
 
     return cptr;
 }
@@ -493,7 +503,6 @@ store_expETable(int majorID, int minorID, void *serverarg, void *clientarg)
         /*
          * Save the basic expExpression entry
          */
-        /* XXX - Need to store the 'iquery' access information */
         snmpd_store_config_formatted("store_expETable",
                                      _format_expETable, entry);
     }
