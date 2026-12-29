@@ -521,16 +521,33 @@ expObjectTable_handler(netsnmp_mib_handler *handler,
                 *request->requestvb->val.integer != RS_DESTROY) {
                 exp = expExpression_getEntry(entry->expOwner, entry->expName);
                 if (exp && !(exp->flags & EXP_FLAG_FIXED)) {
-                    netsnmp_iquery_update_pdu_session(request,
-                                                      &exp->session,
-                                                      reqinfo->asp ?
-                                                      reqinfo->asp->pdu : NULL,
-                                                      &exp->flags,
-                                                      EXP_FLAG_OWN_SESSION,
-                                                      EXP_FLAG_NO_OWNER);
+                    netsnmp_session *prev_session = exp->session;
+                    long             prev_flags = exp->flags;
+                    int              same_caller =
+                        (prev_session && reqinfo->asp && reqinfo->asp->pdu &&
+                         netsnmp_iquery_pdu_matches_session(reqinfo->asp->pdu,
+                                                            prev_session));
+
+                    netsnmp_iquery_update_pdu_session(
+                        request, &exp->session,
+                        reqinfo->asp ? reqinfo->asp->pdu : NULL,
+                        &exp->flags, EXP_FLAG_OWN_SESSION,
+                        EXP_FLAG_NO_OWNER);
                     exp->flags &= ~EXP_FLAG_DEF_SESSION;
-                    exp->config_gen++;
-                    expExpression_resetTemporal(exp);
+                    if (((exp->flags ^ prev_flags) & EXP_FLAG_NO_OWNER) ||
+                        (exp->session != prev_session && !same_caller)) {
+                        expExpression_clearSamples(exp);
+                        if (exp->flags & EXP_FLAG_NO_OWNER) {
+                            expExpression_disable(exp);
+                        } else if ((exp->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                                   (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                                   exp->expDeltaInterval > 0) {
+                            expExpression_enable_deferred(exp);
+                        }
+                    } else {
+                        exp->config_gen++;
+                        expExpression_resetTemporal(exp);
+                    }
                 }
             }
 

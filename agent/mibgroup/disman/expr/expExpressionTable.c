@@ -458,6 +458,13 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
 
             if (tinfo->colnum != COLUMN_EXPEXPRESSIONENTRYSTATUS ||
                 *request->requestvb->val.integer != RS_DESTROY) {
+                netsnmp_session *prev_session = entry->session;
+                long             prev_flags = entry->flags;
+                int              same_caller =
+                    (prev_session && reqinfo->asp && reqinfo->asp->pdu &&
+                     netsnmp_iquery_pdu_matches_session(reqinfo->asp->pdu,
+                                                        prev_session));
+
                 netsnmp_iquery_update_pdu_session(request,
                                                   &entry->session,
                                                   reqinfo->asp ?
@@ -466,6 +473,21 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                                                   EXP_FLAG_OWN_SESSION,
                                                   EXP_FLAG_NO_OWNER);
                 entry->flags &= ~EXP_FLAG_DEF_SESSION;
+                if (((entry->flags ^ prev_flags) & EXP_FLAG_NO_OWNER) ||
+                    (entry->session != prev_session && !same_caller)) {
+                    expExpression_clearSamples(entry);
+                    if (entry->flags & EXP_FLAG_NO_OWNER) {
+                        expExpression_disable(entry);
+                    } else if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
+                               (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                               entry->expDeltaInterval > 0 &&
+                               !(tinfo->colnum == COLUMN_EXPEXPRESSIONDELTAINTERVAL &&
+                                 *request->requestvb->val.integer == 0) &&
+                               !(tinfo->colnum == COLUMN_EXPEXPRESSIONENTRYSTATUS &&
+                                 *request->requestvb->val.integer == RS_NOTINSERVICE)) {
+                        expExpression_enable_deferred(entry);
+                    }
+                }
             }
 
             switch (tinfo->colnum) {
@@ -478,6 +500,7 @@ expExpressionTable_handler(netsnmp_mib_handler *handler,
                 expExpression_updatePrefix(entry->expOwner, entry->expName);
                 if ((entry->flags & (EXP_FLAG_ACTIVE | EXP_FLAG_VALID)) ==
                     (EXP_FLAG_ACTIVE | EXP_FLAG_VALID) &&
+                    !(entry->flags & EXP_FLAG_NO_OWNER) &&
                     entry->expDeltaInterval > 0)
                     expExpression_enable_deferred(entry);
                 break;

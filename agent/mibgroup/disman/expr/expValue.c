@@ -3273,7 +3273,7 @@ _expValue_evaluateExpression_opts_internal(struct expExpression *exp,
     char *cp = NULL;
     int concurrent;
 
-    if (!exp || exp->deleted)
+    if (!exp || exp->deleted || (exp->flags & EXP_FLAG_NO_OWNER))
         return NULL;
     concurrent = expExpression_concurrent(exp);
     if (concurrent) {
