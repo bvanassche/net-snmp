@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include "disman/schedule/schedCore.h"
 #include "disman/schedule/schedConf.h"
+#include "utilities/iquery.h"
 
 netsnmp_feature_require(iquery);
 netsnmp_feature_require(string_time_to_secs);
@@ -368,10 +369,14 @@ parse_schedTable( const char *token, char *line )
     if (line) {
         tmp = 0;
         line = read_config_read_data(ASN_UNSIGNED, line, &tmp, NULL);
-        entry->flags |= (tmp /* & WHAT ?? */);
+        entry->flags |= (tmp & (SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE));
     }
-    /* XXX - Will need to read in the 'iquery' access information */
+    entry->schedStorageType = ST_NONVOLATILE;
+    netsnmp_iquery_parse_session(line, &entry->session, &entry->flags,
+                                 SCHEDULE_FLAG_OWN_SESSION,
+                                 SCHEDULE_FLAG_NO_OWNER);
     entry->flags |= SCHEDULE_FLAG_VALID;
+    sched_nextTime(entry);
 
     DEBUGMSG(("disman:schedule:conf", "\n"));
 }
@@ -455,8 +460,11 @@ store_schedTable(int majorID, int minorID, void *serverarg, void *clientarg)
                                              (u_long)entry->schedType);
         cptr = read_config_store_data2_ulong(ASN_UNSIGNED, cptr,
                                              cptr ? end - cptr : 0,
-                                             (u_long)entry->flags /* & WHAT ?? */);
-        /* XXX - Need to store the 'iquery' access information */
+                                             (u_long)(entry->flags &
+                                                      (SCHEDULE_FLAG_ENABLED |
+                                                       SCHEDULE_FLAG_ACTIVE)));
+        if (cptr && entry->session)
+            cptr = netsnmp_iquery_store_session(cptr, end, entry->session);
         if (cptr)
             snmpd_store_config(line);
         else

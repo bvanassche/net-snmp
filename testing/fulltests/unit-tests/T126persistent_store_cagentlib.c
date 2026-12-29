@@ -1752,6 +1752,7 @@ run_t126(void)
                rs->schedMinute[7] == 0xa5 &&
                rs->schedValue == -99 &&
                rs->schedType == SCHED_TYPE_PERIODIC &&
+               (rs->flags & SCHEDULE_FLAG_NO_OWNER) == SCHEDULE_FLAG_NO_OWNER &&
                (rs->flags & (SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
                              SCHEDULE_FLAG_VALID)) ==
                (SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |

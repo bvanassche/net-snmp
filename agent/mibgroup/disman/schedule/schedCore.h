@@ -13,9 +13,11 @@ config_require(utilities/iquery);
     /*
      * Schedule flags
      */
-#define SCHEDULE_FLAG_ENABLED    0x01    /* for schedAdminStatus  */
-#define SCHEDULE_FLAG_ACTIVE     0x02    /* for schedRowStatus    */
-#define SCHEDULE_FLAG_VALID      0x04    /* for row creation/undo */
+#define SCHEDULE_FLAG_ENABLED     0x01    /* for schedAdminStatus  */
+#define SCHEDULE_FLAG_ACTIVE      0x02    /* for schedRowStatus    */
+#define SCHEDULE_FLAG_VALID       0x04    /* for row creation/undo */
+#define SCHEDULE_FLAG_NO_OWNER    0x08    /* missing owner session */
+#define SCHEDULE_FLAG_OWN_SESSION 0x10    /* owns session pointer  */
 
     /*
      * All Schedule-MIB OCTET STRING objects are either short (32-char)

@@ -2543,6 +2543,40 @@ test_main(void)
                 snmp_close(cli_ss);
         }
 
+        /*
+         * 3c. Dynamic (non-ST_READONLY) schedTable entry with NULL session
+         *     must never fall back to the default query session.
+         */
+        cli_ss = _t131_open_cb_client(ag_srv);
+        srow = schedTable_createEntry("o131", "sched_no_sess");
+        if (srow && srow->data && cli_ss) {
+            sched = (struct schedTable_entry *)srow->data;
+            sched->schedType = SCHED_TYPE_PERIODIC;
+            sched->schedInterval = 60;
+            sched->schedStorageType = ST_VOLATILE;
+            memcpy(sched->schedVariable, sched_oid, sizeof(sched_oid));
+            sched->schedVariable_len = OID_LENGTH(sched_oid);
+            sched->schedValue = 9;
+            sched->session = NULL;
+            sched->flags |= SCHEDULE_FLAG_ENABLED | SCHEDULE_FLAG_ACTIVE |
+                            SCHEDULE_FLAG_VALID;
+
+            memset(&ctx, 0, sizeof(ctx));
+            _t131_srv_calls = 0;
+            netsnmp_query_set_default_session(cli_ss);
+            sched_callback(0, sched);
+            netsnmp_query_set_default_session(NULL);
+            OK(_t131_srv_calls == 0 && ctx.set_calls == 0,
+               "dynamic schedTable entry with NULL session refuses default query session");
+            schedTable_removeEntry(srow);
+            snmp_close(cli_ss);
+        } else {
+            if (srow)
+                schedTable_removeEntry(srow);
+            if (cli_ss)
+                snmp_close(cli_ss);
+        }
+
         if (ag_srv)
             snmp_close(ag_srv);
         if (schedule_table) {

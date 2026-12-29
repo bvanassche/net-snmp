@@ -104,6 +104,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info( request);
 
+
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
                 snmp_set_var_typed_value(request->requestvb, ASN_OCTET_STR,
@@ -218,6 +219,12 @@ schedTable_handler(netsnmp_mib_handler *handler,
             entry = (struct schedTable_entry *)
                     netsnmp_tdata_extract_entry(request);
             tinfo = netsnmp_extract_table_info( request);
+
+            if (entry && entry->schedStorageType == ST_READONLY) {
+                netsnmp_set_request_error(reqinfo, request,
+                                          SNMP_ERR_NOTWRITABLE);
+                return SNMP_ERR_NOERROR;
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
@@ -433,6 +440,8 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 return SNMP_ERR_NOERROR;
             }
         }
+        netsnmp_iquery_stage_pdu_sessions(reqinfo, requests,
+                                          COLUMN_SCHEDROWSTATUS, 0);
         break;
 
     case MODE_SET_UNDO:
@@ -454,6 +463,18 @@ schedTable_handler(netsnmp_mib_handler *handler,
             if (!entry)
                 continue;
             tinfo = netsnmp_extract_table_info( request);
+
+            if (entry->schedStorageType != ST_READONLY &&
+                (tinfo->colnum != COLUMN_SCHEDROWSTATUS ||
+                 *request->requestvb->val.integer != RS_DESTROY)) {
+                netsnmp_iquery_update_pdu_session(request,
+                                                  &entry->session,
+                                                  reqinfo->asp ?
+                                                  reqinfo->asp->pdu : NULL,
+                                                  &entry->flags,
+                                                  SCHEDULE_FLAG_OWN_SESSION,
+                                                  SCHEDULE_FLAG_NO_OWNER);
+            }
 
             switch (tinfo->colnum) {
             case COLUMN_SCHEDDESCR:
@@ -536,20 +557,10 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 case RS_CREATEANDGO:
                     entry->flags |= SCHEDULE_FLAG_ACTIVE;
                     entry->flags |= SCHEDULE_FLAG_VALID;
-                    if (entry->session &&
-                        entry->session != netsnmp_query_get_default_session_unchecked())
-                        snmp_close(entry->session);
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     recalculate = 1;
                     break;
                 case RS_CREATEANDWAIT:
                     entry->flags |= SCHEDULE_FLAG_VALID;
-                    if (entry->session &&
-                        entry->session != netsnmp_query_get_default_session_unchecked())
-                        snmp_close(entry->session);
-                    entry->session =
-                        netsnmp_iquery_pdu_session(reqinfo->asp->pdu);
                     recalculate = 1;
                     break;
 
@@ -568,6 +579,7 @@ schedTable_handler(netsnmp_mib_handler *handler,
                 sched_nextTime(entry);
             }
         }
+        snmp_store_needed(NULL);
         break;
     }
     return SNMP_ERR_NOERROR;

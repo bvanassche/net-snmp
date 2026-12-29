@@ -70,11 +70,7 @@ _schedTable_freeEntry(struct schedTable_entry *entry)
         snmp_alarm_unregister(entry->schedCallbackID);
         entry->schedCallbackID = 0;
     }
-    if (entry->session &&
-        entry->session != netsnmp_query_get_default_session_unchecked()) {
-        snmp_close(entry->session);
-        entry->session = NULL;
-    }
+    netsnmp_iquery_close_session(&entry->session);
     SNMP_FREE(entry);
 }
 
@@ -92,7 +88,8 @@ sched_callback( unsigned int reg, void *magic )
         DEBUGMSGTL(("disman:schedule:callback", "missing entry\n"));
         return;
     }
-    if (entry->deleted)
+    if (entry->deleted || (entry->flags & SCHEDULE_FLAG_NO_OWNER) ||
+        (entry->schedStorageType != ST_READONLY && !entry->session))
         return;
 
     entry->in_use++;
@@ -312,7 +309,9 @@ sched_nextTime( struct schedTable_entry *entry )
     }
 
     if (!(entry->flags & SCHEDULE_FLAG_ENABLED) ||
-        !(entry->flags & SCHEDULE_FLAG_ACTIVE))  {
+        !(entry->flags & SCHEDULE_FLAG_ACTIVE)  ||
+         (entry->flags & SCHEDULE_FLAG_NO_OWNER) ||
+         (entry->schedStorageType != ST_READONLY && !entry->session)) {
         DEBUGMSGTL(("disman:schedule:time", "inactive entry\n"));
         return;
     }
