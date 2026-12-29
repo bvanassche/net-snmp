@@ -197,6 +197,7 @@ shutdown_traceRouteResultsTable(void)
 void
 parse_traceRouteResultsTable(const char *token, char *line)
 {
+    int             rc;
     struct traceRouteResultsTable_data *StorageTmp;
 
     DEBUGMSGTL(("traceRouteResultsTable", "parsing config...  "));
@@ -332,7 +333,23 @@ parse_traceRouteResultsTable(const char *token, char *line)
     }
 
 
-    if (traceRouteResultsTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+#ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
+    /*
+     * The results that are present in memory are more recent than the results
+     * in the persistent configuration file.
+     */
+    if (traceRouteCtlTable_reloading(StorageTmp->traceRouteCtlOwnerIndex,
+                                     StorageTmp->traceRouteCtlOwnerIndexLen,
+                                     StorageTmp->traceRouteCtlTestName,
+                                     StorageTmp->traceRouteCtlTestNameLen))
+        goto fail;
+#endif
+    rc = traceRouteResultsTable_inadd(StorageTmp);
+    if (rc > 0) {
+        DEBUGMSGTL(("traceRouteResultsTable", "ignoring duplicate row\n"));
+        goto fail;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add traceRouteResultsTable entry");
         goto fail;
     }
@@ -479,6 +496,10 @@ traceRouteResultsTable_inadd(struct traceRouteResultsTable_data *thedata)
      * used by header_complex to index the data 
      */
 
+    if (header_complex_get(traceRouteResultsTableStorage, vars_list)) {
+        snmp_free_varbind(vars_list);
+        return 1;               /* duplicate index */
+    }
     if (header_complex_add_data(&traceRouteResultsTableStorage, vars_list,
                                 thedata) == NULL)
         return SNMPERR_GENERR;

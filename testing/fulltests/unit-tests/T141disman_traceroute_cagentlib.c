@@ -3117,6 +3117,99 @@ test_main(void)
         shutdown_traceRouteCtlTable();
     }
 
+    /* Re-reading the configuration files must not duplicate rows. */
+    {
+        struct config_line *cl;
+        int i;
+        char d_ctl[] =
+            "\"o\" \"dup\" 1 \"127.0.0.1\" 2 0 3 3 33434 30 0 1 \"\" 0 \"\" 5 2 1 0 3 2 \"d\" 50 \"\" 2 .0.0 2 1";
+        char d_res[] =
+            "\"o\" \"dup\" 1 0 0 1 \"127.0.0.1\" 0 0 \"\"";
+        char d_his[] =
+            "\"o\" \"dup\" 7 1 1 1 \"127.0.0.1\" 10 1 0 \"\"";
+        char d_hop[] =
+            "\"o\" \"dup\" 1 1 \"127.0.0.1\" 1 2 1 5 1 1 \"\"";
+        char d_old[] =
+            "\"o\" \"dup\" 6 1 1 1 \"127.0.0.1\" 10 1 0 \"\"";
+        char d_oldhop[] =
+            "\"o\" \"dup\" 2 1 \"127.0.0.1\" 1 2 1 5 1 1 \"\"";
+        char *d_old_after = strdup(d_old);
+        char *d_oldhop_after = strdup(d_oldhop);
+
+        init_traceRouteCtlTable();
+        init_traceRouteResultsTable();
+        init_traceRouteProbeHistoryTable();
+        init_traceRouteHopsTable();
+
+        for (i = 0; i < 2; i++) {
+            {
+                char *l = strdup(d_ctl);
+
+                parse_traceRouteCtlTable("traceRouteCtlTable", l);
+                free(l);
+            }
+            {
+                char *l = strdup(d_res);
+
+                parse_traceRouteResultsTable("traceRouteResultsTable", l);
+                free(l);
+            }
+            {
+                char *l = strdup(d_his);
+
+                parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", l);
+                free(l);
+            }
+            {
+                char *l = strdup(d_hop);
+
+                parse_traceRouteHopsTable("traceRouteHopsTable", l);
+                free(l);
+            }
+        }
+        OK(traceRouteCtlTableStorage && !traceRouteCtlTableStorage->next &&
+           traceRouteResultsTableStorage && !traceRouteResultsTableStorage->next &&
+           traceRouteProbeHistoryTableStorage && !traceRouteProbeHistoryTableStorage->next &&
+           traceRouteHopsTableStorage && !traceRouteHopsTableStorage->next,
+           "duplicate rows are ignored");
+
+        for (cl = read_config_get_handlers("T141tr"); cl; cl = cl->next)
+            if (cl->config_token && cl->free_func &&
+                strcmp(cl->config_token, "traceRouteCtlTable") == 0)
+                cl->free_func();
+        parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable", d_old);
+        parse_traceRouteHopsTable("traceRouteHopsTable", d_oldhop);
+        OK(traceRouteCtlTableStorage && !traceRouteCtlTableStorage->next &&
+           traceRouteResultsTableStorage && !traceRouteResultsTableStorage->next &&
+           traceRouteProbeHistoryTableStorage && !traceRouteProbeHistoryTableStorage->next &&
+           traceRouteHopsTableStorage && !traceRouteHopsTableStorage->next,
+           "old results of an existing row are ignored");
+
+        snmp_call_callbacks(SNMP_CALLBACK_LIBRARY,
+                            SNMP_CALLBACK_POST_READ_CONFIG, NULL);
+        if (d_old_after) {
+            parse_traceRouteProbeHistoryTable("traceRouteProbeHistoryTable",
+                                              d_old_after);
+            free(d_old_after);
+        }
+        if (d_oldhop_after) {
+            parse_traceRouteHopsTable("traceRouteHopsTable", d_oldhop_after);
+            free(d_oldhop_after);
+        }
+        OK(traceRouteProbeHistoryTableStorage &&
+           traceRouteProbeHistoryTableStorage->next &&
+           !traceRouteProbeHistoryTableStorage->next->next &&
+           traceRouteHopsTableStorage &&
+           traceRouteHopsTableStorage->next &&
+           !traceRouteHopsTableStorage->next->next,
+           "history and hop rows accepted after POST_READ_CONFIG clears reloading");
+
+        shutdown_traceRouteHopsTable();
+        shutdown_traceRouteProbeHistoryTable();
+        shutdown_traceRouteResultsTable();
+        shutdown_traceRouteCtlTable();
+    }
+
     {
         struct in_addr src;
         struct timeval tv = { 0, 0 };

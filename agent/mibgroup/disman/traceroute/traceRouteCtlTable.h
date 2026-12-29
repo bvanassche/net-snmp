@@ -95,8 +95,13 @@ struct traceRouteCtlTable_data {
     struct traceRouteProbeHistoryTable_data *traceRouteProbeHis;
     struct traceRouteHopsTable_data *traceRouteHops;
     int             in_progress;
+    /* row existed before the configuration files were re-read */
+    int             reloading;
 
 };
+
+int             traceRouteCtlTable_reloading(const char *owner, size_t owner_len,
+                                             const char *name, size_t name_len);
 
 struct traceRouteResultsTable_data {
     /* struct              pingResultsTable_data *next; */

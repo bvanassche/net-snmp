@@ -166,6 +166,61 @@ static int      traceRouteCtl_initialized = 0;
 static volatile int exiting = 0;
 static int      _traceroute_active = 0;
 
+/*
+ * Called before the configuration files are re-read. The rows that already
+ * exist are more recent than the rows in the persistent configuration file.
+ */
+static void
+traceRouteCtlTable_mark_reload(void)
+{
+    struct header_complex_index *hci;
+
+    for (hci = traceRouteCtlTableStorage; hci; hci = hci->next)
+        if (hci->data)
+            ((struct traceRouteCtlTable_data *) hci->data)->reloading = 1;
+}
+
+static int
+traceRouteCtlTable_clear_reload(int majorID, int minorID,
+                                void *serverarg, void *clientarg)
+{
+    struct header_complex_index *hci;
+
+    (void) majorID;
+    (void) minorID;
+    (void) serverarg;
+    (void) clientarg;
+    for (hci = traceRouteCtlTableStorage; hci; hci = hci->next)
+        if (hci->data)
+            ((struct traceRouteCtlTable_data *) hci->data)->reloading = 0;
+    return 0;
+}
+
+/*
+ * Whether the control row with the given index existed before the
+ * configuration files were re-read.
+ */
+int
+traceRouteCtlTable_reloading(const char *owner, size_t owner_len,
+                             const char *name, size_t name_len)
+{
+    struct header_complex_index *hci;
+
+    for (hci = traceRouteCtlTableStorage; hci; hci = hci->next) {
+        const struct traceRouteCtlTable_data *ctl = hci->data;
+
+        if (ctl && ctl->reloading &&
+            ctl->traceRouteCtlOwnerIndexLen == owner_len &&
+            ctl->traceRouteCtlTestNameLen == name_len &&
+            (owner_len == 0 ||
+             memcmp(ctl->traceRouteCtlOwnerIndex, owner, owner_len) == 0) &&
+            (name_len == 0 ||
+             memcmp(ctl->traceRouteCtlTestName, name, name_len) == 0))
+            return 1;
+    }
+    return 0;
+}
+
 void
 init_traceRouteCtlTable(void)
 {
@@ -185,13 +240,17 @@ init_traceRouteCtlTable(void)
      * register our config handler(s) to deal with registrations 
      */
     snmpd_register_config_handler("traceRouteCtlTable",
-                                  parse_traceRouteCtlTable, NULL, NULL);
+                                  parse_traceRouteCtlTable,
+                                  traceRouteCtlTable_mark_reload, NULL);
 
     /*
      * we need to be called back later to store our data 
      */
     snmp_register_callback(SNMP_CALLBACK_LIBRARY, SNMP_CALLBACK_STORE_DATA,
                            store_traceRouteCtlTable, NULL);
+    snmp_register_callback(SNMP_CALLBACK_LIBRARY,
+                           SNMP_CALLBACK_POST_READ_CONFIG,
+                           traceRouteCtlTable_clear_reload, NULL);
 
     DEBUGMSGTL(("traceRouteCtlTable", "done.\n"));
 }
@@ -602,6 +661,10 @@ traceRouteCtlTable_add(struct traceRouteCtlTable_data *thedata)
         return SNMPERR_GENERR;
     }
 
+    if (header_complex_get(traceRouteCtlTableStorage, vars)) {
+        snmp_free_varbind(vars);
+        return 1;               /* duplicate index */
+    }
     if (header_complex_add_data(&traceRouteCtlTableStorage, vars, thedata)
         == NULL) {
         return SNMPERR_GENERR;
@@ -989,6 +1052,9 @@ shutdown_traceRouteCtlTable(void)
         snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
                                  SNMP_CALLBACK_STORE_DATA,
                                  store_traceRouteCtlTable, NULL, 1);
+        snmp_unregister_callback(SNMP_CALLBACK_LIBRARY,
+                                 SNMP_CALLBACK_POST_READ_CONFIG,
+                                 traceRouteCtlTable_clear_reload, NULL, 1);
     }
 
 #ifndef NETSNMP_NO_WRITE_SUPPORT
@@ -1199,10 +1265,10 @@ traceroute_decode_datetime(const u_char *dt, size_t len)
     }
 }
 
-
 void
 parse_traceRouteCtlTable(const char *token, char *line)
 {
+    int             rc;
     struct traceRouteCtlTable_data *StorageTmp;
 
     DEBUGMSGTL(("traceRouteCtlTable", "parsing config...  "));
@@ -1506,7 +1572,6 @@ parse_traceRouteCtlTable(const char *token, char *line)
             goto fail;
         }
     }
-
     if (StorageTmp->traceRouteProbeHistoryMaxIndex == 0) {
         struct header_complex_index *hci;
 
@@ -1537,14 +1602,15 @@ parse_traceRouteCtlTable(const char *token, char *line)
         }
     }
 
-    if (StorageTmp->traceRouteCtlStorageType >= ST_OTHER &&
-        StorageTmp->traceRouteCtlStorageType <= ST_READONLY)
-        StorageTmp->storageType =
-            (StorageTmp->traceRouteCtlStorageType == ST_OTHER) ?
-            ST_NONVOLATILE : (int) StorageTmp->traceRouteCtlStorageType;
-    else
-        StorageTmp->storageType = ST_NONVOLATILE;
-    if (traceRouteCtlTable_add(StorageTmp) != SNMPERR_SUCCESS) {
+    if (StorageTmp->traceRouteCtlStorageType == ST_OTHER)
+        StorageTmp->traceRouteCtlStorageType = ST_NONVOLATILE;
+    StorageTmp->storageType = (int) StorageTmp->traceRouteCtlStorageType;
+    rc = traceRouteCtlTable_add(StorageTmp);
+    if (rc > 0) {
+        DEBUGMSGTL(("traceRouteCtlTable", "ignoring duplicate row\n"));
+        goto fail;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add traceRouteCtlTable entry");
         goto fail;
     }
@@ -3616,8 +3682,6 @@ _traceRoute_extract_old_hops(struct traceRouteCtlTable_data *item,
 
     if (!item)
         return 0;
-
-    item->traceRouteHops = NULL;
 
     if (!snmp_varlist_add_variable(&vars, NULL, 0, ASN_OCTET_STR,
                                    (char *) item->traceRouteCtlOwnerIndex,

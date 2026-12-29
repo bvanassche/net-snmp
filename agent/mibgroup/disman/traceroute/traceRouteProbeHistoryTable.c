@@ -193,6 +193,7 @@ shutdown_traceRouteProbeHistoryTable(void)
 void
 parse_traceRouteProbeHistoryTable(const char *token, char *line)
 {
+    int             rc;
     struct traceRouteProbeHistoryTable_data *StorageTmp;
 
     DEBUGMSGTL(("traceRouteProbeHistoryTable", "parsing config...  "));
@@ -340,11 +341,26 @@ parse_traceRouteProbeHistoryTable(const char *token, char *line)
     }
 
 
-    if (traceRouteProbeHistoryTable_inadd(StorageTmp) != SNMPERR_SUCCESS) {
+#ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
+    /*
+     * The results that are present in memory are more recent than the results
+     * in the persistent configuration file.
+     */
+    if (traceRouteCtlTable_reloading(StorageTmp->traceRouteCtlOwnerIndex,
+                                     StorageTmp->traceRouteCtlOwnerIndexLen,
+                                     StorageTmp->traceRouteCtlTestName,
+                                     StorageTmp->traceRouteCtlTestNameLen))
+        goto fail;
+#endif
+    rc = traceRouteProbeHistoryTable_inadd(StorageTmp);
+    if (rc > 0) {
+        DEBUGMSGTL(("traceRouteProbeHistoryTable", "ignoring duplicate row\n"));
+        goto fail;
+    }
+    if (rc != SNMPERR_SUCCESS) {
         config_perror("failed to add traceRouteProbeHistoryTable entry");
         goto fail;
     }
-
 #ifdef USING_DISMAN_TRACEROUTE_TRACEROUTECTLTABLE_MODULE
     {
         struct header_complex_index *hci;
@@ -538,6 +554,10 @@ traceRouteProbeHistoryTable_inadd(struct traceRouteProbeHistoryTable_data
      * used by header_complex to index the data 
      */
 
+    if (header_complex_get(traceRouteProbeHistoryTableStorage, vars_list)) {
+        snmp_free_varbind(vars_list);
+        return 1;               /* duplicate index */
+    }
     if (header_complex_add_data(&traceRouteProbeHistoryTableStorage, vars_list,
                                 thedata) == NULL)
         return SNMPERR_GENERR;
